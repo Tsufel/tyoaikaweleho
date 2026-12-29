@@ -2,6 +2,29 @@
 next entry; tests/test_release_hygiene.py checks it matches version.py."""
 
 CHANGELOG: dict[str, list[str]] = {
+    "2.2.0": [
+        "Now in Finnish too: Settings ▸ Appearance ▸ Language. The Excel "
+        "files stay in English",
+        "Time off: add holidays, sick days and other days off, also in "
+        "advance, with the Time off button on Shifts. They don't break "
+        "your streak",
+        "Time balance: Settings can count how many hours you are over or "
+        "under your target (off by default). Stats shows it",
+        "Pause the timer with F6. The pause is saved as an unpaid break, "
+        "and you can type a break on any shift or have one taken off "
+        "long shifts automatically",
+        "Your pay rate can change from a date on, so older shifts keep "
+        "the old rate. Evening, Saturday and Sunday supplements can be "
+        "added too",
+        "Weleho can remind you if you forget to start or stop the timer, "
+        "has an icon by the clock, and can start with Windows",
+        "Settings ▸ Your shifts: rename, hide and reorder your shift names",
+        "Stats shows your personal records and streaks",
+        "Importing Excel files keeps notes, and closing the app or "
+        "updating it no longer drops unsaved settings without asking",
+        "Hours in Settings are typed like 7:30 or 7,5. 7.30 is refused, "
+        "because it was read as 7.3 hours",
+    ],
     "2.1.9": [
         "Settings: new Round shift times (off by default). Shifts saved "
         "from the timer are rounded up, down or to the nearest 15, 30 or "

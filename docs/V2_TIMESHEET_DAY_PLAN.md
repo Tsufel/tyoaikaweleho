@@ -1,6 +1,6 @@
 # Työaikaweleho v2.x — Timesheet day: names, shifts, export, restore (design plan)
 
-> Status: **built, not released** (2026-12-29) — names on the sheet, range and CSV
+> Status: **released in 2.2.0** (2026-12-29) — names on the sheet, range and CSV
 > export and restore are built; the shift manager is what is left.
 > Release: **2.3**. Soft-depends on [V2_ACCURATE_PAY_PLAN.md](V2_ACCURATE_PAY_PLAN.md)
 > (2.2: the export gains Break/Note columns there first).

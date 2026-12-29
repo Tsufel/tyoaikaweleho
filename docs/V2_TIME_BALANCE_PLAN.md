@@ -1,6 +1,6 @@
 # Työaikaweleho v2.6 — Time off and time balance (design plan)
 
-> Status: **built, not released** (2026-12-29). Listed in [BACKLOG.md](BACKLOG.md).
+> Status: **released in 2.2.0** (2026-12-29). Listed in [BACKLOG.md](BACKLOG.md).
 > Asked for by the user: "add the ability to add holiday days in advance".
 > Bound by the "no nagging" non-goal in
 > [V2_GAMIFICATION_PLAN.md](V2_GAMIFICATION_PLAN.md).

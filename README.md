@@ -29,6 +29,10 @@ you can send straight to your employer.
 - **Lulz mode** *(off by default)* — your running shift catches fire, with an optional synthesized fire sound
 - **Crash recovery** — unfinished shifts survive app restarts and can be recovered with an edited end time
 - **Manual entries** — add, edit, delete (with undo) or edit times inline; pick dates from a calendar
+- **Time off and time balance** — add holidays and sick days in advance, and see how far over or under your target you are *(balance off by default)*
+- **Accurate pay** — pay rates that change from a date, unpaid breaks, and evening, Saturday and Sunday supplements
+- **Reminders** — a nudge when the timer was forgotten, an icon by the clock, and optional start with Windows
+- **English and Finnish** — switch in Settings → Appearance → Language; exports stay in English
 - **Excel export** — Simple layout (PVM / Start / End / Total) or full EAS format
 - **Excel import** — bulk-import from existing timesheets
 - **Image OCR** *(optional DLC)* — import entries from a photo or screenshot using Windows' built-in OCR
@@ -226,6 +230,7 @@ back with Esc.
 | Output format | Simple or Full |
 | Include total pay | Adds Rate + Earned rows to the Simple export |
 | Appearance | System / Light / Dark theme |
+| Language | English or Suomi |
 | Daily target | Hours that fill the timer ring |
 | Liquid glass | iOS-style glass look with refraction, off by default |
 | Reduce effects | Tones animations down (also follows Windows' reduced motion) |

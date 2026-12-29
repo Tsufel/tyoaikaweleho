@@ -1,6 +1,6 @@
 # Työaikaweleho v2.5 — Suomeksi (design plan)
 
-> Status: **built, not released** (2026-12-29). Listed in [BACKLOG.md](BACKLOG.md).
+> Status: **released in 2.2.0** (2026-12-29). Listed in [BACKLOG.md](BACKLOG.md).
 
 ## Goals / non-goals
 

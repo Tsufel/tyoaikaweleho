@@ -1,6 +1,6 @@
 # Työaikaweleho v2.7 — Pay supplements (design plan)
 
-> Status: **built, not released** (2026-12-29). Listed in [BACKLOG.md](BACKLOG.md).
+> Status: **released in 2.2.0** (2026-12-29). Listed in [BACKLOG.md](BACKLOG.md).
 > Builds on dated pay rates from [V2_ACCURATE_PAY_PLAN.md](V2_ACCURATE_PAY_PLAN.md).
 
 ## Why
