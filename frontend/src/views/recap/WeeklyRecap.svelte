@@ -4,7 +4,7 @@
   import { fade, fly } from '../../lib/motion';
   import { unlockQueue } from '../../lib/stores/achievements';
   import { animationsActive, navigate, todayIso } from '../../lib/stores/app';
-  import { fromIsoDate } from '../../lib/time';
+  import { fromIsoDate, noBreak } from '../../lib/time';
   import { buildRecap, lastWeek, readShownWeek, writeShownWeek, type Recap, type RecapWeek } from './recap';
 
   /** Once per ISO week: a card summing up last week, on the first open of the
@@ -119,7 +119,7 @@
           <div><dt>{s.label}</dt><dd>{s.value}</dd></div>
         {/each}
       </dl>
-      <p class="note">{recap.note}</p>
+      <p class="note">{noBreak(recap.note)}</p>
       <button type="button" class="link" onclick={openStats}>{t('See stats')}</button>
     </div>
     <button type="button" class="close" aria-label={t('Dismiss')} onclick={close}>×</button>

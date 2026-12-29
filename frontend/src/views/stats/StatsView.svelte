@@ -6,12 +6,15 @@
   const memory: {
     preset: Preset;
     offset: number;
+    /** The day `offset` counts from. */
+    since: string;
     granularity: Granularity | null;
     custom: DateRange | null;
     jobMetric: 'hours' | 'shifts';
   } = {
     preset: 'month',
     offset: 0,
+    since: '',
     granularity: null,
     custom: null,
     jobMetric: 'hours',
@@ -19,17 +22,17 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import { api, onEvent } from '../../lib/api';
   import type { StatsBucket, StatsData, StatsSpan } from '../../lib/api/types';
-  import { navigate, section, settings, shifts } from '../../lib/stores/app';
+  import { navigate, section, settings, shifts, todayIso } from '../../lib/stores/app';
   import { setViewMonth, showEntry } from '../../lib/stores/entries';
   import { achievements, medalUrl, openAchievements, unlockedCount } from '../../lib/stores/achievements';
   import { timer } from '../../lib/stores/timer';
   import { medalImg } from '../../lib/medalImage';
   import { fade, fly, stagger } from '../../lib/motion';
-  import { dayMonth, formatDuration, formatHours, formatMoney, formatRate, fromIsoDate, toIsoDate } from '../../lib/time';
+  import { dayMonth, formatDuration, formatHours, formatMoney, formatRate, fromIsoDate } from '../../lib/time';
   import { finnish, t, tn } from '../../lib/i18n';
   import Rich from '../../lib/i18n/Rich.svelte';
   import { Button, CalendarPopover, GlassCard, Icon, Segmented, Spinner, tooltip } from '../../lib/ui';
@@ -58,6 +61,7 @@
     fitGranularity,
     formatRange,
     granularityAllowed,
+    keepOffset,
     periodTitle,
     presetRange,
     previousPeriod,
@@ -68,22 +72,28 @@
   } from './ranges';
 
   let preset = $state<Preset>(memory.preset);
-  let offset = $state(memory.offset);
-  let custom = $state<DateRange>(memory.custom ?? presetRange('month', new Date()));
+  /** Follows the day, like everything here that is "this" week or month: the
+   *  page may stay open in the tray for weeks. */
+  const today = $derived(fromIsoDate($todayIso)!);
+  /** Periods from the current one, as picked on a day. */
+  let picked = $state({ offset: memory.offset, since: memory.since || $todayIso });
+  const offset = $derived(keepOffset(preset, picked.offset, fromIsoDate(picked.since)!, today));
+  const goTo = (off: number) => (picked = { offset: off, since: $todayIso });
+  let custom = $state<DateRange>(memory.custom ?? presetRange('month', fromIsoDate($todayIso)!));
   /** First and last stored shift, for All time; null until fetched. */
   let span = $state<StatsSpan | null>(null);
 
   function rangeFor(p: Preset, off = 0): DateRange {
     if (p === 'custom') return custom;
-    if (p === 'all') return allTimeRange(span ?? { first: null, last: null }, new Date());
-    return presetRange(p, new Date(), off);
+    if (p === 'all') return allTimeRange(span ?? { first: null, last: null }, today);
+    return presetRange(p, p === 'quarter' && off ? fromIsoDate(picked.since)! : today, off);
   }
 
   const range = $derived<DateRange>(rangeFor(preset, offset));
   const rangeError = $derived(preset === 'custom' ? validateRange(custom) : null);
 
   let granularity = $state<Granularity>(
-    memory.granularity ?? defaultGranularity(memory.preset, rangeFor(memory.preset, memory.offset)),
+    memory.granularity ?? defaultGranularity(memory.preset, untrack(() => rangeFor(memory.preset, offset))),
   );
 
   const granOptions = $derived(GRANULARITIES.filter((g) => granularityAllowed(g.value, range)));
@@ -95,7 +105,8 @@
 
   $effect(() => {
     memory.preset = preset;
-    memory.offset = offset;
+    memory.offset = picked.offset;
+    memory.since = picked.since;
     memory.granularity = granularity;
     memory.custom = custom;
     memory.jobMetric = jobMetric;
@@ -104,13 +115,13 @@
   function pickPreset(p: Preset) {
     if (p === 'custom') custom = { ...range };
     preset = p;
-    offset = 0;
+    goTo(0);
     granularity = defaultGranularity(p, rangeFor(p));
   }
 
   function stepPeriod(dir: -1 | 1) {
     if (preset === 'custom') custom = shiftRange(custom, dir);
-    else if (preset !== 'all') offset += dir;
+    else if (preset !== 'all') goTo(offset + dir);
   }
 
   // ── data ───────────────────────────────────────────────────────
@@ -128,8 +139,7 @@
     const mySeq = ++seq;
     loading = true;
     const period = previousPeriod(preset, offset, range);
-    const today = toIsoDate(new Date());
-    const running = granularity !== 'day' && range.start <= today && today <= range.end;
+    const running = granularity !== 'day' && range.start <= $todayIso && $todayIso <= range.end;
     const none = Promise.resolve(null);
     const [r, pr, rd, prd] = await Promise.all([
       api.get_stats(range.start, range.end, granularity),
@@ -180,6 +190,7 @@
   $effect(() => {
     void range.start;
     void range.end;
+    void $todayIso; // "at this point" of the comparisons
     void granularity;
     void ratesKey;
     void load();
@@ -240,7 +251,7 @@
           data.buckets,
           data.start,
           data.end,
-          toIsoDate(new Date()),
+          $todayIso,
           prev?.data.buckets ?? null,
           span?.first ?? null,
           dayLevel,
@@ -288,10 +299,10 @@
   const deltas = $derived.by((): Record<'minutes' | 'earnings' | 'avg' | 'days', KpiDelta | null> | null => {
     // nothing to compare against before the first shift of the period before
     if (!data || !prev || prev.data.totals.shifts === 0) return null;
-    const before = previousTotalsAt(data.start, data.end, toIsoDate(new Date()), dayLevel, prev.data.totals);
+    const before = previousTotalsAt(data.start, data.end, $todayIso, dayLevel, prev.data.totals);
     if (!before) return null;
     const who = prev.period.phrase;
-    const when = toIsoDate(new Date()) > data.end ? '' : ` ${t('at this point')}`;
+    const when = $todayIso > data.end ? '' : ` ${t('at this point')}`;
     const now = data.totals;
     const earnDiff = earningsChange(now, before, oneRate && !extras ? data.pay_rate : null);
     // from whole minutes, not from averages the backend rounded: the same hours read "Same"
@@ -359,7 +370,7 @@
         size="sm"
         disabled={preset !== 'custom' && offset === 0}
         tooltip={t('Back to the current period')}
-        onclick={() => (preset === 'custom' ? pickPreset('month') : (offset = 0))}
+        onclick={() => (preset === 'custom' ? pickPreset('month') : goTo(0))}
       >
         {t('Now')}
       </Button>

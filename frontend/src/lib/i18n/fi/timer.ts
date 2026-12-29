@@ -282,6 +282,10 @@ export const timer: Record<string, string> = {
   'Break rounded from {break}': 'Tauko pyöristetty, alun perin {break}',
   'Rounded from {times}': 'Ajat pyöristetty, alun perin {times}',
   '{head}. Ended when you paused': '{head}. Päättyi, kun aloitit tauon',
+  'The clocks went back during this shift, so by clock time it is {time} shorter than it took.':
+    'Kelloja siirrettiin vuoron aikana taaksepäin, joten vuoro on kellonaikojen mukaan {time} todellista lyhyempi.',
+  'The clocks went forward during this shift, so by clock time it is {time} longer than it took.':
+    'Kelloja siirrettiin vuoron aikana eteenpäin, joten vuoro on kellonaikojen mukaan {time} todellista pidempi.',
   'Keep exact': 'Älä pyöristä',
   'Kept the exact {break} break.': 'Pyöristys kumottu, tauko on {break}.',
   'Kept the exact times {times}.': 'Pyöristys kumottu, ajat ovat {times}.',

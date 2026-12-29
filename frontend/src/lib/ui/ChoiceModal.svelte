@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ChoiceRequest } from '../stores/confirm';
   import Button, { type ButtonVariant } from './Button.svelte';
+  import { noBreak } from '../time';
   import Modal from './Modal.svelte';
 
   /** Generic confirm / message box (v1.3 ui/msgbox): Enter = focused button
@@ -40,7 +41,7 @@
   initialFocus={`[data-choice="${request.default}"]`}
   onclose={() => pick(request.cancel)}
 >
-  <p id={msgId} class="msg">{request.message}</p>
+  <p id={msgId} class="msg">{noBreak(request.message)}</p>
   {#snippet footer()}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="row" bind:this={row} onkeydown={onKeydown}>

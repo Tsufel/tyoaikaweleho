@@ -258,9 +258,8 @@ def test_entry_row_has_the_supplement():
     assert entry_row(_entry("2027-01-10", t_out=""), rates)["supplement"] == 0
     assert entry_row(sunday, PayRates(R20))["supplement"] == 0
     assert entry_row(sunday)["supplement"] == 0        # the settings can't be read
-    # 7 minutes of evening are 0.175 €: shown to the cent
-    assert entry_row(_entry("2027-01-04", "17:53", "18:07"), rates)["supplement"] \
-        == round(7 / 60 * 1.5, 2)
+    # 7 minutes of evening are 0.175 €: shown to the cent, a half up
+    assert entry_row(_entry("2027-01-04", "17:53", "18:07"), rates)["supplement"] == 0.18
 
 
 def test_list_month_with_and_without(ctrl):
@@ -284,6 +283,19 @@ def test_list_month_rounds_once(ctrl):
         _add(f"2027-01-{day}", "17:53", "18:07")       # 0.175 € of supplement each
     d = ctrl.list_month(2027, 1)["data"]
     assert d["earnings"] == d["weeks"][0]["earnings"] == round(4 * 14 / 60 * 20 + 0.7, 2)
+
+
+def test_list_month_rows_add_up_to_its_totals(ctrl):
+    """The filtered list in the page adds the rows up itself."""
+    storage.save_settings({"supplements": [_rule(days=[0, 1, 2, 3, 4, 5, 6], amount=1.33)]})
+    for day in range(1, 21):
+        _add(f"2027-01-{day:02d}", "12:00", "19:15")   # 1.6625 € of supplement each
+    d = ctrl.list_month(2027, 1)["data"]
+    assert {e["supplement"] for e in d["entries"]} == {1.66}
+    exact = {e["id"]: e["supplement_exact"] for e in d["entries"]}
+    assert d["earnings"] == round(20 * 7.25 * 20 + sum(exact.values()), 2) == 2933.25
+    for w in d["weeks"]:
+        assert w["earnings"] == round(w["minutes"] / 60 * 20 + sum(exact[i] for i in w["entry_ids"]), 2)
 
 
 def test_a_saved_shift_and_get_entry_carry_it(ctrl):

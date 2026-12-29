@@ -25,7 +25,7 @@
   import Segmented from '../../lib/ui/Segmented.svelte';
   import TextInput from '../../lib/ui/TextInput.svelte';
   import TimeInput from '../../lib/ui/TimeInput.svelte';
-  import { toggleDay, type SettingsForm } from './settingsLogic';
+  import { toggleDay, yearError, yearNote, type SettingsForm } from './settingsLogic';
 
   /** Under Settings' pay rate: evening, weekend and holiday supplements.
    *  Everything here is part of the form; Save writes it. */
@@ -121,10 +121,21 @@
     until: from.until.trim() ? (parseDateInput(from.until) ?? '') : null,
   });
 
+  /** A date whose year has to be asked for. */
+  function unclearDate(): typeof fault {
+    for (const field of ['since', 'until'] as const) {
+      const message = yearError(typed[field]);
+      if (message) return { field, message };
+    }
+    return null;
+  }
+
   function done(): boolean {
     if (editing === null) return true;
     const rule = read(typed);
-    const problem = supplementProblem(rule);
+    let problem = supplementProblem(rule);
+    // the wrong year is also why the last day would come before the first
+    if (!problem || problem.field === 'since' || problem.field === 'until') problem = unclearDate() ?? problem;
     if (problem) {
       // focus first: a time field that loses it reports a change, which
       // would clear the error again
@@ -190,7 +201,7 @@
       mono
       placeholder={which === 'since' ? '1.1.2027' : t('Optional')}
       invalid={fault?.field === which}
-      aria-describedby={describe(which)}
+      aria-describedby={describe(which) ?? `set-supp-${which}-read`}
       oninput={() => touch('since', 'until')}
     >
       {#snippet trailing()}
@@ -208,6 +219,9 @@
       {/snippet}
     </TextInput>
   </div>
+  {#if yearNote(typed[which]) && fault?.field !== which}
+    <p id="set-supp-{which}-read" class="muted under" aria-live="polite">{yearNote(typed[which])}</p>
+  {/if}
 {/snippet}
 
 {#snippet dayChip(day: number, label: string, short: string)}

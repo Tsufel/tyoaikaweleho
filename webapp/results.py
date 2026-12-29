@@ -4,7 +4,7 @@ from dataclasses import asdict, is_dataclass
 from datetime import date
 
 from i18n import _, finnish, strftime
-from utils import entry_minutes, is_overnight, net_minutes, week_key
+from utils import entry_minutes, is_overnight, net_minutes, round_money, week_key
 
 
 class Stale(Exception):
@@ -131,6 +131,8 @@ def entry_row(entry, rates=None) -> dict:
         week_key=wk,
         note=entry_note(entry),
     )
+    if entry.paused_minutes:
+        row["paused_minutes"] = entry.paused_minutes
     return row
 
 
@@ -152,5 +154,4 @@ def describe(entry) -> str:
     return f"{on}{day}, {d['time_in']}–{d['time_out']}"
 
 
-def money(x: float) -> float:
-    return round(x, 2)
+money = round_money

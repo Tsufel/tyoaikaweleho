@@ -27,8 +27,18 @@ export function endedNote(head: string, endedAtPause: boolean | undefined): stri
   return endedAtPause ? t('{head}. Ended when you paused', { head: head.replace(/\.$/, '') }) : head;
 }
 
-/** The saved-shift toast: `head`, then `after` (an overlap warning) as its
- *  own sentence. When Settings → Round shift times changed the shift it says
+/** A shift is saved by the clock, so one over the night the clocks change
+ *  isn't as long as the timer showed; say why. */
+export function clockChangeNote(minutes: number | undefined): string {
+  if (!minutes) return '';
+  const time = minutesText(Math.abs(minutes));
+  return minutes < 0
+    ? t('The clocks went back during this shift, so by clock time it is {time} shorter than it took.', { time })
+    : t('The clocks went forward during this shift, so by clock time it is {time} longer than it took.', { time });
+}
+
+/** The saved-shift toast: `head`, then `after` (a clock change, an overlap
+ *  warning) as its own sentence. When Settings → Round shift times changed the shift it says
  *  from what, before `after`, and its Keep exact (or Ctrl+Z) puts that back.
  *  `saved` is the entry as it was saved. */
 export function savedShiftToast(

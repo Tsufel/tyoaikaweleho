@@ -9,6 +9,7 @@ import re
 import sys
 from bisect import bisect_right
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from holidays import is_holiday
 from i18n import NBSP, finnish
@@ -266,11 +267,20 @@ def net_minutes(entry) -> int:
     return max(0, gross_minutes(entry) - _break_of(entry))
 
 
+def round_money(x: float) -> float:
+    """Euros to the cent, a half cent up, as Excel and the page round:
+    round() goes by the binary value, so 148.625 would become 148.62."""
+    # six decimals first: 2.675 is really 2.67499…
+    return float(Decimal(str(round(x, 6))).quantize(Decimal("0.01"), ROUND_HALF_UP))
+
+
 def apply_break_rule(entry, rule: dict) -> bool:
     """Stamp the automatic break on a closed *entry* in place. True when it
     now has a break from the rule. With the rule on, `break_auto` is set
     for a short shift too, so making it longer later adds the break. With
-    the rule off the break stays, unless the shift no longer fits it."""
+    the rule off the break stays, unless the shift no longer fits it.
+    A shift that was paused (`paused_minutes`) keeps at least that long a
+    break, also when the rule gives it none."""
     gross = gross_minutes(entry)
     if gross <= 0:
         entry.break_minutes, entry.break_auto = 0, False
@@ -281,6 +291,10 @@ def apply_break_rule(entry, rule: dict) -> bool:
         entry.break_minutes, entry.break_auto = (deduct if due else 0), True
     elif _break_of(entry) >= gross:
         entry.break_minutes = 0
+    paused = min(getattr(entry, "paused_minutes", 0), gross - 1)
+    if paused > entry.break_minutes:
+        entry.break_minutes = paused
+        return False
     return entry.break_auto and entry.break_minutes > 0
 
 

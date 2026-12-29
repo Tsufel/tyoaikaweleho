@@ -11,7 +11,7 @@
   import { offerRecovery, pendingRecovery } from '../../lib/stores/recovery';
   import { settings, shifts } from '../../lib/stores/settings';
   import { elapsedSeconds, isPaused, liveEarnings, pausedSince, refreshTimer, timer } from '../../lib/stores/timer';
-  import { formatClock, formatMoney, hhmm, parseTimeInput, toIsoDate } from '../../lib/time';
+  import { formatClock, formatMoney, hhmm, noBreak, parseTimeInput, toIsoDate } from '../../lib/time';
   import { tooltip } from '../../lib/ui/actions';
   import { layoutPoint } from '../../lib/zoom';
   import Button from '../../lib/ui/Button.svelte';
@@ -398,7 +398,7 @@
             >
             <span class="earn-note">{t('~{money} earned so far', { money: formatMoney($liveEarnings) })}</span>
           </span>
-          <span class="target num" in:fade={{ duration: 200 }}>{targetText($elapsedSeconds, target, $wallClock, paused)}</span>
+          <span class="target num" in:fade={{ duration: 200 }}>{noBreak(targetText($elapsedSeconds, target, $wallClock, paused))}</span>
         {:else}
           <button
             type="button"
@@ -468,12 +468,12 @@
       {idleGreeting(new Date($wallClock), $timer.day_off)}{#if weekLine}{@render moreBtn()}{/if}
     {/if}
   </p>
-  {#if weekLine && detailsOpen}<p class="week num" in:fade={{ duration: 160 }}>{weekLine}</p>{/if}
+  {#if weekLine && detailsOpen}<p class="week num" in:fade={{ duration: 160 }}>{noBreak(weekLine)}</p>{/if}
 
   {#if stillWorking}
     <div class="still" role="status" transition:fade={{ duration: 200 }}>
       <Icon name="warning" size={16} />
-      <span><strong>{t('Still working?')}</strong> {stillWorkingText($elapsedSeconds, target)}</span>
+      <span><strong>{t('Still working?')}</strong> {noBreak(stillWorkingText($elapsedSeconds, target))}</span>
       <button type="button" class="link" disabled={$busy} onclick={() => openEdit('stop')}>{t('Stop at…')}</button>
       <button type="button" class="link" onclick={() => stillWorkingDismissed.set($timer.start_iso)}>{t('Keep going')}</button>
     </div>

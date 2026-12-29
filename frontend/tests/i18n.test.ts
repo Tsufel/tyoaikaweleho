@@ -82,6 +82,18 @@ describe('dates, durations and numbers', () => {
     });
   });
 
+  it('keeps a duration in running text on one line in both', async () => {
+    const texts = async (search: string) => {
+      const m = await load(search, time);
+      const { minutesText } = await import('../src/lib/breaks');
+      return [`+${m.formatDuration(1755)} / ${minutesText(75)}.`, `(${minutesText(30)}, ${minutesText(120)})`, '2 hours, 3 minutes, 8 h 5 shifts'].map((s) =>
+        shown(m.noBreak(s)),
+      );
+    };
+    expect(await texts('')).toEqual(['+29h_15m / 1_h_15_min.', '(30_min, 2_h)', '2 hours, 3 minutes, 8_h 5 shifts']);
+    expect(await texts('?lang=fi')).toEqual(['+29_h_15_min / 1_h_15_min.', '(30_min, 2_h)', '2 hours, 3 minutes, 8_h 5 shifts']);
+  });
+
   it('reads what is typed the same in both', async () => {
     const m = await load('?lang=fi', time);
     expect([m.parseTimeInput('930'), m.parsePayRate('20,50'), m.parseDateInput('5.1.2026')]).toEqual(['09:30', 20.5, '2026-01-05']);

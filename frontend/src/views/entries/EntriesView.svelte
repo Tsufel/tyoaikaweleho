@@ -28,9 +28,10 @@
     showEntry,
     viewMonth,
   } from '../../lib/stores/entries';
+  import { todayIso } from '../../lib/stores/app';
   import { dlc } from '../../lib/stores/settings';
   import { dismiss, toast } from '../../lib/stores/toasts';
-  import { defaultEntryDate, describeEntry, formatHM, formatMoney, monthLabel, monthLabelIn, toIsoDate } from '../../lib/time';
+  import { defaultEntryDate, describeEntry, formatHM, formatMoney, fromIsoDate, monthLabel, monthLabelIn } from '../../lib/time';
   import Button from '../../lib/ui/Button.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
   import Menu, { type MenuItem } from '../../lib/ui/Menu.svelte';
@@ -103,11 +104,7 @@
   /** After "in". */
   const labelIn = $derived(monthLabelIn($viewMonth.year, $viewMonth.month));
   const summary = $derived(summaryText(monthSummary(view?.entries ?? [])));
-  /** Re-read with each month load, so the today mark follows midnight. */
-  const todayIso = $derived.by(() => {
-    void $month;
-    return toIsoDate(new Date());
-  });
+  const today = $derived(fromIsoDate($todayIso)!);
 
   let editor = $state<Editor | null>(null);
   let editorEl = $state<HTMLInputElement>();
@@ -852,14 +849,14 @@
           <span class="empty-glow"></span>
           <img src={wizard} alt="" width="512" height="512" />
         </span>
-        <p>{emptyText(labelIn, isSameMonth($viewMonth, new Date()))}</p>
+        <p>{emptyText(labelIn, isSameMonth($viewMonth, today))}</p>
         <p class="hint">{EMPTY_HINT}</p>
         <div class="empty-actions">
           <Button variant="primary" icon="plus" onclick={addEntry}>{t('Add entry')}</Button>
           <Button variant="secondary" icon="calendar" onclick={addTimeOff}>{t('Add time off')}</Button>
-          {#if !isSameMonth($viewMonth, new Date())}
+          {#if !isSameMonth($viewMonth, today)}
             <Button variant="ghost" onclick={() => goToCurrentMonth()}>
-              {t('Back to {month}', { month: monthLabel(new Date().getFullYear(), new Date().getMonth() + 1) })}
+              {t('Back to {month}', { month: monthLabel(today.getFullYear(), today.getMonth() + 1) })}
             </Button>
           {/if}
         </div>
@@ -889,7 +886,7 @@
               data-id={e?.id}
               class={e ? 'entry' : 'week'}
               class:selected={!!e && e.id === $selectedId}
-              class:today={!!e && e.date === todayIso}
+              class:today={!!e && e.date === $todayIso}
               class:weekend={!!e && (isWeekend(e.date) || !!holiday)}
               aria-selected={e ? e.id === $selectedId : undefined}
               tabindex={e ? (e.id === focusId ? 0 : -1) : undefined}
@@ -903,7 +900,7 @@
             >
               {#if e}
                 <td class="c-date num" title={dateTitle(e.display_date, holiday)}>
-                  {#if e.date === todayIso}<span class="today-dot" aria-hidden="true"></span>{/if}{shortDate(e.date)}{#if e.date === todayIso}<span class="sr-only">, {t('today')}</span>{/if}{#if holiday}<span
+                  {#if e.date === $todayIso}<span class="today-dot" aria-hidden="true"></span>{/if}{shortDate(e.date)}{#if e.date === $todayIso}<span class="sr-only">, {t('today')}</span>{/if}{#if holiday}<span
                       class="holiday-mark"
                       aria-hidden="true"></span><span class="sr-only">, {holiday}</span>{/if}{#if e.overlap}<button
                       type="button"

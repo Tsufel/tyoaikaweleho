@@ -15,6 +15,7 @@ vi.hoisted(() => {
   Element.prototype.animate ??= function () {
     return { cancel() {}, finish() {}, onfinish: null, currentTime: 0, effect: null } as unknown as Animation;
   };
+  Element.prototype.getAnimations ??= () => [];
 });
 // the whole Settings page takes jsdom a while when every test file runs at once
 vi.setConfig({ testTimeout: 20_000 });
@@ -32,6 +33,8 @@ const { applySettings, settings, shifts } = await import('../src/lib/stores/sett
 const { clearToasts, runUndo, toasts } = await import('../src/lib/stores/toasts');
 const { refreshTimer, timer } = await import('../src/lib/stores/timer');
 const { jobDraft } = await import('../src/views/timer/timerActions');
+const { handleCloseRequest } = await import('../src/views/modals/closeFlow');
+const { overlay, promptUpdate } = await import('../src/views/settings/updateFlow');
 const { default: SettingsView } = await import('../src/views/settings/SettingsView.svelte');
 const { default: EntryModal } = await import('../src/views/entries/EntryModal.svelte');
 
@@ -61,6 +64,31 @@ const unsaved = () => !!document.querySelector('.unsaved');
 async function open() {
   render(SettingsView);
   await waitFor(() => expect(names()).toEqual(START));
+}
+
+/** Makes this name the saved default. */
+async function makeDefault(name: string) {
+  await bridge.api.save_settings({ ...get(settings), pay_rate: '20', default_job_shift: name });
+  settings.update((s) => ({ ...s, default_job_shift: name }));
+  await refreshTimer();
+}
+
+const defaultNow = async () => {
+  const r = await bridge.api.get_settings();
+  return r.ok ? r.settings.default_job_shift : null;
+};
+const jobField = () => document.getElementById('set-job') as HTMLInputElement;
+
+/** Lets the call through only once the returned function is called. */
+function hold(name: 'set_job_shift_hidden' | 'rename_job_shift') {
+  const real = bridge.api[name].bind(bridge.api) as (...a: unknown[]) => Promise<unknown>;
+  let go = () => {};
+  const gate = new Promise<void>((r) => (go = r));
+  vi.spyOn(bridge.api, name).mockImplementation((async (...a: unknown[]) => {
+    await gate;
+    return real(...a);
+  }) as never);
+  return go;
 }
 
 /** Answers the open question with the option of this id. */
@@ -219,6 +247,219 @@ describe('Settings → Job shifts', () => {
     expect(document.getElementById('set-job')).toHaveProperty('value', next);
     expect(rate.value).toBe('33');
     expect(unsaved()).toBe(true);
+  });
+
+  // first in the list and not: only the second needs the order put back too
+  it.each(['Sales', 'Support'])('Undo makes a hidden %s the default again', async (def) => {
+    await makeDefault(def);
+    await open();
+    await fireEvent.click(button(`Hide ${def}`));
+    const next = START.filter((n) => n !== def)[0];
+    await waitFor(() => expect(get(toasts)[0]?.message).toContain(`The default is now '${next}'.`));
+    expect(await defaultNow()).toBe(next);
+    runUndo();
+    await waitFor(() => expect(names()).toEqual(START));
+    await waitFor(async () => expect(await defaultNow()).toBe(def));
+    await waitFor(() => expect(jobField().value).toBe(def));
+    expect(get(settings).default_job_shift).toBe(def);
+    expect(get(jobDraft)).toBe(def);
+    expect(unsaved()).toBe(false);
+  });
+
+  it('Undo reaches a Settings page opened after the hide', async () => {
+    await makeDefault('Support');
+    await open();
+    await fireEvent.click(button('Hide Support'));
+    await waitFor(() => expect(get(toasts)[0]?.message).toContain("The default is now 'Sales'."));
+    cleanup();
+    render(SettingsView);
+    await waitFor(() => expect(names()).not.toContain('Support'));
+    expect(jobField().value).toBe('Sales');
+    runUndo();
+    await waitFor(() => expect(names()).toEqual(START));
+    await waitFor(() => expect(jobField().value).toBe('Support'));
+    expect(unsaved()).toBe(false);
+    const sent = vi.spyOn(bridge.api, 'save_settings');
+    await fireEvent.click(button('Save'));
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+    expect(sent.mock.calls[0][0].default_job_shift).toBe('Support');
+    await waitFor(() => expect(get(toasts).map((t) => t.message)).toContain('Settings saved.'));
+  });
+
+  it('Undo keeps a default chosen since', async () => {
+    await makeDefault('Sales');
+    await open();
+    await fireEvent.click(button('Hide Sales'));
+    await waitFor(() => expect(get(toasts)[0]?.message).toContain("The default is now 'Support'."));
+    await makeDefault('Training');
+    runUndo();
+    await waitFor(() => expect(names()).toEqual(START));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await defaultNow()).toBe('Training');
+    expect(get(settings).default_job_shift).toBe('Training');
+  });
+
+  it('a move while a name is being hidden waits for it', async () => {
+    await open();
+    const go = hold('set_job_shift_hidden');
+    await fireEvent.click(button('Hide Support'));
+    await fireEvent.click(button('Move Training up'));
+    go();
+    const want = ['Sales', 'Warehouse', 'Training', 'Sales/Support', 'Onboarding'];
+    await waitFor(() => expect(names()).toEqual(want));
+    await waitFor(async () => expect(await saved()).toEqual(want));
+    expect(get(dialogs)).toEqual([]);
+  });
+});
+
+describe('a name left in a field', () => {
+  const rename = async (from: string, to: string) => {
+    await fireEvent.click(button(`Rename ${from}`));
+    const input = screen.getByRole('textbox', { name: `New name for ${from}` });
+    await fireEvent.input(input, { target: { value: to } });
+    return input;
+  };
+  const add = () => screen.getByLabelText<HTMLInputElement>('Add a shift');
+
+  it('is renamed by Save, before the settings go', async () => {
+    await makeDefault('Sales');
+    await open();
+    expect(unsaved()).toBe(false);
+    await rename('Sales', 'Selling');
+    expect(unsaved()).toBe(true);
+    const sent = vi.spyOn(bridge.api, 'save_settings');
+    await fireEvent.click(button('Save'));
+    expect(sent).not.toHaveBeenCalled();
+    await answer('everywhere');
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(sent.mock.calls[0][0].default_job_shift).toBe('Selling');
+    expect((await saved())[0]).toBe('Selling');
+    expect(await defaultNow()).toBe('Selling');
+  });
+
+  it('holds Save up when the rename is cancelled or refused', async () => {
+    await open();
+    const input = await rename('Support', 'Help');
+    const sent = vi.spyOn(bridge.api, 'save_settings');
+    await fireEvent.click(button('Save'));
+    await answer('cancel');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).not.toHaveBeenCalled();
+    expect(input).toHaveProperty('value', 'Help');
+    await fireEvent.input(input, { target: { value: ' ' } });
+    await fireEvent.click(button('Save'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Enter a shift name.');
+    expect(sent).not.toHaveBeenCalled();
+    expect(await saved()).toEqual(START);
+  });
+
+  it('is added by Save too, without changing the default', async () => {
+    await makeDefault('Sales');
+    await open();
+    await fireEvent.input(add(), { target: { value: 'Delivery' } });
+    expect(unsaved()).toBe(true);
+    await fireEvent.click(button('Save'));
+    await waitFor(async () => expect(await saved()).toContain('Delivery'));
+    await waitFor(() => expect(get(toasts).map((t) => t.message)).toEqual(['Settings saved.']));
+    expect(await defaultNow()).toBe('Sales');
+  });
+});
+
+describe('closing Weleho with Settings open', () => {
+  let close: ReturnType<typeof vi.spyOn>;
+  let show: ReturnType<typeof vi.spyOn>;
+  const edit = () => fireEvent.input(document.getElementById('set-rate')!, { target: { value: '33' } });
+  const rate = async () => {
+    const r = await bridge.api.get_settings();
+    return r.ok ? r.settings.pay_rate : null;
+  };
+  beforeEach(async () => {
+    await open();
+    close = vi.spyOn(bridge.api, 'close_app');
+    show = vi.spyOn(bridge.api, 'open_window');
+  });
+
+  it('asks nothing when all is saved', async () => {
+    await handleCloseRequest();
+    expect(close).toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+    expect(get(dialogs)).toEqual([]);
+  });
+
+  it('Save saves first, with the window up for the question', async () => {
+    await edit();
+    const closing = handleCloseRequest();
+    const q = await answer('save');
+    expect(q.options.map((o) => o.id)).toEqual(['save', 'discard', 'cancel']);
+    expect(show).toHaveBeenCalledTimes(1);
+    await closing;
+    expect(await rate()).toBe(33);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('Discard closes without saving, Cancel stays', async () => {
+    const before = await rate();
+    await edit();
+    let closing = handleCloseRequest();
+    await answer('cancel');
+    await closing;
+    expect(close).not.toHaveBeenCalled();
+    expect(unsaved()).toBe(true);
+    closing = handleCloseRequest();
+    await answer('discard');
+    await closing;
+    expect(close).toHaveBeenCalled();
+    expect(await rate()).toBe(before);
+  });
+
+  it('a save that fails keeps it open', async () => {
+    await fireEvent.input(document.getElementById('set-rate')!, { target: { value: 'x' } });
+    const closing = handleCloseRequest();
+    await answer('save');
+    await closing;
+    expect(close).not.toHaveBeenCalled();
+    expect(unsaved()).toBe(true);
+  });
+});
+
+describe('installing an update with Settings open', () => {
+  const rate = async () => {
+    const r = await bridge.api.get_settings();
+    return r.ok ? r.settings.pay_rate : null;
+  };
+  /** Presses Install in the update prompt. */
+  const accept = async () => {
+    const done = promptUpdate('9.9.9', '2.1.9', { wait: false });
+    const d = await waitFor(() => {
+      const open = get(dialogs)[0];
+      if (open?.type !== 'sheet') throw new Error('no prompt');
+      return open;
+    });
+    d.resolve(true);
+    return done;
+  };
+
+  it('asks about unsaved changes first', async () => {
+    const install = vi.spyOn(bridge.api, 'install_update').mockResolvedValue({ ok: true, status: 'ok' });
+    await open();
+    await fireEvent.input(document.getElementById('set-rate')!, { target: { value: '33' } });
+    let done = accept();
+    await answer('cancel');
+    await done;
+    expect(install).not.toHaveBeenCalled();
+    expect(get(overlay)).toBeNull();
+    expect(unsaved()).toBe(true);
+    let stored: number | null = null;
+    install.mockImplementation(async () => {
+      stored = await rate();
+      return { ok: true, status: 'ok' };
+    });
+    done = accept();
+    await answer('save');
+    await done;
+    expect(install).toHaveBeenCalledOnce();
+    expect(stored).toBe(33);
+    overlay.set(null);
   });
 });
 

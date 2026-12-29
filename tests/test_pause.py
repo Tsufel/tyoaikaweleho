@@ -649,3 +649,74 @@ def test_far_back_question_counts_worked_time(env, pause, says):
     r = ctrl.timer_adjust("2026-09-23T09:00:00", "08:00")
     assert r["status"] == "needs_confirm"
     assert f"puts {says} on the timer" in r["confirm"]["message"]
+
+
+# ── the pause outlives the automatic break ───────────────────────────────────
+
+def _auto_over_pause(env):
+    # 08:00–14:05 with 20 min paused: the automatic 30 min is the longer
+    ctrl, clock = env
+    _auto(30)
+    _started(ctrl, clock, (_at(11), _at(11, 20)), start=_at(8))
+    clock.now = _at(14, 5)
+    e = ctrl.timer_stop()["entry"]
+    assert _brk(e) == (30, True) and e["paused_minutes"] == 20
+    return ctrl, e
+
+
+def _edit(ctrl, e, how, end, **kw):
+    if how == "inline":
+        return ctrl.update_entry_field(e["id"], "time_out", end)
+    draft = {k: e[k] for k in ("id", "date", "job_shift", "time_in")}
+    return ctrl.save_entry({**draft, "time_out": end, **kw})
+
+
+@pytest.mark.parametrize("how", ["modal", "inline"])
+def test_a_shorter_shift_keeps_its_pause(env, how):
+    ctrl, e = _auto_over_pause(env)
+    r = _edit(ctrl, e, how, "13:50")             # under 6 h: no automatic break
+    assert r["status"] == "saved"
+    assert r["entry"]["break_minutes"] == 20 and r["entry"]["minutes"] == 330
+    # undo puts back all of it
+    back = ctrl.revert_entry(r["before"], r["token"])["entry"]
+    assert _brk(back) == (30, True) and back["paused_minutes"] == 20
+    # and a shift made long enough again gets the automatic break back
+    _edit(ctrl, e, how, "13:50")
+    assert _edit(ctrl, e, how, "14:10")["entry"]["break_minutes"] == 30
+
+
+def test_a_kept_pause_is_shorter_than_the_shift(env):
+    ctrl, e = _auto_over_pause(env)
+    r = _edit(ctrl, e, "inline", "08:15")
+    assert r["entry"]["break_minutes"] == 14 and r["entry"]["minutes"] == 1
+
+
+def test_a_reopened_shift_gets_its_pause_back(env):
+    ctrl, e = _auto_over_pause(env)
+    assert _edit(ctrl, e, "modal", "")["entry"]["break_minutes"] == 0
+    storage.save_settings({"break_rule": {"enabled": False, "min_shift_minutes": 360,
+                                          "deduct_minutes": 30}})
+    assert _edit(ctrl, e, "modal", "14:05")["entry"]["break_minutes"] == 20
+
+
+@pytest.mark.parametrize("typed, now", [({"break_minutes": 5}, 5), ({"break_auto": True}, 0)])
+def test_a_chosen_break_forgets_the_pause(env, typed, now):
+    ctrl, e = _auto_over_pause(env)
+    r = _edit(ctrl, e, "modal", "13:50", **typed)
+    assert r["entry"]["break_minutes"] == now and "paused_minutes" not in r["entry"]
+    [stored] = storage.load_all_entries()
+    assert "paused_minutes" not in stored.to_dict()
+
+
+def test_only_an_automatic_break_stores_the_pause(env):
+    ctrl, clock = env
+    _auto(30)
+    _started(ctrl, clock, (_at(11), _at(11, 45)))
+    clock.now = _at(17)
+    assert "paused_minutes" not in ctrl.timer_stop()["entry"]
+
+
+@pytest.mark.parametrize("value", [True, "20", -1, 1440, None])
+def test_a_strange_stored_pause_is_kept_and_ignored(value):
+    e = storage.WorkEntry.from_dict({"id": "a", "date": "2026-09-23", "paused_minutes": value})
+    assert e.paused_minutes == 0 and e.to_dict()["paused_minutes"] == value

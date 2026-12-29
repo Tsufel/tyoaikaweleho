@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { t } from '../i18n';
+  import { noBreak } from '../time';
   import { dismiss, runToastAction, toasts, type Toast } from '../stores/toasts';
-  import { pageVisible, windowFocused } from '../stores/app';
+  import { modalOpen, pageVisible, windowFocused } from '../stores/app';
   import { fly, flip } from '../motion';
   import { portal } from './actions';
   import Icon, { type IconName } from './Icon.svelte';
@@ -41,6 +42,7 @@
   use:portal
   bind:this={stackEl}
   class="toasts"
+  class:over-modal={$modalOpen > 0}
   aria-label={t('Notifications')}
   onpointerenter={() => timers.hold('hover', true)}
   onpointerleave={() => timers.hold('hover', false)}
@@ -58,7 +60,7 @@
         use:liquidGlass={'toast'}
       >
         <span class="ic"><Icon name={ICONS[item.tone]} size={18} /></span>
-        <span class="msg">{item.message}</span>
+        <span class="msg">{noBreak(item.message)}</span>
         {#if item.count > 1}
           <span class="count"><span aria-hidden="true">×{item.count}</span><span class="sr-only">{t('({n} times)', { n: item.count })}</span></span>
         {/if}
@@ -82,6 +84,12 @@
     z-index: 200;
     width: min(520px, calc(100vw - 32px));
     pointer-events: none;
+    transition: bottom var(--dur-fast);
+  }
+  /* A tall modal ends 24px from the window's edge: stay clear of its buttons
+     (44px high at most, with 22px under them). */
+  .over-modal {
+    bottom: 100px;
   }
   .stack {
     display: flex;

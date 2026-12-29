@@ -361,3 +361,29 @@ def test_reimport_own_export(tmp_path, tmp_storage, fmt):
     assert got == sorted(_ROUND_TRIP)
     # and a second import finds them all as duplicates
     assert import_from_file(p) == (0, len(_ROUND_TRIP))
+
+
+@pytest.mark.parametrize("fmt", ["Simple", "Full"])
+def test_notes_survive_export_and_import(tmp_path, tmp_storage, fmt):
+    from excel_export import export_month
+    entries = [storage.WorkEntry(id=str(i), date=f"2026-05-0{i}", job_shift="Sales",
+                                 time_in="09:00", time_out="17:00", note=note)
+               for i, note in enumerate(["=1+1", "", "Iltavuoro, ei lounasta"], 1)]
+    p = str(tmp_path / f"{fmt}.xlsx")
+    export_month(entries, 2026, 5, p, fmt=fmt, include_pay=True)
+    assert import_from_file(p) == (3, 0)
+    assert [e.note for e in storage.load_month(2026, 5)] == ["=1+1", "", "Iltavuoro, ei lounasta"]
+
+
+def test_a_foreign_note_is_cleaned_not_refused(tmp_path, tmp_storage):
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Date", "Start", "End", " Notes "])
+    for day, note in enumerate(["two\nlines\there", "a\u202eb\x85c", 42, "x" * 300, None], 1):
+        ws.append([datetime(2026, 5, day), "09:00", "17:00", note])
+    p = str(tmp_path / "t.xlsx")
+    wb.save(p)
+    assert import_from_file(p) == (5, 0)
+    notes = [e.note for e in storage.load_month(2026, 5)]
+    assert notes == ["two lines here", "ab c", "42", "x" * storage.NOTE_MAX, ""]
+    assert [storage.clean_note(n) for n in notes] == notes

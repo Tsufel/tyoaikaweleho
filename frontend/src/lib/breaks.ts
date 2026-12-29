@@ -15,27 +15,34 @@ export function autoBreak(gross: number, rule: BreakRule): number {
   return rule.enabled && gross >= rule.min_shift_minutes && rule.deduct_minutes < gross ? rule.deduct_minutes : 0;
 }
 
-/** utils.apply_break_rule: the break a closed shift is saved with. */
+/** A shift's break, as WorkEntry stores it. */
+export interface ShiftBreak {
+  break_minutes: number;
+  break_auto: boolean;
+  paused_minutes?: number;
+}
+
+/** utils.apply_break_rule: the break a closed shift is saved with, at least
+ *  as long as it was paused. */
 export function breakByRule(
   gross: number,
   rule: BreakRule,
-  now: { break_minutes: number; break_auto: boolean } = { break_minutes: 0, break_auto: false },
-): { break_minutes: number; break_auto: boolean } {
-  if (gross <= 0) return { break_minutes: 0, break_auto: false };
-  if (rule.enabled) return { break_minutes: autoBreak(gross, rule), break_auto: true };
-  return { break_minutes: now.break_minutes >= gross ? 0 : now.break_minutes, break_auto: now.break_auto };
+  now: ShiftBreak = { break_minutes: 0, break_auto: false },
+): ShiftBreak {
+  if (gross <= 0) return { ...now, break_minutes: 0, break_auto: false };
+  const paused = Math.min(now.paused_minutes ?? 0, gross - 1);
+  if (rule.enabled) return { ...now, break_minutes: Math.max(paused, autoBreak(gross, rule)), break_auto: true };
+  return { ...now, break_minutes: Math.max(paused, now.break_minutes >= gross ? 0 : now.break_minutes) };
 }
 
 /** The break of a shift from the timer: its paused time, or the automatic
- *  break when that's longer. Always at least a minute shorter than the shift. */
-export function timerBreak(
-  gross: number,
-  pausedMinutes: number,
-  rule: BreakRule,
-): { break_minutes: number; break_auto: boolean } {
+ *  break when that's longer (it then keeps the paused time for later edits).
+ *  Always at least a minute shorter than the shift. */
+export function timerBreak(gross: number, pausedMinutes: number, rule: BreakRule): ShiftBreak {
   const byRule = breakByRule(gross, rule);
   const paused = Math.min(pausedMinutes, gross - 1);
-  return paused > byRule.break_minutes ? { break_minutes: paused, break_auto: false } : byRule;
+  if (paused > byRule.break_minutes) return { break_minutes: paused, break_auto: false };
+  return paused > 0 ? { ...byRule, paused_minutes: paused } : byRule;
 }
 
 /** The paused time as saved with a rounded shift: the nearest 15 minutes, so
@@ -50,7 +57,7 @@ export function roundPause(gross: number, pausedMinutes: number, step: number): 
  *  (ShiftController._settle_break). `stored` is null for a new shift; a
  *  shift whose times didn't change keeps its break. */
 export function untypedBreak(
-  stored: { break_minutes: number; break_auto: boolean; gross_minutes: number | null } | null,
+  stored: (ShiftBreak & { gross_minutes: number | null }) | null,
   timesChanged: boolean,
   gross: number,
   rule: BreakRule,

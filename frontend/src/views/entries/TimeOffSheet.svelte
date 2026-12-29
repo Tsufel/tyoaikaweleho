@@ -3,12 +3,15 @@
   import { absenceText, groupAbsences, kindLabel, rangeText, workdaysText, yearText, yearWorkdays } from '../../lib/absences';
   import { onEvent } from '../../lib/api/events';
   import type { AbsenceRow } from '../../lib/api/types';
+  import { isTyping } from '../../lib/focusRefresh';
   import { t } from '../../lib/i18n';
   import { flip } from '../../lib/motion';
+  import { todayIso } from '../../lib/stores/app';
   import { askYesNo, openSheet } from '../../lib/stores/confirm';
+  import { topModal } from '../../lib/stores/modals';
   import { settings } from '../../lib/stores/settings';
   import { runUndo } from '../../lib/stores/toasts';
-  import { toIsoDate } from '../../lib/time';
+  import { restoreFocusLater } from '../../lib/ui/actions';
   import Button from '../../lib/ui/Button.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
   import Modal from '../../lib/ui/Modal.svelte';
@@ -29,8 +32,8 @@
   let list = $state<HTMLElement>();
   let showPast = $state(false);
 
-  const today = toIsoDate(new Date());
-  const thisYear = Number(today.slice(0, 4));
+  const today = $derived($todayIso);
+  const thisYear = $derived(Number(today.slice(0, 4)));
   const groups = $derived(groupAbsences($absences ?? [], today));
   const pastCount = $derived(groups.past.reduce((n, g) => n + g.rows.length, 0));
   const sums = (year: number) => yearText(year, yearWorkdays($absences ?? [], year, $settings.balance.days));
@@ -69,19 +72,44 @@
 
   const buttons = () => [...(list?.querySelectorAll<HTMLButtonElement>('[data-act="delete"]') ?? [])];
 
-  /** After a row is gone: the same spot in the list, or the form. */
-  async function focusAt(i: number) {
-    await tick();
+  /** After a row is gone: the same spot in the list, or the line that says it
+   *  is empty. Not a text field, where Ctrl+Z may be the field's own. */
+  function spotAt(i: number): HTMLElement | null {
     const all = buttons();
-    (all[Math.min(i, all.length - 1)] ?? document.getElementById('time-off-from'))?.focus();
+    return all[Math.min(i, all.length - 1)] ?? list?.querySelector<HTMLElement>('.none') ?? null;
   }
+
+  /** After an edit, which may move a row between Upcoming and Past. */
+  const spotOf = (row: AbsenceRow): HTMLElement | null =>
+    [...(list?.querySelectorAll('li') ?? [])].find((li) => li.dataset.id === row.id)?.querySelector<HTMLElement>('[data-act="edit"]') ??
+    list?.querySelector<HTMLElement>('[data-act="past"]') ??
+    null;
+
+  /** Until the sheet opened on top of `own` is gone, and with it its hold on
+   *  the focus. */
+  const backTo = (own: number | null) =>
+    new Promise<void>((resolve) => {
+      let off = () => {};
+      let done = false;
+      off = topModal.subscribe((id) => {
+        if (id !== own) return;
+        done = true;
+        off();
+        resolve();
+      });
+      if (done) off();
+    });
 
   const placeOf = (row: AbsenceRow) => buttons().findIndex((b) => b.closest<HTMLElement>('li')?.dataset.id === row.id);
 
   async function edit(row: AbsenceRow) {
     const at = placeOf(row);
+    const own = $topModal;
     const done = await openSheet<{ row: AbsenceRow }, 'saved' | 'deleted' | null>(TimeOffEdit, { row });
-    if (done === 'deleted') await focusAt(at);
+    if (!done) return;
+    await backTo(own);
+    // after the sheet's own try, which fails when the row's button is new
+    restoreFocusLater(done === 'deleted' ? spotAt(at) : spotOf(row), null);
   }
 
   let deleting = false;
@@ -90,15 +118,19 @@
     deleting = true;
     const at = placeOf(row);
     try {
-      if (await deleteAbsence(row)) await focusAt(at);
+      if (!(await deleteAbsence(row))) return;
+      await tick();
+      spotAt(at)?.focus();
     } finally {
       deleting = false;
     }
   }
 
-  /** The app's own Ctrl+Z rests while a sheet is open. */
-  function onListKey(e: KeyboardEvent) {
+  /** The app's own Ctrl+Z rests while a sheet is open. In a field with
+   *  something typed it is the field's own. */
+  function onKey(e: KeyboardEvent) {
     if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+    if (isTyping(e.target as Element) && form?.changed()) return;
     if (runUndo()) e.preventDefault();
   }
 </script>
@@ -112,7 +144,7 @@
           {#if a.from <= today && a.to >= today}<span class="tag">{t('Now')}</span>{/if}
           <span class="more" title={a.note || undefined}>{kindLabel(a.kind)} · {workdaysText(a.workdays)}{a.note ? ` · ${a.note}` : ''}</span>
         </div>
-        <Button variant="ghost" size="sm" square icon="edit" label={t('Edit {absence}', { absence: absenceText(a) })} tooltip={t('Edit')} onclick={() => edit(a)} />
+        <Button variant="ghost" size="sm" square icon="edit" label={t('Edit {absence}', { absence: absenceText(a) })} tooltip={t('Edit')} data-act="edit" onclick={() => edit(a)} />
         <Button variant="ghost" size="sm" square icon="trash" label={t('Delete {absence}', { absence: absenceText(a) })} tooltip={t('Delete')} data-act="delete" onclick={() => remove(a)} />
       </li>
     {/each}
@@ -120,14 +152,14 @@
 {/snippet}
 
 <Modal title={t('Time off')} onclose={dismiss} closeButton initialFocus="#time-off-from">
-  <div class="sheet">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="sheet" onkeydown={onKey}>
     <div class="add">
       <TimeOffForm bind:this={form} id="time-off" {firstDay} bind:saving onsaved={added} />
       <div class="add-button"><Button variant="primary" glow icon="plus" type="submit" form="time-off" loading={saving}>{t('Add time off')}</Button></div>
     </div>
 
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="list" bind:this={list} onkeydown={onListKey}>
+    <div class="list" bind:this={list}>
       {#if $absencesError !== null}
         <p class="error" role="alert"><Icon name="warning" size={13} /> {t('Could not read the list. {reason}', { reason: $absencesError })}</p>
       {/if}
@@ -136,13 +168,13 @@
         {#if groups.upcoming.length}
           {@render rows(groups.upcoming, t('Upcoming time off'))}
         {:else}
-          <p class="muted">{t('No time off planned.')}</p>
+          <p class="muted none" tabindex="-1">{t('No time off planned.')}</p>
         {/if}
         {#each totals as line (line)}<p class="muted">{line}</p>{/each}
 
         {#if pastCount}
           <div>
-            <Button variant="ghost" size="sm" icon={showPast ? 'chevron-up' : 'chevron-down'} aria-expanded={showPast} onclick={() => (showPast = !showPast)}>
+            <Button variant="ghost" size="sm" icon={showPast ? 'chevron-up' : 'chevron-down'} aria-expanded={showPast} data-act="past" onclick={() => (showPast = !showPast)}>
               {t(showPast ? 'Past ({n})' : 'Show past ({n})', { n: pastCount })}
             </Button>
           </div>

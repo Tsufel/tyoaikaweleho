@@ -3,7 +3,7 @@ import { onEvent } from '../../lib/api/events';
 import type { TimerState } from '../../lib/api/types';
 import { t } from '../../lib/i18n';
 import { dismissConfirm, reportError } from '../../lib/stores/confirm';
-import { commitEdits } from '../../lib/stores/editGuard';
+import { commitEdits, settleBeforeClose } from '../../lib/stores/editGuard';
 import { focusTopModal } from '../../lib/stores/modals';
 import { refreshTimer, setTimer } from '../../lib/stores/timer';
 import { toast } from '../../lib/stores/toasts';
@@ -26,7 +26,7 @@ export async function handleCloseRequest(): Promise<void> {
     if (!state.running && dismissConfirm('close_running')) stopped = state;
   });
   try {
-    if (!(await commitEdits())) return;
+    if (!(await commitEdits()) || !(await settleBeforeClose())) return;
     const r = await runFlow((c): ReturnType<typeof api.close_app> =>
       stopped ? Promise.resolve({ ok: true, status: 'cancelled', timer: stopped }) : api.close_app(c),
     );

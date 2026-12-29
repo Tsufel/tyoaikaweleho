@@ -15,8 +15,19 @@ import { jobDraft } from '../timer/timerActions';
 export const shiftRows = writable<JobShift[] | null>(null);
 export const shiftsError = writable<string | null>(null);
 
-/** Told after a rename (its new name) or a hide (null). */
+/** Told after a rename (its new name), a hide (null) or its Undo. */
 export type ShiftChanged = (name: string, now: string | null) => void;
+
+const listeners = new Set<ShiftChanged>();
+
+/** For the Settings page that is open: an Undo may come after the one that
+ *  hid the name has closed. Returns the unsubscribe. */
+export function onShiftChanged(fn: ShiftChanged): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+const changed: ShiftChanged = (name, now) => listeners.forEach((fn) => fn(name, now));
 
 const visibleNames = () => (get(shiftRows) ?? []).filter((s) => !s.hidden).map((s) => s.name);
 
@@ -36,6 +47,19 @@ function inTurn<T>(fn: () => Promise<T>): Promise<T> {
   const p = last.then(fn);
   last = p.catch(() => {});
   return p;
+}
+
+/** Running or waiting changes to which names there are. */
+let naming = 0;
+function renaming<T>(fn: () => Promise<T>): Promise<T> {
+  naming++;
+  return inTurn(fn).finally(() => naming--);
+}
+
+/** Resolves once a rename, hide or Undo that is running has its answer, so
+ *  the list on screen has the names a new order needs. */
+export async function namesSettled(): Promise<void> {
+  while (naming) await last;
 }
 
 export async function loadShifts(): Promise<void> {
@@ -61,8 +85,8 @@ async function follow(name: string, now: string | null): Promise<void> {
 export type RenameResult = { done: true; name: string } | { done: false; error?: string };
 
 /** Asks about past entries when there are any. `error` goes under the field. */
-export function renameShift(name: string, to: string, changed: ShiftChanged): Promise<RenameResult> {
-  return inTurn(async () => {
+export function renameShift(name: string, to: string): Promise<RenameResult> {
+  return renaming(async () => {
     const next = to.trim().replace(/\s+/g, ' ');
     const r = await runFlow((c) => api.rename_job_shift(name, next, c));
     if (r.status === 'cancelled') return { done: false };
@@ -81,8 +105,8 @@ export function renameShift(name: string, to: string, changed: ShiftChanged): Pr
 }
 
 /** Hides a name; one that nothing uses is dropped from the list instead. */
-export function hideShift({ name }: JobShift, changed: ShiftChanged): Promise<boolean> {
-  return inTurn(async () => {
+export function hideShift({ name }: JobShift): Promise<boolean> {
+  return renaming(async () => {
     const order = visibleNames();
     const wasDefault = sameShift(get(settings).default_job_shift, name);
     const r = await api.set_job_shift_hidden(name, true);
@@ -98,29 +122,37 @@ export function hideShift({ name }: JobShift, changed: ShiftChanged): Promise<bo
     const kept = r.all.some((s) => s.hidden && sameShift(s.name, name));
     const said = [t(kept ? "Hid '{name}'." : "Removed '{name}'.", { name })];
     if (wasDefault && now && !sameShift(now, name)) said.push(t("The default is now '{name}'.", { name: now }));
-    toast(said.join(' '), { action: () => bringBack(name, order) });
+    toast(said.join(' '), { action: () => bringBack(name, order, wasDefault ? now : null) });
     return true;
   });
 }
 
-/** Undo of a hide: the name is back, in its old place when nothing else moved. */
-function bringBack(name: string, order: string[]): Promise<void> {
-  return inTurn(async () => {
+/** Undo of a hide: the name is back, in its old place when nothing else moved.
+ *  *instead* is what became the default when this one was: it's the default
+ *  again unless another was chosen since. */
+function bringBack(name: string, order: string[], instead: string | null): Promise<void> {
+  return renaming(async () => {
     const hidden = get(shiftRows)?.some((s) => s.hidden && sameShift(s.name, name));
     const back = hidden ? await api.set_job_shift_hidden(name, false) : await api.add_job_shift(name);
     if (!back.ok) {
       await reportError(back, t('Could not undo'));
       return;
     }
+    if (instead !== null && sameShift(get(settings).default_job_shift, instead)) {
+      const def = await api.set_default_job_shift(name);
+      if (!def.ok) await reportError(def, t('Could not undo'));
+    }
     const same = back.shifts.length === order.length && order.every((n) => back.shifts.includes(n));
     const r = same ? await api.reorder_job_shifts(order) : await api.get_job_shifts();
     if (r.ok) take(r);
     else await loadShifts();
+    await follow(name, name);
+    changed(name, name);
   });
 }
 
 export function unhideShift(name: string): Promise<boolean> {
-  return inTurn(async () => {
+  return renaming(async () => {
     const r = await api.set_job_shift_hidden(name, false);
     if (r.ok) take(r);
     else {
@@ -141,7 +173,10 @@ export function reorderShifts(names: string[]): Promise<void> {
   wanted = names;
   return inTurn(async () => {
     if (wanted !== names) return;
-    const r = await api.reorder_job_shifts(names);
+    // dropped while a hide or its Undo ran: the order needs the names as they are now
+    const now = visibleNames();
+    const order = [...names.filter((n) => now.includes(n)), ...now.filter((n) => !names.includes(n))];
+    const r = await api.reorder_job_shifts(order);
     if (wanted !== names) return;
     if (r.ok) {
       take(r);

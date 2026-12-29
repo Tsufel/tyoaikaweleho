@@ -180,7 +180,7 @@ logs breaks never loses one.
 | `webapp/results.py` | `entry_row`: `minutes` (net), `gross_minutes`, `break_minutes`, `break_auto`, `note`, `earnings` |
 | `achievements.py` | `evaluate(entries, target, rates, today)` takes the rate callable; net/gross per the table; `pet_stats` net |
 | `excel_export.py` | Simple: E = net hours, F "Break" and G "Note" only when the month has any (column B stays as `import_excel._detect_format` expects); Full/EAS: (HOURS) = net, a BREAK column only in months with breaks, H8 = rate at month end plus "Rate x from d.m." lines when mixed; totals summed per entry |
-| `import_excel.py` | read the Break column when present (0:30, 30, "30 min" or decimal hours; a bare number below 5 is hours); apply the rule otherwise |
+| `import_excel.py` | read the Break column when present (0:30, 30, "30 min" or decimal hours; a bare number below 5 is hours) and the Note column; without a Break column our own exports had no breaks, other sheets go by the rule |
 | Frontend | `types.ts`, `mock.ts`; `EntryModal` (Break, Note), `EntriesView` (break chip, note icon), `ShiftSummary` / stop confirm, Settings *Timer & Pay* (rate history, break rule), Stats mixed-rate hint |
 
 ## Data model changes

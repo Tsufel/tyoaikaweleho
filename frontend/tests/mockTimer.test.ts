@@ -112,3 +112,25 @@ describe('mock timer_stop_at / timer_adjust', () => {
     expect((await api.timer_adjust(moved.timer!.start_iso!, '11:00')).status).toBe('invalid');
   });
 });
+
+describe('mock shifts over a change of the clocks (Europe/Helsinki)', () => {
+  const run = async (from: Date, to: Date) => {
+    vi.setSystemTime(from);
+    expect((await api.timer_start('now')).ok).toBe(true);
+    vi.setSystemTime(to);
+  };
+
+  it('says how much the clock time differs', async () => {
+    await run(new Date(2026, 9, 24, 23, 0), new Date(2026, 9, 25, 6, 0));
+    expect(await api.timer_stop('button')).toMatchObject({ status: 'saved', clock_change: -60, entry: { gross_minutes: 420 } });
+    await run(new Date(2027, 2, 27, 23, 0), new Date(2027, 2, 28, 8, 0));
+    expect(await api.timer_stop_at('06:00')).toMatchObject({ status: 'saved', clock_change: 60, entry: { time_out: '06:00' } });
+  });
+
+  it('says nothing on another night', async () => {
+    await run(new Date(2026, 9, 20, 23, 0), new Date(2026, 9, 21, 6, 0));
+    const r = await api.timer_stop('button');
+    expect(r.status).toBe('saved');
+    expect(r).not.toHaveProperty('clock_change');
+  });
+});

@@ -11,7 +11,7 @@ vi.mock('../src/lib/stores/entries', () => ({
   setViewMonth: vi.fn(),
 }));
 
-const { offerRecovery, pendingRecovery } = await import('../src/lib/stores/recovery');
+const { applyRecoveryResult, offerRecovery, pendingRecovery } = await import('../src/lib/stores/recovery');
 const { IDLE_TIMER, timer } = await import('../src/lib/stores/timer');
 const { toasts, clearToasts } = await import('../src/lib/stores/toasts');
 
@@ -76,5 +76,22 @@ describe('offerRecovery', () => {
     await offerRecovery(rec);
     expect(fakeApi.get_recovery).not.toHaveBeenCalled();
     expect(get(pendingRecovery)).toEqual(rec);
+  });
+});
+
+describe('applyRecoveryResult', () => {
+  const saved = { ok: true, status: 'saved', timer: IDLE_TIMER, recovery: null, entry: { id: 'a', break_minutes: 0 } } as const;
+  beforeEach(clearToasts);
+
+  it('says when the clocks changed during the shift', async () => {
+    await applyRecoveryResult({ ...saved, clock_change: -60 } as never);
+    expect(get(toasts)[0].message).toBe(
+      'Shift saved. The clocks went back during this shift, so by clock time it is 1 h shorter than it took.',
+    );
+  });
+
+  it('is quiet about a plain save', async () => {
+    await applyRecoveryResult(saved as never);
+    expect(get(toasts)).toHaveLength(0);
   });
 });

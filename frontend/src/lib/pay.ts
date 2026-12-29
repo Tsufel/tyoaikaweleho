@@ -27,7 +27,9 @@ export function withoutRepeats(rows: readonly PayRateRow[]): PayRateRow[] {
   return rows.filter((r, i) => i === 0 || r.rate !== rows[i - 1].rate);
 }
 
-const money = (x: number) => Math.round(x * 100) / 100;
+/** utils.round_money: euros to the cent, a half cent up. Six decimals first
+ *  and no multiplying, as 1.005 * 100 is 100.49999. */
+export const money = (x: number) => Math.round(Number(`${x.toFixed(6)}e2`)) / 100;
 
 /** Earnings of shifts at their own rates. Minutes are kept per rate and
  *  multiplied once, so one rate comes to exactly minutes / 60 × rate. `extra`

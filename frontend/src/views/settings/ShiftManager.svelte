@@ -10,7 +10,7 @@
   import Icon from '../../lib/ui/Icon.svelte';
   import TextInput from '../../lib/ui/TextInput.svelte';
   import { layoutPoint } from '../../lib/zoom';
-  import { hideShift, loadShifts, renameShift, reorderShifts, shiftRows, shiftsError, unhideShift, type ShiftChanged } from './shiftFlow';
+  import { hideShift, loadShifts, namesSettled, onShiftChanged, renameShift, reorderShifts, shiftRows, shiftsError, unhideShift, type ShiftChanged } from './shiftFlow';
 
   /** The list under Settings → Job shifts. Unlike the form around it, what
    *  is changed here is saved at once. */
@@ -18,8 +18,12 @@
 
   onMount(() => {
     void loadShifts();
-    // a shift saved or deleted meanwhile may be a name's first or last use
-    return onEvent('data:changed', () => void loadShifts());
+    const offs = [
+      onShiftChanged((name, now) => onchange(name, now)),
+      // a shift saved or deleted meanwhile may be a name's first or last use
+      onEvent('data:changed', () => void loadShifts()),
+    ];
+    return () => offs.forEach((f) => f());
   });
 
   /** The order on screen while a row is dragged. */
@@ -55,12 +59,18 @@
     act(visible.findIndex((s) => sameShift(s.name, name)), 'rename')?.focus();
   }
 
-  async function rename(name: string) {
-    if (busy) return;
-    if (draft.trim() === name) return stopRename(name);
+  let renaming: Promise<boolean> | null = null;
+  /** False when it wasn't renamed; the field then stays open. */
+  const rename = (name: string) => (renaming ??= finishRename(name).finally(() => (renaming = null)));
+
+  async function finishRename(name: string): Promise<boolean> {
+    if (draft.trim() === name) {
+      await stopRename(name);
+      return true;
+    }
     busy = true;
     try {
-      const r = await renameShift(name, draft, onchange);
+      const r = await renameShift(name, draft);
       if (r.done) {
         said = t('Renamed to {name}', { name: r.name });
         await stopRename(r.name);
@@ -68,10 +78,17 @@
         error = r.error ?? '';
         document.getElementById('set-shift-name')?.focus();
       }
+      return r.done;
     } finally {
       busy = false;
     }
   }
+
+  /** A name is typed in the rename field that the list doesn't have yet. */
+  export const pending = () => editing !== null && draft.trim() !== editing && saved.some((s) => s.name === editing);
+
+  /** Save counts as the field's Rename. False when it wasn't renamed. */
+  export const commitRename = async (): Promise<boolean> => !pending() || rename(editing!);
 
   function onRenameKey(e: KeyboardEvent, name: string) {
     if (e.key !== 'Enter' && e.key !== 'Escape') return;
@@ -87,8 +104,9 @@
     if (busy) return;
     busy = true;
     try {
-      if (!(await hideShift(row, onchange))) return;
+      if (!(await hideShift(row))) return;
       await tick();
+      if (list?.contains(document.activeElement)) return; // already on another row
       // the row is gone: stay at the same spot in the list
       const at = Math.min(i, visible.length - 1);
       (act(at, 'hide') ?? act(at, 'rename'))?.focus();
@@ -113,8 +131,11 @@
   // ── Order ──
   const place = (name: string) => (said = t('{name}, {place} of {total}', { name, place: names().indexOf(name) + 1, total: visible.length }));
 
-  async function move(i: number, dir: 1 | -1) {
-    const { name } = visible[i];
+  async function move(row: number, dir: 1 | -1) {
+    const { name } = visible[row];
+    await namesSettled(); // a hide that is still running changes the list
+    const i = names().indexOf(name);
+    if (i < 0 || !visible[i + dir]) return;
     void reorderShifts(moved(names(), i, i + dir));
     place(name);
     await tick();

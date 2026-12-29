@@ -62,6 +62,7 @@ def _failed(what: str, exc: Exception, hint: str = _LOCKED) -> str:
 
 
 _BALANCE_PROBLEMS = {   # storage._balance_error, in the user's words
+    "from:": N_("The balance can count from 1.1.2000 at the earliest."),
     "from": N_("The balance needs a date to count from (e.g. 1.1.2027)."),
     "day_minutes": N_("Hours per day must be more than 0 and at most 24."),
     "days": N_("Choose at least one workday."),
@@ -808,6 +809,9 @@ class ShiftController:
         paused = min(paused, gross - 1)
         if paused > entry.break_minutes:
             entry.break_minutes, entry.break_auto = paused, False
+        elif paused > 0:
+            # what stays when a later edit takes the automatic break away
+            entry.paused_minutes = paused
 
     @staticmethod
     def _timer_entry(start: datetime, job_shift: str, end: datetime, pauses=()) -> tuple:
@@ -816,8 +820,11 @@ class ShiftController:
         that says so: {"rounded": {before, token}}, where *before* is the
         entry with the exact times and break and *token* the saved one's
         fingerprint, so "Keep exact" is a revert_entry(before, token). The
-        times can be the same when only a pause was rounded. Rounding never
-        stops a shift from being saved: an unreadable setting saves it exact.
+        times can be the same when only a pause was rounded. {"clock_change":
+        minutes} says how much longer (or, negative, shorter) than it took
+        the shift is by the clock, when the clocks changed during it; the pay
+        goes by the clock. Rounding never stops a shift from being saved: an
+        unreadable setting saves it exact.
         The break goes by the times it's saved with (see _set_break)."""
         t_in, time_out = start.strftime("%H:%M"), end.strftime("%H:%M")
         paused = ShiftController._paused_minutes(start, end, pauses)
@@ -834,6 +841,10 @@ class ShiftController:
         except Exception as exc:  # noqa: BLE001 - never lose the shift over rounding
             storage.append_error_log(f"rounding failed, saved the exact times: {exc!r}")
             times = None
+        said = {}
+        moved = (end - start).total_seconds() - timer_module.elapsed_between(start, end)
+        if round(moved / 60):
+            said["clock_change"] = round(moved / 60)
         exact = copy.copy(entry)
         ShiftController._set_break(exact, paused)
         if times is not None:
@@ -841,16 +852,16 @@ class ShiftController:
         ShiftController._set_break(entry, paused,
                                    rule["step"] if rule and rule["enabled"] else None)
         if times is None and entry.break_minutes == exact.break_minutes:
-            return entry, {}
-        return entry, {"rounded": {"before": stored_entry_dict(exact),
-                                   "token": _fingerprint(entry)}}
+            return exact, said
+        return entry, {**said, "rounded": {"before": stored_entry_dict(exact),
+                                           "token": _fingerprint(entry)}}
 
     def _save_stopped(self, start: datetime, job_shift: str, end: datetime) -> dict:
         """Stop the running shift and save it as start–end (rounded while
         that's on), the time it was paused as its break."""
         t = self._timer
         pauses = t.pauses
-        entry, rounded = self._timer_entry(start, job_shift, end, pauses)
+        entry, said = self._timer_entry(start, job_shift, end, pauses)
         t.stop()
         self._mark_saved(entry.id)
         try:
@@ -867,7 +878,7 @@ class ShiftController:
                                    exc, _LOCKED_STOP),
                            timer=self.timer_state())
         self._clear_session()
-        return R.saved(entry=self._row(entry), timer=self.timer_state(), **rounded,
+        return R.saved(entry=self._row(entry), timer=self.timer_state(), **said,
                        **self._overlap_warning(entry))
 
     @staticmethod
@@ -1126,8 +1137,8 @@ class ShiftController:
                                                         timer=self.timer_state(), recovery=rec)
                     if choice != "save":
                         return R.cancelled(timer=self.timer_state(), recovery=rec)
-                entry, rounded = self._timer_entry(start, rec["job_shift"],
-                                                   _end_after(start, minutes), pauses)
+                entry, said = self._timer_entry(start, rec["job_shift"],
+                                                _end_after(start, minutes), pauses)
                 self._mark_saved(entry.id)
                 try:
                     storage.save_entry(entry)
@@ -1139,7 +1150,7 @@ class ShiftController:
                                    recovery={**rec, "suggested_end": t_out})
                 self._clear_session()
                 return R.saved(entry=self._row(entry), timer=self.timer_state(),
-                               recovery=None, **rounded, **self._overlap_warning(entry))
+                               recovery=None, **said, **self._overlap_warning(entry))
 
             if action == "discard":
                 try:
@@ -1182,7 +1193,8 @@ class ShiftController:
         pay = Pay()
         for e in entries:
             row = entry_row(e, rates)
-            extra.append(rates.extra(e))   # not rounded, unlike row["supplement"]
+            extra.append(rates.extra(e))
+            row["supplement_exact"] = extra[-1]   # so a filtered list adds up the same
             pay.add(row["minutes"] or 0, row["rate"], extra[-1])
             hits = overlapping(e, nearby)
             row["overlap"] = bool(hits)
@@ -1320,6 +1332,9 @@ class ShiftController:
                         entry.note = stored.note
                     entry.break_minutes = stored.break_minutes
                     entry.break_auto = stored.break_auto
+                    entry.paused_minutes = stored.paused_minutes
+                if typed_break or by_rule:   # chosen by hand, so the pause no longer counts
+                    entry.paused_minutes = 0
                 if typed_break:
                     entry.break_minutes, entry.break_auto = draft["break_minutes"], False
                 elif by_rule:
@@ -1802,6 +1817,19 @@ class ShiftController:
                                _("The shift list could not be written:") + f"\n\n{exc}")
             return self._job_shifts()
 
+    def set_default_job_shift(self, name: str) -> dict:
+        """Undo of hiding the default; Settings itself saves the whole form."""
+        with self._lock:
+            row = self._find_job_shift(name)
+            if row is None or row["hidden"]:
+                return self._no_such_shift(name)
+            try:
+                storage.set_default_job_shift(row["name"])
+            except OSError as exc:
+                return R.error("save_failed",
+                               _("Settings could not be written:") + f"\n\n{exc}")
+            return self._job_shifts()
+
     def reorder_job_shifts(self, names: list) -> dict:
         with self._lock:
             try:
@@ -1888,6 +1916,8 @@ class ShiftController:
                                          "was changed:"), exc,
                                        N_("Close any program that may be locking data.json.")))
             safety_name = os.path.basename(safety) if safety else None
+            # the page opens again in the restored language and shows this there
+            i18n.set_language(storage.get_ui_prefs()["language"])
             saved_on = date.fromisoformat(b["saved_at"][:10])
             msg = _("Restored the backup from {date}.",
                     date=f"{saved_on.day}.{saved_on.month}.{saved_on.year}"

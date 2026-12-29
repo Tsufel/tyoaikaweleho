@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+import storage
 import timer as tm
 from timer import WorkTimer
 from webapp.controller import ShiftController
@@ -142,6 +143,36 @@ def test_stop_across_fall_back_shows_real_elapsed(env, helsinki):
     assert "9h 00m ago" in r["confirm"]["message"]
     r = ctrl.timer_stop("shortcut", _reply(r, "stop"))
     assert r["entry"]["time_in"] == "22:00" and r["entry"]["time_out"] == "06:00"
+
+
+@pytest.mark.parametrize("night, minutes", [
+    (datetime(2026, 10, 24), -60), (datetime(2026, 3, 28), 60), (datetime(2026, 9, 22), None)])
+@pytest.mark.parametrize("how", ["stop", "stop_at", "recovery"])
+def test_a_save_says_when_the_clocks_changed(env, helsinki, how, night, minutes):
+    ctrl, clock = env
+    start = night.replace(hour=23)
+    _started(ctrl, clock, start=start)
+    clock.now = night + timedelta(days=1, hours=6)
+    if how == "stop":
+        r = ctrl.timer_stop("button")
+    elif how == "stop_at":
+        r = ctrl.timer_stop_at("05:30")
+    else:
+        ctrl = ShiftController(timer=WorkTimer(), clock=clock)
+        r = ctrl.recovery_resolve("save", "06:00")
+    assert r["status"] == "saved" and r.get("clock_change") == minutes
+    assert "clock_change" in r or minutes is None
+    # the pay goes by the clock either way
+    assert r["entry"]["minutes"] == (390 if how == "stop_at" else 420)
+
+
+def test_a_rounded_shift_says_when_the_clocks_changed(env, helsinki):
+    ctrl, clock = env
+    storage.save_settings({"rounding": {"enabled": True, "mode": "nearest", "step": 30}})
+    _started(ctrl, clock, start=datetime(2026, 10, 24, 23, 4))
+    clock.now = datetime(2026, 10, 25, 6, 0)
+    r = ctrl.timer_stop("button")
+    assert r["clock_change"] == -60 and r["rounded"]["before"]["time_in"] == "23:04"
 
 
 def test_epoch_ms_counts_from_the_right_pass(env, helsinki):

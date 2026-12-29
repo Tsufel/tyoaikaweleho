@@ -85,10 +85,10 @@ import { ACHIEVEMENT_IDS, evaluateAchievements, petStats, withSeen } from './moc
 import { computeRecords } from './mockRecords';
 import { ZOOM_LEVELS } from '../zoom';
 import { roundShift, ROUND_MODES, ROUND_STEPS } from '../rounding';
-import { breakByRule, breakRuleError, roundPause, timerBreak } from '../breaks';
+import { breakByRule, breakRuleError, roundPause, timerBreak, type ShiftBreak } from '../breaks';
 import { REMINDERS_DEFAULT, remindersError } from '../reminders';
 import { openPause, pausedMs } from '../pauses';
-import { earningsOf, PAY_RATES_MAX, PAY_RATES_START, rateOn, withRateFrom } from '../pay';
+import { earningsOf, money, PAY_RATES_MAX, PAY_RATES_START, rateOn, withRateFrom } from '../pay';
 import { BAD_NAME, cleanName, cleanSupplement, supplementOf, supplementsError } from '../supplements';
 
 /** storage.PET_SKINS */
@@ -119,7 +119,9 @@ function pausedMinutes(s: Session, end: Date): number {
 }
 
 /** The moment a shift `minutes` long on the clock ends. */
-const endAfter = (s: Session, minutes: number) => new Date((Math.floor(s.start.getTime() / 60000) + minutes) * 60000);
+function endAfter({ start: d }: Session, minutes: number): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes() + minutes);
+}
 
 export interface MockControls {
   failSave: boolean;
@@ -244,15 +246,20 @@ const fingerprint = (e: WorkEntry) =>
   [e.id, e.date, e.job_shift, e.time_in, e.time_out, e.note ?? '', e.break_minutes ?? 0, !!e.break_auto].join('|');
 
 /** WorkEntry.to_dict: the break is stored only when there is one. */
-function withBreak(e: WorkEntry, b: { break_minutes: number; break_auto: boolean }): WorkEntry {
-  const { break_minutes: _m, break_auto: _a, ...rest } = e;
+function withBreak(e: WorkEntry, b: ShiftBreak): WorkEntry {
+  const { break_minutes: _m, break_auto: _a, paused_minutes: _p, ...rest } = e;
   return {
     ...rest,
     ...(b.break_minutes ? { break_minutes: b.break_minutes } : {}),
     ...(b.break_auto ? { break_auto: true } : {}),
+    ...(b.paused_minutes ? { paused_minutes: b.paused_minutes } : {}),
   };
 }
-const breakOf = (e: WorkEntry) => ({ break_minutes: e.break_minutes ?? 0, break_auto: !!e.break_auto });
+const breakOf = (e: WorkEntry): ShiftBreak => ({
+  break_minutes: e.break_minutes ?? 0,
+  break_auto: !!e.break_auto,
+  paused_minutes: e.paused_minutes,
+});
 
 /** storage._pay_rates_error */
 function validRates(rows: unknown): rows is PayRateRow[] {
@@ -480,7 +487,7 @@ export function createMockApi(): Api {
   const ratedRow = (e: WorkEntry): EntryRow => ({
     ...toRow(e),
     rate: rateOn(settings.pay_rates, e.date),
-    supplement: Math.round(extraOf(e) * 100) / 100,
+    supplement: money(extraOf(e)),
   });
 
   function timerState(): TimerState {
@@ -584,7 +591,7 @@ export function createMockApi(): Api {
       .sort(sortEntries)
       .map((e) => {
         const hits = overlapsOf(e, entries).map(({ id, date, job_shift, time_in, time_out }) => ({ id, date, job_shift, time_in, time_out }));
-        return { ...ratedRow(e), overlap: hits.length > 0, overlap_with: hits };
+        return { ...ratedRow(e), supplement_exact: extraOf(e), overlap: hits.length > 0, overlap_with: hits };
       });
     const weeks = new Map<string, { iso_year: number; week: number; ids: string[]; minutes: number }>();
     for (const r of rows) {
@@ -747,7 +754,7 @@ export function createMockApi(): Api {
 
     // stop → save; on failure the same shift keeps running (§4.3)
     session = null;
-    const { entry, rounded } = timerEntry(s, end);
+    const { entry, said } = timerEntry(s, end);
     const row = persist(entry);
     if (!row) {
       session = s;
@@ -761,16 +768,18 @@ export function createMockApi(): Api {
     return okR('saved', {
       timer: timerState(),
       entry: row,
-      ...(rounded && { rounded }),
+      ...said,
       ...(atPause && { ended_at_pause: true }),
       ...overlapWarning(entry),
     });
   }
 
   /** controller._timer_entry: the shift with its pauses as the break and
-   *  Settings → Round shift times applied, and what Keep exact needs when
-   *  that changed it. */
-  function timerEntry(s: Session, end: Date): { entry: WorkEntry; rounded?: RoundedSave } {
+   *  Settings → Round shift times applied, and what the result says about it:
+   *  what Keep exact needs when that changed it, and a change of the clocks. */
+  function timerEntry(s: Session, end: Date): { entry: WorkEntry; said: { rounded?: RoundedSave; clock_change?: number } } {
+    const moved = s.start.getTimezoneOffset() - end.getTimezoneOffset();
+    const said = moved ? { clock_change: moved } : {};
     const times = { time_in: hhmm(s.start), time_out: hhmm(end) };
     const paused = pausedMinutes(s, end);
     const base = { id: `m${++nextId}`, date: toIsoDate(s.start), job_shift: s.job };
@@ -781,11 +790,11 @@ export function createMockApi(): Api {
     };
     const exact = saved(times, () => paused);
     const r = settings.rounding;
-    if (!r.enabled) return { entry: exact };
+    if (!r.enabled) return { entry: exact, said };
     const out = roundShift(times.time_in, times.time_out, r.mode, r.step);
     const next = saved(out ? { time_in: out[0], time_out: out[1] } : times, (gross) => roundPause(gross, paused, r.step));
-    if (fingerprint(next) === fingerprint(exact)) return { entry: exact };
-    return { entry: next, rounded: { before: exact, token: fingerprint(next) } };
+    if (fingerprint(next) === fingerprint(exact)) return { entry: exact, said };
+    return { entry: next, said: { ...said, rounded: { before: exact, token: fingerprint(next) } } };
   }
 
   /** utils.apply_break_rule */
@@ -799,7 +808,7 @@ export function createMockApi(): Api {
     const gross = entryMinutes(e.time_in, e.time_out);
     if (!stored || e.break_auto || entryMinutes(stored.time_in, stored.time_out) <= 0) return { entry: ruled(e) };
     const b = e.break_minutes ?? 0;
-    if (gross <= 0) return { entry: withBreak(e, { break_minutes: 0, break_auto: false }) };
+    if (gross <= 0) return { entry: withBreak(e, { ...breakOf(e), break_minutes: 0, break_auto: false }) };
     if (b >= gross) {
       return { entry: e, problem: `The ${b} min break doesn't fit in a ${formatDuration(gross)} shift. Shorten the break first.` };
     }
@@ -965,6 +974,9 @@ export function createMockApi(): Api {
     },
     async set_close_guard(enabled) {
       closeGuard = enabled;
+      return okR('ok');
+    },
+    async open_window() {
       return okR('ok');
     },
     async close_app(confirm) {
@@ -1161,7 +1173,7 @@ export function createMockApi(): Api {
         if (a.choice !== 'save') return okR('cancelled', { timer: timerState() });
       }
       session = null;
-      const { entry, rounded } = timerEntry(s, endAfter(s, minutes));
+      const { entry, said } = timerEntry(s, endAfter(s, minutes));
       const row = persist(entry);
       if (!row) {
         session = s;
@@ -1169,7 +1181,7 @@ export function createMockApi(): Api {
 
 ${saveFailMsg()}`, { timer: timerState() });
       }
-      return okR('saved', { timer: timerState(), entry: row, ...(rounded && { rounded }), ...overlapWarning(entry) });
+      return okR('saved', { timer: timerState(), entry: row, ...said, ...overlapWarning(entry) });
     },
     async timer_adjust(start_iso, time, job_shift, confirm) {
       await latency();
@@ -1248,7 +1260,7 @@ ${saveFailMsg()}`, { timer: timerState() });
         if (!a) return needs({ ...longEntryConfirm(tIn, t), token: rec.start_iso });
         if (a.choice !== 'save') return okR('cancelled', { timer: timerState(), recovery: rec });
       }
-      const { entry, rounded } = timerEntry(rs, endAfter(rs, entryMinutes(tIn, t)));
+      const { entry, said } = timerEntry(rs, endAfter(rs, entryMinutes(tIn, t)));
       const row = persist(entry);
       if (!row) {
         // recovery stays pending (§4.5)
@@ -1258,7 +1270,7 @@ ${saveFailMsg()}`, { timer: timerState() });
         });
       }
       recoverySession = null;
-      return okR('saved', { timer: timerState(), entry: row, recovery: null, ...(rounded && { rounded }), ...overlapWarning(row) });
+      return okR('saved', { timer: timerState(), entry: row, recovery: null, ...said, ...overlapWarning(row) });
     },
 
     // ── entries ──
@@ -1301,7 +1313,8 @@ ${saveFailMsg()}`, { timer: timerState() });
         time_out: tOut,
         ...(note ? { note } : {}),
       };
-      if (stored) e = withBreak(e, breakOf(stored));
+      // a break chosen by hand forgets the pause
+      if (stored) e = withBreak(e, typed || byRule ? { ...breakOf(stored), paused_minutes: 0 } : breakOf(stored));
       if (typed) e = withBreak(e, { break_minutes: draft.break_minutes!, break_auto: false });
       else if (byRule) e = ruled(e);
       else {
@@ -1609,6 +1622,15 @@ ${saveFailMsg()}`, { timer: timerState() });
       }
       return shiftsChanged();
     },
+    async set_default_job_shift(name) {
+      await latency();
+      const row = shiftRows().all.find((s) => !s.hidden && sameShift(s.name, name));
+      if (!row) return err('not_found', `'${name}' isn't in the shift list any more.`);
+      if (controls.failSave) return shiftsNotSaved(`Settings could not be written: ${saveFailMsg()}`);
+      defaultUnset = false;
+      settings = { ...settings, default_job_shift: row.name };
+      return shiftsChanged();
+    },
     async reorder_job_shifts(names) {
       await latency();
       const listed = shiftList();
@@ -1814,7 +1836,7 @@ ${saveFailMsg()}`, { timer: timerState() });
             .map(([job_shift, s]) => ({ job_shift, minutes: s.minutes, earnings: earningsOf(shiftParts.get(job_shift) ?? []), shifts: s.shifts }))
             .sort((a, b) => b.minutes - a.minutes),
           avg_per_worked_day: worked
-            ? { minutes: Math.round(totalMin / worked), earnings: Math.round((earned / worked) * 100) / 100 }
+            ? { minutes: Math.round(totalMin / worked), earnings: money(earned / worked) }
             : { minutes: 0, earnings: 0 },
           longest,
           open_entries: open,

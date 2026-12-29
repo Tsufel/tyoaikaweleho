@@ -113,6 +113,20 @@ def test_hiding_the_default_clears_it(ctrl):
     assert storage.get_default_job_shift() == "Support"
 
 
+@pytest.mark.parametrize("name", ["Sales", "Support", "Training"])
+def test_undo_of_hiding_the_default(ctrl, name):
+    """What the page's Undo does: show or add, the default, the order."""
+    storage.set_default_job_shift(name)
+    order = ctrl.get_job_shifts()["shifts"]
+    kept = ctrl.set_job_shift_hidden(name, True)["all"][-1]["hidden"]
+    assert ctrl.set_default_job_shift(name)["error"]["code"] == "not_found"
+    assert (ctrl.set_job_shift_hidden(name, False) if kept else ctrl.add_job_shift(name))["ok"]
+    r = ctrl.set_default_job_shift(name)
+    assert r["status"] == "saved" and set(r) >= {"all", "shifts"}
+    assert ctrl.reorder_job_shifts(order)["shifts"] == order
+    assert storage._load_raw()["default_job_shift"] == name
+
+
 def test_no_default_on_purpose_stays_that_way(ctrl):
     storage.set_default_job_shift("")
     ctrl.set_job_shift_hidden("Sales", True)

@@ -100,6 +100,10 @@ def result_note(name: str, result: dict) -> tuple[str, str] | None:
             text += f" · {entry['job_shift']}"
         if result.get("ended_at_pause"):
             text += "\n" + _("It ended when the pause began.")
+        if result.get("clock_change"):
+            text += "\n" + (_("The clocks went back, so it goes by clock time.")
+                            if result["clock_change"] < 0
+                            else _("The clocks went forward, so it goes by clock time."))
         if result.get("overlap_warning"):
             text += "\n" + _("It overlaps another entry.")
         return _("Shift saved"), text

@@ -65,6 +65,10 @@ ENTRY = {"time_in": "22:00", "time_out_display": "06:00 +1", "minutes": 450, "jo
      ("Shift saved", "22:00–06:00 +1 · 7h 30m · GPSR")),
     ("stop", {"status": "saved", "entry": ENTRY, "ended_at_pause": True},
      ("Shift saved", "22:00–06:00 +1 · 7h 30m · GPSR\nIt ended when the pause began.")),
+    ("stop", {"status": "saved", "entry": ENTRY, "clock_change": -60},
+     ("Shift saved", "22:00–06:00 +1 · 7h 30m · GPSR\nThe clocks went back, so it goes by clock time.")),
+    ("stop", {"status": "saved", "entry": ENTRY, "clock_change": 60},
+     ("Shift saved", "22:00–06:00 +1 · 7h 30m · GPSR\nThe clocks went forward, so it goes by clock time.")),
     ("stop", {"status": "discarded", "message": "Shift under a minute — not saved"},
      ("Nothing saved", "Shift under a minute — not saved")),
     ("stop", {"status": "needs_confirm"}, None),   # the page asks

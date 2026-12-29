@@ -7,7 +7,7 @@
   import Icon from '../../lib/ui/Icon.svelte';
   import Segmented from '../../lib/ui/Segmented.svelte';
   import TextInput from '../../lib/ui/TextInput.svelte';
-  import { payChanged, payHistory, withPayRows, type PayFrom, type SettingsForm } from './settingsLogic';
+  import { payChanged, payHistory, withPayRows, yearError, yearNote, type PayFrom, type SettingsForm } from './settingsLogic';
 
   /** Under Settings' pay rate: which shifts a new rate counts for, and the
    *  rate history. Everything here is part of the form; Save writes it. */
@@ -69,9 +69,10 @@
   function add(): boolean {
     const from = parseDateInput(addDate);
     const r = parsePayRate(addRate);
-    if (!from || r === null) {
-      addError = !from ? t('Enter a date (e.g. 1.2.2027).') : t('Enter the hourly rate (e.g. 20 or 20,50).');
-      document.getElementById(from ? 'set-rate-add' : 'set-rate-add-date')?.focus();
+    const dateError = from ? yearError(addDate) : t('Enter a date (e.g. 1.2.2027).');
+    if (!from || dateError || r === null) {
+      addError = dateError || t('Enter the hourly rate (e.g. 20 or 20,50).');
+      document.getElementById(dateError ? 'set-rate-add-date' : 'set-rate-add')?.focus();
       return false;
     }
     form = withPayRows(form, withRateFrom(rows, from, r), today);
@@ -192,6 +193,7 @@
           autofocus
           placeholder="1.2.2027"
           aria-label={t('First day of the rate')}
+          aria-describedby="set-rate-add-note"
           oninput={() => (addError = '')}
           onkeydown={onAddKey}
         >
@@ -214,7 +216,11 @@
       <Button variant="secondary" size="sm" onclick={add}>{t('Add')}</Button>
       <Button variant="ghost" size="sm" onclick={closeAdd}>{t('Cancel')}</Button>
     </div>
-    {#if addError}<p class="error" role="alert"><Icon name="warning" size={13} /> {addError}</p>{/if}
+    {#if addError}
+      <p id="set-rate-add-note" class="error" role="alert"><Icon name="warning" size={13} /> {addError}</p>
+    {:else if yearNote(addDate)}
+      <p id="set-rate-add-note" class="muted" aria-live="polite">{yearNote(addDate)}</p>
+    {/if}
   {:else if draft}
     <div><Button variant="ghost" size="sm" icon="plus" onclick={() => (adding = true)}>{t('Add a rate change')}</Button></div>
   {/if}

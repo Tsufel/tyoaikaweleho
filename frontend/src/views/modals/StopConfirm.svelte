@@ -6,7 +6,7 @@
   import { t } from '../../lib/i18n';
   import type { ConfirmChoices, ConfirmDetails, ConfirmRequest } from '../../lib/api/types';
   import { timer } from '../../lib/stores/timer';
-  import { formatDuration, fromIsoDateTime, hhmm } from '../../lib/time';
+  import { formatDuration, fromIsoDateTime, hhmm, noBreak } from '../../lib/time';
   import Button, { type ButtonVariant } from '../../lib/ui/Button.svelte';
   import type { IconName } from '../../lib/ui/Icon.svelte';
   import Modal from '../../lib/ui/Modal.svelte';
@@ -82,7 +82,7 @@
   {#if d.start_iso}
     <ShiftSummary startIso={d.start_iso} elapsedMinutes={d.elapsed_minutes ?? 0} {job} {tone} />
   {/if}
-  <p id={msgId} class="msg">{request.message}</p>
+  <p id={msgId} class="msg">{noBreak(request.message)}</p>
 
   {#if request.kind === 'over_24h'}
     <div class="cards" use:arrowNav>
@@ -109,7 +109,7 @@
         {/each}
       </div>
     {:else if d.elapsed_minutes}
-      <p class="foot-note">{t('Running for {duration}: one entry can hold at most 24 hours.', { duration: formatDuration(d.elapsed_minutes) })}</p>
+      <p class="foot-note">{noBreak(t('Running for {duration}: one entry can hold at most 24 hours.', { duration: formatDuration(d.elapsed_minutes) }))}</p>
     {/if}
   {/snippet}
 </Modal>

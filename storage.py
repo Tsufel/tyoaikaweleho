@@ -53,6 +53,10 @@ class WorkEntry:
     # default, like the note.
     break_minutes: int = 0
     break_auto: bool = False
+    # How long the timer was paused, when the automatic break was the longer
+    # one and became the break: the least that stays if that break goes.
+    # Stored only when there is some.
+    paused_minutes: int = 0
     # Keys this version doesn't know (written by a newer one).
     # Carried through load, save and undo so going back a version never
     # strips them; never shown or compared.
@@ -67,6 +71,8 @@ class WorkEntry:
             out["break_minutes"] = self.break_minutes
         if self.break_auto:
             out["break_auto"] = True
+        if self.paused_minutes:
+            out["paused_minutes"] = self.paused_minutes
         return out
 
     @classmethod
@@ -79,16 +85,19 @@ class WorkEntry:
         note = e.get("note")
         note = note if isinstance(note, str) else ""
         brk = e.get("break_minutes")
+        paused = e.get("paused_minutes")
         # type(): True is an int to isinstance
-        brk_ok = type(brk) is int and 0 <= brk < 24 * 60
+        brk_ok, paused_ok = (type(m) is int and 0 <= m < 24 * 60 for m in (brk, paused))
         auto = e.get("break_auto")
         auto_ok = isinstance(auto, bool)
         read = {"note": isinstance(e.get("note"), str),
-                "break_minutes": brk_ok, "break_auto": auto_ok}
+                "break_minutes": brk_ok, "break_auto": auto_ok,
+                "paused_minutes": paused_ok}
         extra = {k: v for k, v in e.items()
                  if k not in ENTRY_FIELDS and not read.get(k, False)}
         return cls(**known, note=note, break_minutes=brk if brk_ok else 0,
-                   break_auto=auto if auto_ok else False, extra=extra)
+                   break_auto=auto if auto_ok else False,
+                   paused_minutes=paused if paused_ok else 0, extra=extra)
 
 
 ENTRY_FIELDS = ("id", "date", "job_shift", "time_in", "time_out")
@@ -926,6 +935,7 @@ def get_reminders() -> dict:
 BALANCE_DEFAULT = {"enabled": False, "day_minutes": 450, "days": [0, 1, 2, 3, 4],
                    "opening_minutes": 0}
 BALANCE_OPENING_MAX = 1000 * 60
+BALANCE_FROM_MIN = "2000-01-01"   # every day since is counted: year 1 would take seconds
 
 
 def _balance_error(v) -> str | None:
@@ -934,7 +944,11 @@ def _balance_error(v) -> str | None:
         return "balance must be {enabled, from, day_minutes, days, opening_minutes}"
     if not isinstance(v["enabled"], bool):
         return "balance.enabled must be true or false"
-    if not _is_iso_date(v["from"]):
+    first = v["from"]
+    if (isinstance(first, str) and re.fullmatch(r"\d{4}-\d\d-\d\d", first)
+            and first < BALANCE_FROM_MIN):
+        return f"balance.from: must be {BALANCE_FROM_MIN} or later"
+    if not _is_iso_date(first):
         return "balance.from must be YYYY-MM-DD"
     if type(v["day_minutes"]) is not int or not 1 <= v["day_minutes"] <= 24 * 60:
         return f"balance.day_minutes must be 1 to {24 * 60}"
@@ -984,9 +998,26 @@ def is_absence(a) -> bool:
 
 
 def _absence_rows(data: dict) -> list:
-    """The stored list as it is, unreadable rows and all."""
+    """The stored list, unreadable rows and all. Readable rows that share an
+    id (a hand-edited file) get one of their own after the first, "id#2" and
+    so on, the same at every read: an id must name one row, or an edit or
+    delete would take the others with it. Written with the next change."""
     rows = data.get("absences")
-    return rows if isinstance(rows, list) else []
+    if not isinstance(rows, list):
+        return []
+    taken = {a["id"] for a in rows if is_absence(a)}
+    seen, out = set(), []
+    for a in rows:
+        if is_absence(a):
+            if a["id"] in seen:
+                n = 2
+                while f"{a['id']}#{n}" in taken:
+                    n += 1
+                a = {**a, "id": f"{a['id']}#{n}"}
+                taken.add(a["id"])
+            seen.add(a["id"])
+        out.append(a)
+    return out
 
 
 def get_absences() -> list[dict]:
@@ -1028,11 +1059,12 @@ def delete_absence(absence_id: str) -> dict | None:
     """Remove one and return it, with the keys this version doesn't know, for
     save_absence to put back; None (and no write) when there is no such row."""
     data = _load_raw()
-    gone = next((a for a in _absence_rows(data)
+    rows = _absence_rows(data)
+    gone = next((a for a in rows
                  if is_absence(a) and a["id"] == absence_id), None)
     if gone is None:
         return None
-    data["absences"] = [a for a in data["absences"] if a is not gone]
+    data["absences"] = [a for a in rows if a is not gone]
     _save_raw(data)
     note = gone.get("note")
     return {**gone, "note": note if isinstance(note, str) else ""}

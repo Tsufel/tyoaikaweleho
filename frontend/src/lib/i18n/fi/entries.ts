@@ -211,6 +211,7 @@ export const entries: Record<string, string> = {
 
   // Time balance
   'The balance needs a date to count from (e.g. 1.1.2027).': 'Anna päivä, josta saldo lasketaan (esim. 1.1.2027).',
+  'The balance can count from 1.1.2000 at the earliest.': 'Saldoa voi laskea aikaisintaan 1.1.2000 alkaen.',
   'Hours per day must be more than 0 and at most 24.': 'Päivän tuntien pitää olla yli 0 ja enintään 24.',
   'Choose at least one workday.': 'Valitse vähintään yksi työpäivä.',
   'The starting balance can be at most 1000 hours either way.':

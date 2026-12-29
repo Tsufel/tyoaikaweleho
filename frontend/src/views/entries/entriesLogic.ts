@@ -337,7 +337,9 @@ export function jobsInMonth(m: MonthData | null): string[] {
 export function filterMonth(m: MonthData, f: EntryFilter): MonthData {
   if (!isFiltering(f)) return m;
   const pay = (rows: EntryRow[]) =>
-    earningsOf(rows.map((e) => ({ minutes: e.minutes ?? 0, rate: e.rate ?? m.pay_rate, extra: e.supplement })));
+    earningsOf(
+      rows.map((e) => ({ minutes: e.minutes ?? 0, rate: e.rate ?? m.pay_rate, extra: e.supplement_exact ?? e.supplement })),
+    );
   const q = f.text.trim().toLowerCase();
   const entries = m.entries.filter((e) => {
     if (f.job !== null && e.job_shift !== f.job) return false;

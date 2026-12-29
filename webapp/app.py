@@ -472,9 +472,10 @@ class _Shell:
         self.quit()
 
     def prefs_changed(self, ui_prefs: dict):
+        # not i18n.language(): restoring a backup has changed that already
+        before = self._prefs.get("language", "en")
         self._prefs = dict(ui_prefs)
         # the page changes its own by loading again (switchLanguage.ts)
-        before = i18n.language()
         i18n.set_language(ui_prefs.get("language", "en"))
         if self._smoke or self._quitting or self.window is None:
             return

@@ -54,6 +54,10 @@ SHELL = {
     "Shift saved": "Vuoro tallennettu",
     "Nothing saved": "Mitään ei tallennettu",
     "It ended when the pause began.": "Se päättyi tauon alkuun.",
+    "The clocks went back, so it goes by clock time.":
+        "Kelloja siirrettiin taaksepäin, joten vuoro on kellonaikojen mukainen.",
+    "The clocks went forward, so it goes by clock time.":
+        "Kelloja siirrettiin eteenpäin, joten vuoro on kellonaikojen mukainen.",
     "It overlaps another entry.": "Se menee päällekkäin toisen vuoron kanssa.",
     "The shift was discarded.": "Vuoro hylättiin.",
     "Shift not saved": "Vuoroa ei tallennettu",
@@ -98,6 +102,8 @@ CONTROLLER = {
         "Sulje ohjelmat, jotka käyttävät data.json-tiedostoa, ja yritä uudelleen.",
     "The balance needs a date to count from (e.g. 1.1.2027).":
         "Anna päivä, josta saldo lasketaan (esim. 1.1.2027).",
+    "The balance can count from 1.1.2000 at the earliest.":
+        "Saldoa voi laskea aikaisintaan 1.1.2000 alkaen.",
     "Hours per day must be more than 0 and at most 24.":
         "Päivän tuntien pitää olla yli 0 ja enintään 24.",
     "Choose at least one workday.": "Valitse vähintään yksi työpäivä.",
@@ -118,9 +124,9 @@ CONTROLLER = {
     "The supplements could not be read.": "Palkanlisiä ei voitu lukea.",
     "There can be at most {max} supplements.": "Palkanlisiä voi olla enintään {max}.",
     "Start the shift now, or from {time} today ({date})?":
-        "Aloitetaanko vuoro nyt vai tänään klo {time} ({date})?",
+        "Aloitetaanko vuoro nyt, vai merkitäänkö se alkaneeksi tänään klo {time} ({date})?",
     "Start the shift now, or from {time} yesterday ({date})?":
-        "Aloitetaanko vuoro nyt vai eilen klo {time} ({date})?",
+        "Aloitetaanko vuoro nyt, vai merkitäänkö se alkaneeksi eilen klo {time} ({date})?",
     "From today {time}": "Tänään klo {time} alkaen",
     "From yesterday {time}": "Eilen klo {time} alkaen",
     "This shift overlaps another entry:": "Vuoro menee päällekkäin toisen vuoron kanssa:",
@@ -181,18 +187,18 @@ CONTROLLER = {
         "Molemmat laskettaisiin tuntilistaan. Tallennetaanko silti?",
     "Start that far back?": "Aloitetaanko vuoro noin varhain?",
     "It's {now} now. Starting from {time} today puts {duration} on the timer straight away.":
-        "Kello on nyt {now}. Jos vuoro alkaa tänään klo {time}, ajastimessa on heti {duration}.",
+        "Kello on nyt {now}. Jos vuoro alkoi tänään klo {time}, ajastimessa on heti {duration}.",
     "It's {now} now. Starting from {time} yesterday puts {duration} on the timer straight away.":
-        "Kello on nyt {now}. Jos vuoro alkaa eilen klo {time}, ajastimessa on heti {duration}.",
+        "Kello on nyt {now}. Jos vuoro alkoi eilen klo {time}, ajastimessa on heti {duration}.",
     "Start now ({time})": "Aloita nyt ({time})",
     "Start time hasn't come yet": "Aloitusaika on vielä edessä",
     "It's {now} now, so the next {time} is still ahead.":
         "Kello on nyt {now}, joten seuraava {time} on vielä edessä.",
     "Move the start that far back?": "Siirretäänkö aloitus noin varhaiseksi?",
     "It's {now} now. Starting from {time} today puts {duration} on the timer.":
-        "Kello on nyt {now}. Jos vuoro alkaa tänään klo {time}, ajastimessa on {duration}.",
+        "Kello on nyt {now}. Jos vuoro alkoi tänään klo {time}, ajastimessa on {duration}.",
     "It's {now} now. Starting from {time} yesterday puts {duration} on the timer.":
-        "Kello on nyt {now}. Jos vuoro alkaa eilen klo {time}, ajastimessa on {duration}.",
+        "Kello on nyt {now}. Jos vuoro alkoi eilen klo {time}, ajastimessa on {duration}.",
     "Keep {time}": "Pidä {time}",
     "The shift could not be started:": "Vuoroa ei voitu aloittaa:",
     "Unknown start mode.": "Tuntematon aloitustapa.",
@@ -511,8 +517,8 @@ STATS = {
     "100 hours": "100 tuntia",
     "Log 100 hours in total.": "Kerrytä yhteensä 100 tuntia.",
     "Full week": "Täysi viikko",
-    "Hit your target on 5 workdays in a row (weekends and public holidays don't count).":
-        "Täytä tavoitteesi 5 työpäivänä peräkkäin (viikonloppuja ja pyhäpäiviä ei lasketa).",
+    "Hit your target on 5 workdays in a row (weekends, public holidays and time off don't count).":
+        "Täytä tavoitteesi 5 työpäivänä peräkkäin (viikonloppuja, pyhäpäiviä ja poissaoloja ei lasketa).",
     "Regular": "Vakiokasvo",
     "Work at least one shift in 4 weeks in a row.":
         "Tee vähintään yksi vuoro 4 viikkona peräkkäin.",
@@ -538,8 +544,8 @@ STATS = {
     "Centurion": "Sadanpäämies",
     "Save 100 shifts.": "Tallenna 100 vuoroa.",
     "Fortnight": "Kaksi viikkoa putkeen",
-    "Hit your target on 10 workdays in a row (weekends and public holidays don't count).":
-        "Täytä tavoitteesi 10 työpäivänä peräkkäin (viikonloppuja ja pyhäpäiviä ei lasketa).",
+    "Hit your target on 10 workdays in a row (weekends, public holidays and time off don't count).":
+        "Täytä tavoitteesi 10 työpäivänä peräkkäin (viikonloppuja, pyhäpäiviä ja poissaoloja ei lasketa).",
     "Seasoned": "Konkari",
     "Work at least one shift in 12 weeks in a row.":
         "Tee vähintään yksi vuoro 12 viikkona peräkkäin.",

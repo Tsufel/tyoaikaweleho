@@ -189,6 +189,12 @@ export function formatSpan(minutes: number): string {
   return finnish ? `${m}${NBSP}min` : `${m}m`;
 }
 
+/** Running text as shown: '8h 00m', '1 h 15 min' and '30 min' stay on one line.
+ *  Only on the way to the screen: the formatters above keep plain spaces, for
+ *  copied text and comparisons. */
+export const noBreak = (text: string) =>
+  text.replace(/(?<=\d) (?=(?:h|min)(?![\p{L}\d]))|(?<=\d[ \u00a0]?h) (?=\d+[ \u00a0]?m(?:in)?(?![\p{L}\d]))/gu, NBSP);
+
 /** 7.5 → '7.5h', '7,5 h'. */
 export const formatHours = (hours: number) => `${formatNumber(hours)}${finnish ? NBSP : ''}h`;
 

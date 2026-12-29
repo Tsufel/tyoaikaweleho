@@ -533,12 +533,25 @@ def test_breaks_survive_export_and_import(tmp_storage, fmt):
         (45, False), (0, False), (5, False), (90, False)]
 
 
-@pytest.mark.parametrize("fmt", ["Simple", "Full"])
-def test_a_sheet_without_breaks_goes_by_the_rule(tmp_storage, fmt):
-    out, _ = _export(tmp_storage, [_entry(), _entry("09:00", "12:00", "2026-09-24")], fmt)
+def test_a_sheet_without_breaks_goes_by_the_rule(tmp_storage):
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Pvm", "Alku", "Loppu", "Tunnit"])
+    ws.append([date(2026, 9, 23), "09:00", "17:00", 8])
+    ws.append([date(2026, 9, 24), "09:00", "12:00", 3])
+    out = str(tmp_storage / "own.xlsx")
+    wb.save(out)
     _rule()
     assert import_excel.import_from_file(out) == (2, 0)
     assert [_brk(e) for e in storage.load_all_entries()] == [(30, True), (0, True)]
+
+
+@pytest.mark.parametrize("fmt", ["Simple", "Full"])
+def test_our_own_sheet_without_breaks_had_none(tmp_storage, fmt):
+    out, _ = _export(tmp_storage, [_entry(), _entry("09:00", "12:00", "2026-09-24")], fmt)
+    _rule()
+    assert import_excel.import_from_file(out) == (2, 0)
+    assert [_brk(e) for e in storage.load_all_entries()] == [(0, False), (0, False)]
 
 
 @pytest.mark.parametrize("cell, minutes", [

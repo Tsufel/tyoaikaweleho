@@ -839,6 +839,39 @@ def test_language_change_reaches_python(make_shell):
     assert i18n.language() == "en"
 
 
+@pytest.mark.parametrize("backup, now, said, title", [
+    ("en", "fi", "Restored the backup from ", "Paused · "),
+    ("fi", "en", "Palautettiin varmuuskopio päivältä ", "Tauolla · ")])
+def test_restored_language_says_so_itself(make_shell, tmp_timer, monkeypatch, backup, now, said,
+                                          title):
+    """A backup in the other language: its message is in that language, and so
+    is the window title of the paused shift, at once."""
+    import i18n
+    from timer import WorkTimer
+    from webapp.api import Api
+    from webapp.controller import ShiftController
+    at = [datetime(2026, 9, 23, 9, 0)]
+    c = ShiftController(timer=WorkTimer(), clock=lambda: at[0])
+    shell = make_shell(tray_icon=True)
+    shell._c = c
+    real = Api(c, shell=shell)
+    assert real.timer_start("now", job_shift="Sales")["ok"]
+    at[0] = datetime(2026, 9, 23, 10, 0)
+    assert real.timer_pause()["ok"]
+    monkeypatch.setattr(app, "datetime", type("Now", (), {"now": staticmethod(lambda: at[0])}))
+    assert real.save_ui_prefs({"language": backup})["ok"]
+    name = real.backup_now()["backup"]
+    assert real.save_ui_prefs({"language": now})["ok"]
+    token = real.restore_backup(name)["confirm"]["token"]
+    assert i18n.language() == now
+    shell.window.titles.clear()
+    r = real.restore_backup(name, [{"kind": "restore_backup", "choice": "restore",
+                                    "token": token}])
+    assert r["status"] == "saved" and r["settings"]["ui_prefs"]["language"] == backup
+    assert i18n.language() == backup and r["message"].startswith(said), r["message"]
+    assert shell.window.titles == [title + app.TITLE]
+
+
 @pytest.mark.parametrize("paused, title, state, reminder", [
     (False, "3:00 · ", "3:00 · alkoi 09:00", "Vieläkö töissä?"),
     (True, "Tauolla · ", "Tauolla · 1:00 · alkoi 09:00", "Vieläkö tauolla?")])

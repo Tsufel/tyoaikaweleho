@@ -69,8 +69,9 @@ export const absenceText = (a: Pick<Absence, 'from' | 'to' | 'kind'>, withYear =
 
 // ── The form ─────────────────────────────────────────────────────
 
-/** A date typed without its year goes to next year once it's this far back:
- *  "5.7." in December is next summer, last week's sick day is last week's. */
+/** A date typed without its year is the next one, unless it was at most this
+ *  many days ago: "5.7." in December is next summer, last week's sick day is
+ *  last week's, "30.12." in January too. */
 const LOOK_BACK_DAYS = 60;
 
 export interface AbsenceDates {
@@ -86,8 +87,11 @@ export function readDates(from: string, to: string, today: Date = new Date()): A
   let first = parseDateInput(from, today);
   if (noYear(from)) {
     const y = today.getFullYear();
+    const recent = toIsoDate(addDays(today, -LOOK_BACK_DAYS));
+    const lastYear = onYear(from, y - 1);
+    if (lastYear && lastYear >= recent) first = lastYear;
     // 29.2. exists only on a leap year
-    if (!first || first < toIsoDate(addDays(today, -LOOK_BACK_DAYS))) first = onYear(from, y + 1) ?? first;
+    else if (!first || first < recent) first = onYear(from, y + 1) ?? first;
   }
   if (!to.trim()) return { from: first, to: first };
   const start = first ? fromIsoDate(first) : null;

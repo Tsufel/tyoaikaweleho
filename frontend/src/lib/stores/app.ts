@@ -86,8 +86,29 @@ export const animationsActive: Readable<boolean> = derived(
   ([$v, $f]) => $v && $f,
 );
 
-/** Today's ISO date; rolls over at midnight. */
-export const todayIso: Readable<string> = readable(toIsoDate(new Date()), (set) => {
-  const id = setInterval(() => set(toIsoDate(new Date())), 30_000);
-  return () => clearInterval(id);
+const today = writable(toIsoDate(new Date()), () => {
+  refreshToday();
+  const id = setInterval(refreshToday, 30_000);
+  if (typeof window === 'undefined') return () => clearInterval(id);
+  // a hidden page's timers are slowed down or stopped
+  window.addEventListener('focus', refreshToday);
+  document.addEventListener('visibilitychange', refreshToday);
+  return () => {
+    clearInterval(id);
+    window.removeEventListener('focus', refreshToday);
+    document.removeEventListener('visibilitychange', refreshToday);
+  };
 });
+
+/** Today's ISO date; rolls over at midnight, or when the window comes back
+ *  from the tray. The page can live for weeks, so anything that shows the
+ *  current day, week or month reads this and moves on with it. What the user
+ *  went to themselves (an earlier month) stays. */
+export const todayIso: Readable<string> = { subscribe: today.subscribe };
+
+/** Read the clock now, for `todayIso` too. */
+export function refreshToday(): string {
+  const iso = toIsoDate(new Date());
+  today.set(iso);
+  return iso;
+}

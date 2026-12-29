@@ -1,4 +1,5 @@
 import type { Action } from 'svelte/action';
+import { noBreak } from '../time';
 import { layoutRect, uiScale } from '../zoom';
 
 /** Move the node to <body> (escapes backdrop-filter containing blocks). */
@@ -83,7 +84,7 @@ export const tooltip: Action<HTMLElement, string | TooltipParams | null | undefi
     showTimer = setTimeout(() => {
       if (!p?.text || !node.isConnected) return;
       const el = tipNode();
-      el.textContent = p.text;
+      el.textContent = noBreak(p.text);
       if (p.kbd) {
         const k = document.createElement('kbd');
         k.textContent = p.kbd;
@@ -118,7 +119,7 @@ export const tooltip: Action<HTMLElement, string | TooltipParams | null | undefi
   return {
     update(n) {
       p = typeof n === 'string' ? { text: n } : n ?? null;
-      if (tipOwner === node && tipEl && p?.text) tipEl.firstChild!.textContent = p.text;
+      if (tipOwner === node && tipEl && p?.text) tipEl.firstChild!.textContent = noBreak(p.text);
     },
     destroy() {
       hideTip(node);

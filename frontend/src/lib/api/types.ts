@@ -181,6 +181,9 @@ export interface WorkEntry {
   break_minutes?: number;
   /** The break came from Settings → Automatic break, not typed. */
   break_auto?: boolean;
+  /** Minutes the timer was paused, kept only while the longer automatic
+   *  break covers them: the break never gets shorter than this by itself. */
+  paused_minutes?: number;
 }
 
 /** What a saved add/edit hands back so the UI can undo it: `token` is the
@@ -224,6 +227,8 @@ export interface EntryRow extends WorkEntry {
   /** The euros Settings → Supplements adds to `minutes` at `rate`, to the
    *  cent; 0 for none. Totals add the unrounded amounts. */
   supplement: number;
+  /** list_month only: `supplement` before rounding, for sums. */
+  supplement_exact?: number;
   overnight: boolean;
   /** "Tue 23 Sep 2026" */
   display_date: string;
@@ -460,19 +465,23 @@ export interface Recovery {
 export type TimerResult = Result<{ timer: TimerState }>;
 /** overlap_warning: the saved shift overlaps other entries (show as a warning).
  *  rounded: Settings → Round shift times changed the saved times or break.
- *  ended_at_pause: the shift was paused, so it ends when the pause began. */
+ *  ended_at_pause: the shift was paused, so it ends when the pause began.
+ *  clock_change: the clocks changed during the shift, which is saved by the
+ *  clock: this many minutes longer (negative: shorter) than it took. */
 export type StopResult = Result<{
   timer: TimerState;
   entry?: EntryRow;
   overlap_warning?: string;
   rounded?: RoundedSave;
   ended_at_pause?: boolean;
+  clock_change?: number;
 }>;
 export type RecoveryResult = Result<{
   timer: TimerState;
   entry?: EntryRow;
   overlap_warning?: string;
   rounded?: RoundedSave;
+  clock_change?: number;
   recovery: Recovery | null;
 }>;
 /** get_recovery: data_recovery is set once when a damaged data.json was
@@ -828,6 +837,8 @@ export interface Api {
   bootstrap(): Promise<Result<{ data: Bootstrap }>>;
   frontend_ready(): Promise<Result>;
   set_close_guard(enabled: boolean): Promise<Result>;
+  /** Shows the window and brings it to the front (Quit in the tray menu). */
+  open_window(): Promise<Result>;
   /** Results that end the app carry `quit: true` (the window is then destroyed). */
   close_app(confirm?: ConfirmList): Promise<StopResult & { quit?: true }>;
   set_theme(appearance: Appearance, dark: boolean): Promise<Result>;
@@ -892,6 +903,8 @@ export interface Api {
   /** Asks rename_shift when entries use the old name. */
   rename_job_shift(name: string, new_name: string, confirm?: ConfirmList): Promise<JobShiftsResult>;
   set_job_shift_hidden(name: string, hidden: boolean): Promise<JobShiftsResult>;
+  /** Undo of hiding the default. The Settings form saves its own. */
+  set_default_job_shift(name: string): Promise<JobShiftsResult>;
   /** names: every visible name, in the new order. */
   reorder_job_shifts(names: string[]): Promise<JobShiftsResult>;
 

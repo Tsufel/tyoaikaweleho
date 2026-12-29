@@ -176,7 +176,7 @@ def test_main_args():
 def test_every_method_returns_json(rig):
     api, window, shell, bus, tmp = rig
     calls = [
-        ("bootstrap", ()), ("frontend_ready", ()), ("set_close_guard", (True,)),
+        ("bootstrap", ()), ("frontend_ready", ()), ("set_close_guard", (True,)), ("open_window", ()),
         ("set_theme", ("Dark", True)), ("set_theme", ("Nope", True)),
         ("log_client_error", ("boom", "at x")), ("open_shifts_file", ()),
         ("get_timer", ()), ("timer_start", ("now", None, None, None)),
@@ -194,6 +194,7 @@ def test_every_method_returns_json(rig):
         ("set_autostart", (True,)), ("add_job_shift", ("Night",)),
         ("get_job_shifts", ()), ("rename_job_shift", ("Support", "Help desk", None)),
         ("set_job_shift_hidden", ("Night", True)), ("reorder_job_shifts", ([],)),
+        ("set_default_job_shift", ("Help desk",)),
         ("open_data_folder", ()), ("list_backups", ()), ("backup_now", ()),
         ("restore_backup", ("nope", None)),
         # error log; reveal_error_log(True) before any copy is not_found (no Explorer)
@@ -409,7 +410,8 @@ def test_set_theme_and_close_guard_reach_shell(rig):
     api, _w, shell, *_ = rig
     _check(api.set_theme("Light", False))
     _check(api.set_close_guard(1))
-    assert shell.calls == [("theme", "Light", False), ("guard", True)]
+    _check(api.open_window())
+    assert shell.calls == [("theme", "Light", False), ("guard", True), "open_window"]
 
 
 def test_log_client_error_is_truncated_and_tagged(rig):
@@ -615,6 +617,11 @@ def test_job_shift_changes_tell_the_page(rig):
     bus.events.clear()
     assert _check(api.add_job_shift("Support"))["added"] is True
     assert bus.events == changed[:1]
+    bus.events.clear()
+    assert _check(api.set_default_job_shift("Nope"))["error"]["code"] == "not_found"
+    assert bus.events == []
+    assert _check(api.set_default_job_shift("Sales"))["status"] == "saved"
+    assert bus.events == [changed[0], ("timer:changed", api._c.timer_state())]
     bus.events.clear()
     assert set(names) == set(api.get_job_shifts()["shifts"])
     # the default is the first shift here, so the idle timer shows the new name

@@ -77,6 +77,20 @@ describe('readDates', () => {
     expect(readDates('29.2.', '', new Date(2027, 10, 1)).from).toBe('2028-02-29');
   });
 
+  it('puts a date without a year in last year when that was just now', () => {
+    const JAN = new Date(2027, 0, 4);
+    expect(readDates('30.12.', '', JAN)).toEqual({ from: '2026-12-30', to: '2026-12-30' });
+    expect(readDates('28.12.', '3.1.', JAN)).toEqual({ from: '2026-12-28', to: '2027-01-03' });
+    expect(readDates('20.12.', '22.12.', JAN)).toEqual({ from: '2026-12-20', to: '2026-12-22' });
+    expect(readDates('2.1.', '', JAN).from).toBe('2027-01-02');
+    expect(readDates('8.1.', '', JAN).from).toBe('2027-01-08');
+    // 60 days back, and 61
+    expect(readDates('5.11.', '', JAN).from).toBe('2026-11-05');
+    expect(readDates('4.11.', '', JAN).from).toBe('2027-11-04');
+    // a typed year always counts
+    expect(readDates('30.12.2027', '', JAN).from).toBe('2027-12-30');
+  });
+
   it('runs over New Year, but not backwards', () => {
     expect(readDates('21.12.', '6.1.', DEC)).toEqual({ from: '2026-12-21', to: '2027-01-06' });
     const wrong = readDates('16.7.2027', '5.7.', DEC);

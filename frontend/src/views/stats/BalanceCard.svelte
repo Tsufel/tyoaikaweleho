@@ -10,9 +10,9 @@
   import { minutesText } from '../../lib/breaks';
   import { t, upperFirst } from '../../lib/i18n';
   import { fly } from '../../lib/motion';
+  import { todayIso } from '../../lib/stores/app';
   import { settings } from '../../lib/stores/settings';
   import { timer } from '../../lib/stores/timer';
-  import { toIsoDate } from '../../lib/time';
   import Button from '../../lib/ui/Button.svelte';
   import GlassCard from '../../lib/ui/GlassCard.svelte';
 
@@ -37,6 +37,7 @@
   $effect(() => {
     void rule;
     void running; // a stopped shift counts
+    void $todayIso; // and so does each new workday
     if ($settings.balance.enabled) void load();
     else data = null;
   });
@@ -47,8 +48,7 @@
   });
 
   const day = (iso: string) => rangeText({ from: iso, to: iso });
-  const today = $derived(data ? toIsoDate(new Date()) : '');
-  const ahead = $derived(!!data && data.from > today);
+  const ahead = $derived(!!data && data.from > $todayIso);
   /** Newest first. */
   const months = $derived(data ? [...data.months].reverse() : []);
   const parts = $derived(
@@ -71,7 +71,7 @@
           {#if ahead}
             {t('Counting starts {day}', { day: day(data.from) })}
           {:else}
-            {t(data.as_of === today ? '{day} to today' : '{day} to yesterday', { day: day(data.from) })}
+            {t(data.as_of === $todayIso ? '{day} to today' : '{day} to yesterday', { day: day(data.from) })}
           {/if}
         </span>
       </div>

@@ -6,7 +6,7 @@ const fakeApi = vi.hoisted(() => ({ save_entry: vi.fn() }));
 vi.mock('../src/lib/api/bridge', () => ({ api: fakeApi, ready: Promise.resolve(), isMock: () => true }));
 
 import type { EntryDraft, EntryRow } from '../src/lib/api/types';
-import { autoBreak, breakByRule, breakRuleError, minutesText, parseBreak, untypedBreak } from '../src/lib/breaks';
+import { autoBreak, breakByRule, breakRuleError, minutesText, parseBreak, timerBreak, untypedBreak } from '../src/lib/breaks';
 import { DEFAULT_SETTINGS, settings } from '../src/lib/stores/settings';
 import { durationNote } from '../src/lib/time';
 import EntryModal from '../src/views/entries/EntryModal.svelte';
@@ -39,6 +39,27 @@ describe('the rule', () => {
     for (const bad of [{ deduct_minutes: 0 }, { deduct_minutes: 241 }, { min_shift_minutes: 30 }, { min_shift_minutes: NaN }, { deduct_minutes: 7.5 }]) {
       expect(breakRuleError({ ...RULE, ...bad }), JSON.stringify(bad)).not.toBeNull();
     }
+  });
+});
+
+describe('a pause under the automatic break', () => {
+  const off = { ...RULE, enabled: false };
+  // 08:00–14:05 with 20 min paused: saved with the automatic 30 min
+  const saved = { break_minutes: 30, break_auto: true, paused_minutes: 20 };
+
+  it('is kept by a shorter shift, however short', () => {
+    expect(timerBreak(365, 20, RULE)).toEqual(saved);
+    expect(breakByRule(350, RULE, saved)).toEqual({ ...saved, break_minutes: 20 });
+    expect(breakByRule(15, RULE, saved).break_minutes).toBe(14);
+    expect(breakByRule(365, RULE, { ...saved, break_minutes: 20 })).toEqual(saved);
+    expect(breakByRule(25, off, saved).break_minutes).toBe(20);
+    expect(breakByRule(0, RULE, saved)).toEqual({ break_minutes: 0, break_auto: false, paused_minutes: 20 });
+  });
+
+  it('shows in the dialog before the save', () => {
+    const e = entry({ ...saved, gross_minutes: 365 });
+    expect(untypedBreak(e, true, 350, RULE)).toBe(20);
+    expect(untypedBreak({ ...e, gross_minutes: null, break_minutes: 0, break_auto: false }, true, 300, RULE)).toBe(20);
   });
 });
 

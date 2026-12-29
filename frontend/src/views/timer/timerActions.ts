@@ -6,7 +6,7 @@ import { t } from '../../lib/i18n';
 import { alert, reportError } from '../../lib/stores/confirm';
 import { showEntry } from '../../lib/stores/entries';
 import { lulz } from '../../lib/stores/motion';
-import { endedNote, savedShiftToast } from '../../lib/stores/keepExact';
+import { clockChangeNote, endedNote, savedShiftToast } from '../../lib/stores/keepExact';
 import { focusTopModal } from '../../lib/stores/modals';
 import { offerRecovery } from '../../lib/stores/recovery';
 import { isPaused, refreshTimer, setTimer, timer } from '../../lib/stores/timer';
@@ -118,10 +118,11 @@ async function afterStop(r: StopResult): Promise<StopResult> {
       const { minutes: mins, break_minutes: brk } = r.entry;
       const rate = r.entry.rate ?? r.timer?.pay_rate ?? 0;
       const paused = r.ended_at_pause;
+      const clock = clockChangeNote(r.clock_change);
       if (r.overlap_warning) {
-        savedShiftToast(endedNote(savedToastText(mins, 0, false, brk), paused), r.rounded, r.entry, 'warning', 12000, r.overlap_warning);
+        savedShiftToast(endedNote(savedToastText(mins, 0, false, brk), paused), r.rounded, r.entry, 'warning', 12000, [clock, r.overlap_warning].filter(Boolean).join(' '));
       } else {
-        savedShiftToast(endedNote(savedToastText(mins, rate, get(lulz), brk, r.entry.supplement), paused), r.rounded, r.entry, 'success', paused ? 6000 : 4000);
+        savedShiftToast(endedNote(savedToastText(mins, rate, get(lulz), brk, r.entry.supplement), paused), r.rounded, r.entry, 'success', clock ? 10000 : paused ? 6000 : 4000, clock);
       }
       await showEntry(r.entry);
     }

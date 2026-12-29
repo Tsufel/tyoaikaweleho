@@ -8,7 +8,7 @@
   import { minutesText } from '../../lib/breaks';
   import { reportError } from '../../lib/stores/confirm';
   import { settings } from '../../lib/stores/settings';
-  import { formatDuration } from '../../lib/time';
+  import { formatDuration, noBreak } from '../../lib/time';
   import { tooltip } from '../../lib/ui/actions';
   import Button from '../../lib/ui/Button.svelte';
   import Combobox from '../../lib/ui/Combobox.svelte';
@@ -77,10 +77,10 @@
     <p class="muted">
       {t('Review detected entries. Uncheck rows to skip; edit fields as needed.')}
       {#if $settings.break_rule.enabled}
-        {t('New shifts of {time} or more get the automatic {break} break.', {
+        {noBreak(t('New shifts of {time} or more get the automatic {break} break.', {
           time: formatDuration($settings.break_rule.min_shift_minutes),
           break: minutesText($settings.break_rule.deduct_minutes),
-        })}
+        }))}
       {/if}
     </p>
     {#if uncertain}

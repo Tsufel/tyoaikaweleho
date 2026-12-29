@@ -194,11 +194,35 @@ describe('the list', () => {
     const undo = await screen.findByRole('button', { name: 'Undo' });
     // beside the sheet on <body>, where its z-index counts, not inside #app
     expect(undo.closest('.toasts')!.parentElement).toBe(document.body);
+    // and higher up than without a sheet, whose Close would be under it
+    expect(undo.closest('.toasts')!.classList).toContain('over-modal');
     // and the sheet does not take the focus back from it
     undo.focus();
     expect(document.activeElement).toBe(undo);
     await fireEvent.click(undo);
     await waitFor(async () => expect(await stored()).toHaveLength(4));
+    get(dialogs)[0].resolve(null as never);
+    await waitFor(() => expect(document.querySelector('.over-modal')).toBeNull());
+  });
+
+  it('keeps the focus on a row an edit moves to the past, or on what shows it', async () => {
+    const edit = async (name: string, from: string, to: string) => {
+      const el = button(name);
+      el.focus();
+      await fireEvent.click(el);
+      const dialog = await screen.findByRole('dialog', { name: 'Edit time off' });
+      await fireEvent.input(within(dialog).getByLabelText('First day'), { target: { value: from } });
+      await fireEvent.input(within(dialog).getByLabelText('Last day (optional)'), { target: { value: to } });
+      await save('time-off-edit');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit time off' })).toBeNull());
+    };
+    // folded: the button that shows it
+    await edit('Edit Holiday 5.–16.7.2027', '2.11.2026', '3.11.2026');
+    await waitFor(() => expect(document.activeElement).toBe(button('Show past (3)')));
+    await fireEvent.click(button('Show past (3)'));
+    // and back again, to the row itself
+    await edit('Edit Holiday 2.–3.11.2026', '5.7.2027', '16.7.2027');
+    await waitFor(() => expect(document.activeElement).toBe(button('Edit Holiday 5.–16.7.2027')));
   });
 
   it('edits a row in its own sheet, on top', async () => {
@@ -210,6 +234,33 @@ describe('the list', () => {
     await save('time-off-edit');
     await waitFor(() => expect(rows('Upcoming time off')[1]).toBe('5.–23.7.2027 Holiday · 15 workdays · Lapland'));
     expect(get(dialogs)).toHaveLength(1);
+  });
+});
+
+describe('the only time off', () => {
+  const ctrlZ = () => fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
+
+  beforeEach(async () => {
+    await add('2027-07-05', '2027-07-16');
+    await fireEvent.click(button('Time off'));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Delete Holiday 5.–16.7.2027' }));
+    await waitFor(async () => expect(await stored()).toEqual([]));
+  });
+
+  it('can be deleted and put back with the keys alone', async () => {
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('No time off planned.')));
+    await ctrlZ();
+    await waitFor(async () => expect(await stored()).toHaveLength(1));
+  });
+
+  it('comes back with Ctrl+Z from an untouched field, but typed text has its own', async () => {
+    field('First day').focus();
+    await type('First day', '6.7.');
+    await ctrlZ();
+    expect(said()).toEqual(['Deleted Holiday 5.–16.7.2027.']);
+    await type('First day', '1.7.2027'); // as it was
+    await ctrlZ();
+    await waitFor(async () => expect(await stored()).toHaveLength(1));
   });
 });
 

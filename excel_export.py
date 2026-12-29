@@ -6,7 +6,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from i18n import _n
 from storage import WorkEntry
 from utils import (Pay, PayRates, as_rates, gross_minutes, is_overnight, net_minutes,
-                   week_key)
+                   round_money, week_key)
 
 
 # ── shared helpers ─────────────────────────────────────────────────────────────
@@ -193,7 +193,7 @@ def _decimal_comma(value: float) -> str:
 
 
 def _csv_text(s: str) -> str:
-    """A note as text: Excel would run one starting with = + - @ as a formula."""
+    """A typed text as text: Excel would run one starting with = + - @ as a formula."""
     return "'" + s if s[:1] in ("=", "+", "-", "@") else s
 
 
@@ -223,10 +223,11 @@ def export_csv(entries: list[WorkEntry], save_path: str, include_pay: bool = Fal
                           for t in (e.time_in, e.time_out))
             done = bool(e.time_in and e.time_out)
             hours = net_minutes(e) / 60 if done else None
-            row = [_day_text(e.date) if d else _csv_text(e.date), e.job_shift, start, end,
+            row = [_day_text(e.date) if d else _csv_text(e.date),
+                   _csv_text(str(e.job_shift)), start, end,
                    _decimal_comma(hours) if hours is not None else ""]
             if include_pay:
-                row.append(_decimal_comma(hours * rates.on(e.date) + rates.extra(e))
+                row.append(_decimal_comma(round_money(hours * rates.on(e.date) + rates.extra(e)))
                            if hours is not None else "")
             if breaks:
                 row.append(str(_break_minutes(e) or ""))

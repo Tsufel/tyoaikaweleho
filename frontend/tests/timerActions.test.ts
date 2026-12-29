@@ -391,6 +391,19 @@ describe('pause', () => {
     expect(get(toasts).at(-1)?.message).toBe('No shift is running.');
   });
 
+  it('a stop over a change of the clocks says why the length differs', async () => {
+    const entry = { id: 'p', date: '2026-10-24', minutes: 480, gross_minutes: 480, break_minutes: 0 };
+    const stopped = { ok: true, status: 'saved', entry, timer: idle };
+    setTimer(running);
+    fakeApi.timer_stop.mockResolvedValueOnce({ ...stopped, clock_change: -60 });
+    await actions.stopShift('button');
+    expect(get(toasts).at(-1)?.message).toMatch(/\. The clocks went back during this shift, so by clock time it is 1 h shorter than it took\.$/);
+    setTimer(running);
+    fakeApi.timer_stop.mockResolvedValueOnce({ ...stopped, clock_change: 60, overlap_warning: 'This shift overlaps another entry.' });
+    await actions.stopShift('button');
+    expect(get(toasts).at(-1)?.message).toMatch(/The clocks went forward .* 1 h longer than it took\. This shift overlaps another entry\.$/);
+  });
+
   it('a stop that ended at the pause says so', async () => {
     setTimer(paused);
     fakeApi.timer_stop.mockResolvedValueOnce({ ok: true, status: 'saved', entry: { id: 'p', date: '2026-10-29', minutes: 60, gross_minutes: 60, break_minutes: 0 }, timer: idle, ended_at_pause: true });

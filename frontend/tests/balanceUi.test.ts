@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -117,6 +118,35 @@ describe('Settings → Time balance, on screen', () => {
       });
     });
   });
+
+  it('asks which year a past day without one is, and about 7.30', async () => {
+    await begin(true);
+    const sent = vi.spyOn(bridge.api, 'save_settings');
+    render(SettingsView);
+    const error = () => document.getElementById('set-balance-error')?.textContent;
+    const read = () => document.getElementById('set-balance-read')?.textContent?.replace(/\s/g, ' ');
+    await fireEvent.input(field('Counting from'), { target: { value: '1.1.' } });
+    expect(read()).toBe('Counts from 1.1.2026 with 0 min.');
+    await save();
+    await waitFor(() => expect(error()).toContain('Which year? Type 1.1.2026 or 1.1.2027.'));
+    expect(document.activeElement).toBe(field('Counting from'));
+    expect(field('Counting from').getAttribute('aria-invalid')).toBe('true');
+
+    await fireEvent.input(field('Counting from'), { target: { value: '1.1.2026' } });
+    await fireEvent.input(field('with a balance of'), { target: { value: '7.30' } });
+    expect(read()).toBe('Type the hours like 7:30 or 7,5.');
+    await save();
+    await waitFor(() => expect(error()).toContain('Type the hours like 7:30 or 7,5.'));
+    expect(document.activeElement).toBe(field('with a balance of'));
+    expect(sent).not.toHaveBeenCalled();
+
+    await fireEvent.input(field('with a balance of'), { target: { value: '7,5' } });
+    expect(read()).toBe('Counts from 1.1.2026 with +7 h 30 min.');
+    await save();
+    // applied too, or it would reach into the next test
+    await waitFor(() => expect(get(settings).balance).toMatchObject({ from: '2026-01-01', opening_minutes: 450 }));
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('the Stats card', () => {
@@ -177,6 +207,22 @@ describe('the Stats card', () => {
     expect(text(el)).toContain('Counting starts 1.1.2027');
     expect(text(el)).toContain('−1 h');
     expect(text(el)).not.toContain('This week');
+  });
+
+  it('reads the balance again on a new day', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: new Date(2026, 11, 11, 23, 50) });
+    await begin(true);
+    const asked = answer({ as_of: '2026-12-11' });
+    render(BalanceCard);
+    const el = await card();
+    expect(text(el)).toContain('to today');
+    vi.advanceTimersByTime(5 * 60_000);
+    await tick();
+    expect(asked).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(10 * 60_000);
+    await tick();
+    expect(asked).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(text(el)).toContain('to yesterday'));
   });
 
   it('follows a change to the shifts', async () => {

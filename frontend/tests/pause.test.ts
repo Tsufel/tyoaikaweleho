@@ -66,7 +66,8 @@ describe('the break of a paused shift', () => {
 
   it('is the longer of the pause and the automatic break', () => {
     expect(timerBreak(480, 45, rule)).toEqual({ break_minutes: 45, break_auto: false });
-    expect(timerBreak(480, 10, rule)).toEqual({ break_minutes: 30, break_auto: true });
+    expect(timerBreak(480, 10, rule)).toEqual({ break_minutes: 30, break_auto: true, paused_minutes: 10 });
+    expect(timerBreak(480, 0, rule)).toEqual({ break_minutes: 30, break_auto: true });
     expect(timerBreak(480, 10, { ...rule, enabled: false })).toEqual({ break_minutes: 10, break_auto: false });
     expect(timerBreak(20, 20, { ...rule, enabled: false }).break_minutes).toBe(19);
   });
@@ -156,6 +157,26 @@ describe('mock pauses', () => {
     const r = await stop();
     expect(r).toMatchObject({ status: 'saved', entry: { time_in: '08:00', time_out: '16:00', break_minutes: 33, break_auto: false } });
     expect('ended_at_pause' in r && r.ended_at_pause).toBeFalsy();
+  });
+
+  it('a shortened shift keeps its pause until a break is chosen by hand', async () => {
+    const s = await api.get_settings();
+    if (!s.ok) throw new Error('settings');
+    const { reminders: _r, autostart: _a, pay_rate_text: _t, ...draft } = s.settings;
+    const rule = { enabled: true, min_shift_minutes: 360, deduct_minutes: 45 };
+    expect((await api.save_settings({ ...draft, break_rule: rule } as never)).ok).toBe(true);
+    await lunchShift();
+    go(14, 5);
+    const r = await stop();
+    if (r.status !== 'saved' || !r.entry) throw new Error('not saved');
+    expect(r.entry).toMatchObject({ break_minutes: 45, break_auto: true, paused_minutes: 33 });
+    const { id, date, job_shift, time_in } = r.entry;
+    const edit = { id, date, job_shift, time_in, time_out: '13:50' };
+    expect(await api.update_entry_field(id, 'time_out', '13:50')).toMatchObject({ entry: { break_minutes: 33, minutes: 317 } });
+    expect(await api.save_entry({ ...edit, time_out: '14:10' })).toMatchObject({ entry: { break_minutes: 45, paused_minutes: 33 } });
+    const byHand = await api.save_entry({ ...edit, break_auto: true });
+    expect(byHand).toMatchObject({ entry: { break_minutes: 0 } });
+    expect(byHand.status === 'saved' && byHand.entry).not.toHaveProperty('paused_minutes');
   });
 
   it('stopping while paused ends the shift when the pause began', async () => {

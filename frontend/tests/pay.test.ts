@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { earningsOf, rateOn, withRateFrom, withoutRepeats } from '../src/lib/pay';
+import { earningsOf, money, rateOn, withRateFrom, withoutRepeats } from '../src/lib/pay';
 import { earningsChange } from '../src/charts/chartUtils';
 
 const rows = [
@@ -33,6 +33,15 @@ describe('earningsOf', () => {
     expect(earningsOf([{ minutes: 20, rate: 10 }, { minutes: 20, rate: 10 }, { minutes: 20, rate: 10 }])).toBe(10);
     expect(earningsOf([{ minutes: 480, rate: 15 }, { minutes: 480, rate: 18 }])).toBe(264);
     expect(earningsOf([])).toBe(0);
+  });
+});
+
+describe('money', () => {
+  it('takes a half cent up, as Python and Excel do', () => {
+    // 7.25 h at 20.50 = 148.625
+    expect(earningsOf([{ minutes: 435, rate: 20.5 }])).toBe(148.63);
+    // tests/test_pay_rates.py has the same
+    expect([1.005, 2.675, 148.625, 148.624, 0, 1234567.895].map(money)).toEqual([1.01, 2.68, 148.63, 148.62, 0, 1234567.9]);
   });
 });
 

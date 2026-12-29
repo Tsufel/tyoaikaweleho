@@ -1,8 +1,9 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PayRateRow, Settings } from '../src/lib/api/types';
 import { DEFAULT_SETTINGS } from '../src/lib/stores/settings';
 import {
+  balanceRead,
   breakRuleOf,
   draftFromForm,
   formFromSettings,
@@ -11,7 +12,10 @@ import {
   payDateError,
   payHistory,
   snapshot,
+  typedError,
   withPayRows,
+  yearError,
+  yearNote,
 } from '../src/views/settings/settingsLogic';
 
 const START = '2000-01-01';
@@ -85,11 +89,66 @@ describe('editing the history', () => {
   });
 });
 
+describe('a date typed without its year', () => {
+  const day = new Date(2026, 11, 29);
+
+  it('has its year asked for once it has passed', () => {
+    expect(yearError('1.1.', day)).toBe('Which year? Type 1.1.2026 or 1.1.2027.');
+    expect(yearError(' 28.12 ', day)).toBe('Which year? Type 28.12.2026 or 28.12.2027.');
+    for (const raw of ['29.12.', '31.12.', '1.1.2026', '2026-01-01', '', 'soon']) expect(yearError(raw, day), raw).toBe('');
+  });
+
+  it('is asked about for a new pay rate too', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: day });
+    try {
+      const f = { ...formFromSettings(live(), TODAY), pay_rate: '19', pay_from: 'date' as const, pay_from_date: '1.1.' };
+      expect(typedError(f)).toEqual({ field: 'pay_rates', message: 'Which year? Type 1.1.2026 or 1.1.2027.' });
+      expect(payHistory(f, TODAY)).toBeNull(); // so the list can't take it in either
+      for (const over of [{ pay_from_date: '1.1.2026' }, { pay_from_date: '31.12.' }, { pay_from: 'today' as const }, { pay_rate: '18' }]) {
+        expect(typedError({ ...f, ...over }), JSON.stringify(over)).toBeNull();
+        expect(payHistory({ ...f, ...over }, TODAY), JSON.stringify(over)).not.toBeNull();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows which year it gets', () => {
+    expect(yearNote('1.1.')).toContain(String(new Date().getFullYear()));
+    for (const raw of ['1.1.2026', '', '45.1.']) expect(yearNote(raw), raw).toBe('');
+  });
+});
+
+describe('the time balance fields', () => {
+  const on = { ...formFromSettings(live()), balance_enabled: true, balance_hours: '7:30', balance_from: '1.1.2027', balance_opening: '-3,5' };
+
+  it('says how the start and the opening balance are read', () => {
+    expect(balanceRead(on).replace(/\s/g, ' ')).toBe('Counts from 1.1.2027 with −3 h 30 min.');
+    expect(balanceRead({ ...on, balance_opening: '7.30' })).toBe('');
+  });
+
+  it('asks about hours like 7.30, only while the balance is on', () => {
+    expect(typedError(on)).toBeNull();
+    for (const over of [{ balance_hours: '7.30' }, { balance_opening: '-3.30' }]) {
+      expect(typedError({ ...on, ...over })).toEqual({ field: 'balance', message: 'Type the hours like 7:30 or 7,5.' });
+      expect(typedError({ ...on, ...over, balance_enabled: false })).toBeNull();
+    }
+  });
+});
+
 describe('the automatic break fields', () => {
   it('reads hours the ways people write them', () => {
     expect([parseHours('6'), parseHours('6,5'), parseHours('6.5'), parseHours('6:30')]).toEqual([360, 390, 390, 390]);
     for (const bad of ['', 'x', '6:75', '-6', '100']) expect(parseHours(bad), bad).toBeNull();
     for (const m of [360, 390, 61, 1439]) expect(parseHours(hoursText(m))).toBe(m);
+  });
+
+  it('asks about 7.30 instead of taking it for 7.3 hours', () => {
+    for (const raw of ['7.30', '7,30', ' 7.25 ']) expect(parseHours(raw), raw).toBeNull();
+    const f = { ...formFromSettings(live()), break_enabled: true, break_shift: '6.30' };
+    expect(typedError(f)).toEqual({ field: 'break_rule', message: 'Type the hours like 7:30 or 7,5.' });
+    expect(typedError({ ...f, break_shift: '6:30' })).toBeNull();
+    expect(typedError({ ...f, break_enabled: false })).toBeNull();
   });
 
   it('round-trips the rule, and only a rule that is on has to be right', () => {

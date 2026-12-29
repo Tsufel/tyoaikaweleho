@@ -82,6 +82,45 @@ describe('a rate change left in the add row', () => {
     expect(save.mock.calls[0][0].pay_rates).toEqual([{ from: START, rate: 18 }]);
   });
 
+  it('asks which year a past date without one is', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 29, 12) });
+    try {
+      open([{ from: START, rate: 18 }]);
+      await press('Add a rate change');
+      type('set-rate-add-date', '1.1.');
+      type('set-rate-add', '20');
+      expect(host.querySelector('#set-rate-add-note')!.textContent).toBe('Read as 1.1.2026.');
+      await press('Save');
+      expect(save).not.toHaveBeenCalled();
+      expect(host.querySelector('#set-rate-add-note')!.textContent).toContain('Which year? Type 1.1.2026 or 1.1.2027.');
+      expect(document.activeElement?.id).toBe('set-rate-add-date');
+      type('set-rate-add-date', '1.1.2027');
+      await press('Save');
+      expect(save.mock.calls[0][0].pay_rates).toEqual([{ from: START, rate: 18 }, { from: '2027-01-01', rate: 20 }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks the year of the new rate's own date too", async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 29, 12) });
+    try {
+      open([{ from: START, rate: 18 }]);
+      type('set-rate', '25');
+      await press('From a date');
+      type('set-rate-from', '1.1.');
+      await press('Save');
+      expect(save).not.toHaveBeenCalled();
+      expect(host.querySelector('#set-rate-from-note')!.textContent).toContain('Which year? Type 1.1.2026 or 1.1.2027.');
+      expect(document.activeElement?.id).toBe('set-rate-from');
+      type('set-rate-from', '1.1.2027');
+      await press('Save');
+      expect(save.mock.calls[0][0].pay_rates).toEqual([{ from: START, rate: 18 }, { from: '2027-01-01', rate: 25 }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('lets an unreadable pay rate be reported first', async () => {
     open([{ from: START, rate: 18 }]);
     await press('Add a rate change');

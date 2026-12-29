@@ -1,12 +1,22 @@
+import { cleanup, render } from '@testing-library/svelte';
 import { get } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearToasts, toast, toasts, trimToasts, type Toast } from '../src/lib/stores/toasts';
+import Toasts from '../src/lib/ui/Toasts.svelte';
 import { createToastTimers, RESUME_MIN_MS } from '../src/lib/ui/toastTimers';
 
 const messages = () => get(toasts).map((t) => t.message);
 
 describe('toast stack', () => {
   beforeEach(() => clearToasts());
+
+  it('shows a duration on one line and leaves the message as it was', () => {
+    toast('Shift saved — 8h 00m after a 30 min break');
+    render(Toasts);
+    expect(document.querySelector('.toasts .msg')!.textContent).toBe('Shift saved — 8h\u00a000m after a 30\u00a0min break');
+    expect(messages()).toEqual(['Shift saved — 8h 00m after a 30 min break']);
+    cleanup();
+  });
 
   it('keeps a sticky toast when newer ones push past the cap', () => {
     toast('Your hours file was damaged', { tone: 'warning', ms: 0 });

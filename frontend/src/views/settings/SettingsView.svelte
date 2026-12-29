@@ -16,7 +16,8 @@
   import { roundingExample } from '../../lib/rounding';
   import { registerCommand, runCommand } from '../../lib/shortcuts';
   import { bootstrap, navigate } from '../../lib/stores/app';
-  import { alert, askYesNoCancel, reportError } from '../../lib/stores/confirm';
+  import { alert, askYesNoCancel, choose, reportError } from '../../lib/stores/confirm';
+  import { registerCloseGuard } from '../../lib/stores/editGuard';
   import { refreshMonth } from '../../lib/stores/entries';
   import { liquidGlass } from '../../lib/glass/liquidGlass';
   import { glassBlock } from '../../lib/stores/glass';
@@ -24,7 +25,7 @@
   import { applySettings, dlc, refreshAutostart, saveUiPrefs, setAutostart, settings, shifts } from '../../lib/stores/settings';
   import { refreshTimer } from '../../lib/stores/timer';
   import { toast } from '../../lib/stores/toasts';
-  import { hhmm, parseDateInput, parsePayRate, WEEKDAYS, WEEKDAYS_SHORT } from '../../lib/time';
+  import { hhmm, noBreak, parseDateInput, parsePayRate, WEEKDAYS, WEEKDAYS_SHORT } from '../../lib/time';
   import { appearancePreview } from '../../lib/theme/theme';
   import Button from '../../lib/ui/Button.svelte';
   import CalendarPopover from '../../lib/ui/CalendarPopover.svelte';
@@ -40,6 +41,7 @@
   import {
     balanceFault,
     balanceOf,
+    balanceRead,
     breakRuleOf,
     checkOutcome,
     clampTarget,
@@ -47,9 +49,9 @@
     fieldOf,
     formatTarget,
     formFromSettings,
+    hoursError,
     isDirty,
     draftFromForm,
-    payDateError,
     payPreview,
     payRateWarning,
     reminderFault,
@@ -58,6 +60,7 @@
     TARGET_MIN,
     TARGET_STEP,
     toggleDay,
+    typedError,
     type CheckState,
     type FormField,
   } from './settingsLogic';
@@ -87,7 +90,10 @@
 
   let payRates = $state<PayRates>();
   let supplements = $state<Supplements>();
-  const dirty = $derived(isDirty(initial, form) || !!payRates?.pending() || !!supplements?.pending());
+  let shiftManager = $state<ShiftManager>();
+  const dirty = $derived(
+    isDirty(initial, form) || !!payRates?.pending() || !!supplements?.pending() || !!shiftManager?.pending() || !!newShift.trim(),
+  );
   const version = $derived($bootstrap?.version ?? '');
   const rate = $derived(parsePayRate(form.pay_rate));
   const payHint = $derived(payPreview(rate, form.target_hours));
@@ -106,7 +112,7 @@
   const balFault = $derived(errors.balance ? balanceFault(form) : null);
   const balLine = $derived.by(() => {
     const r = balanceOf(form);
-    return balanceProblem(r) ? '' : t('{time} a week.', { time: minutesText(r.day_minutes * r.days.length) });
+    return balanceProblem(r) ? hoursError(form.balance_hours) : t('{time} a week.', { time: minutesText(r.day_minutes * r.days.length) });
   });
   let balCalBtn = $state<HTMLButtonElement>();
   let balCal = $state(false);
@@ -155,6 +161,8 @@
       document.getElementById(`set-remind-${reminderFault(form)}`)?.focus();
     } else if (f === 'balance') {
       document.getElementById(`set-balance-${balanceFault(form)}`)?.focus();
+    } else if (f === 'break_rule' && hoursError(form.break_shift)) {
+      document.getElementById('set-break-shift')?.focus();
     } else {
       (els[f]?.querySelector?.('input') ?? els[f])?.focus?.();
     }
@@ -163,17 +171,27 @@
 
   const save = () => saveForm(true);
 
-  async function saveForm(leave: boolean): Promise<boolean> {
-    if (saving) return false;
-    const dateError = payDateError(form);
-    if (dateError) {
-      showError('pay_rates', dateError);
-      return false;
-    }
-    if (payRates && !payRates.commitAdd()) return false;
-    if (supplements && !supplements.commitAdd()) return false;
+  /** The save that runs now, or the last one. */
+  let saveRun = Promise.resolve(false);
+
+  function saveForm(leave: boolean): Promise<boolean> {
+    if (saving) return Promise.resolve(false);
+    return (saveRun = runSave(leave));
+  }
+
+  async function runSave(leave: boolean): Promise<boolean> {
     saving = true;
     try {
+      const unclear = typedError(form);
+      if (unclear) {
+        showError(unclear.field, unclear.message);
+        return false;
+      }
+      if (payRates && !payRates.commitAdd()) return false;
+      if (supplements && !supplements.commitAdd()) return false;
+      // these save on their own, so they go first: their failure keeps the form
+      if (shiftManager?.pending() && !(await shiftManager.commitRename())) return false;
+      if (newShift.trim() && !(await addShift(true))) return false;
       const r = await api.save_settings(draftFromForm(form, get(settings)));
       if (r.status === 'invalid') {
         const f = fieldOf(r.field);
@@ -191,14 +209,14 @@
       errors = {};
       applySettings(r.settings, r.shifts);
       appearancePreview.set(null);
+      void refreshTimer();
+      void refreshMonth();
       if (!leave) {
         initial = formFromSettings(get(settings));
         form = { ...initial };
         return true;
       }
       leaving = true;
-      void refreshTimer();
-      void refreshMonth();
       await navigate('main');
       toast(r.message ?? t('Settings saved.'), { tone: 'success', ms: 2500 });
       return true;
@@ -222,6 +240,28 @@
     await navigate('main');
   }
 
+  /** Closing Weleho loses what's unsaved, so ask first. False keeps it open. */
+  async function settleClose(): Promise<boolean> {
+    if (saving && !(await saveRun)) return false;
+    if (leaving) return true;
+    await savePetName();
+    if (!dirty) return true;
+    await api.open_window(); // Quit in the tray menu: the window may be hidden
+    const id = await choose({
+      title: t('Save changes?'),
+      message: t('You changed some settings.\n\nSave them before closing Weleho?'),
+      icon: 'question',
+      options: [
+        { id: 'save', label: t('Save'), variant: 'primary' },
+        { id: 'discard', label: t('Discard'), variant: 'neutral' },
+        { id: 'cancel', label: t('Cancel'), variant: 'neutral' },
+      ],
+      default: 'save',
+      cancel: 'cancel',
+    });
+    return id === 'save' ? saveForm(false) : id === 'discard';
+  }
+
   async function checkNow() {
     if (check.kind === 'checking') return;
     check = { kind: 'checking' };
@@ -240,26 +280,33 @@
     if (check.kind === 'available') void promptUpdate(check.version, check.current, { wait: false });
   }
 
-  async function addShift() {
+  let adding: Promise<boolean> | null = null;
+  /** False when there is a name that wasn't added. `bySave` is Save adding
+   *  it: the default then stays the one the form shows. */
+  const addShift = (bySave = false) => (adding ??= runAdd(bySave).finally(() => (adding = null)));
+
+  async function runAdd(bySave: boolean): Promise<boolean> {
     const name = newShift.trim();
-    if (!name || addingShift) return;
+    if (!name) return true;
     addingShift = true;
     try {
       const r = await api.add_job_shift(name);
       if (!r.ok) {
         await reportError(r, t('Could not add the shift'));
-        return;
+        return false;
       }
       shifts.set(r.shifts);
       void loadShifts();
-      if (!r.added) {
+      if (!r.added && !bySave) {
         await alert(t('Already exists'), r.message ?? t("'{name}' is already in the shift list.", { name }), 'info');
-        return;
+        return false;
       }
       newShift = '';
+      if (bySave) return true;
       form.default_job_shift = r.shifts.find((s) => s.toLowerCase() === name.toLowerCase()) ?? name;
       clearError('default_job_shift');
       toast(t("Added '{name}' to your shifts.", { name }), { tone: 'success', ms: 2500 });
+      return true;
     } finally {
       addingShift = false;
     }
@@ -350,6 +397,7 @@
   const offs = [
     registerCommand('settings.save', () => void save()),
     registerCommand('settings.back', () => back()),
+    registerCloseGuard(settleClose),
   ];
   // Task Manager may have changed Start with Windows since it was last read
   const reread = () => void refreshAutostart();
@@ -677,7 +725,7 @@
           {#if errors.break_rule}
             <p id="set-break-note" class="pay-warning" role="alert"><Icon name="warning" size={13} /> {errors.break_rule}</p>
           {:else}
-            <p id="set-break-note" class="muted small round-example">{breakLine || t('The break is 1 to {n} minutes, and shorter than the shift.', { n: BREAK_MAX })}</p>
+            <p id="set-break-note" class="muted small round-example">{noBreak(breakLine) || hoursError(form.break_shift) || t('The break is 1 to {n} minutes, and shorter than the shift.', { n: BREAK_MAX })}</p>
           {/if}
         {/if}
 
@@ -739,7 +787,7 @@
                 mono
                 placeholder="1.1.2027"
                 invalid={balFault === 'from'}
-                aria-describedby={balNote('from')}
+                aria-describedby={balNote('from') ?? 'set-balance-read'}
                 oninput={() => clearError('balance')}
               >
                 {#snippet trailing()}
@@ -766,7 +814,7 @@
                 mono
                 placeholder="0:00"
                 invalid={balFault === 'opening_minutes'}
-                aria-describedby={balNote('opening_minutes') ?? 'set-balance-hint'}
+                aria-describedby={balNote('opening_minutes') ?? 'set-balance-read set-balance-hint'}
                 oninput={() => clearError('balance')}
               >
                 {#snippet trailing()}<span class="unit" aria-hidden="true">h</span>{/snippet}
@@ -776,7 +824,8 @@
           {#if balFault === 'from' || balFault === 'opening_minutes'}
             {@render balanceError()}
           {:else}
-            <p id="set-balance-hint" class="muted small round-example">{t('Bring a balance from before that day, like 12:15 or -3:30.')}</p>
+            <p id="set-balance-read" class="muted small round-example" aria-live="polite">{hoursError(form.balance_opening) || balanceRead(form)}</p>
+            <p id="set-balance-hint" class="muted small">{t('Bring a balance from before that day, like 12:15 or -3:30.')}</p>
           {/if}
         {/if}
         {#snippet balanceError()}
@@ -926,7 +975,7 @@
             />
           </Field>
         </div>
-        <ShiftManager current={form.default_job_shift} onchange={shiftChanged} />
+        <ShiftManager bind:this={shiftManager} current={form.default_job_shift} onchange={shiftChanged} />
         <Field label={t('Add a shift##type')} forId="set-newshift">
           <div class="add-row">
             <TextInput
@@ -940,7 +989,7 @@
                 }
               }}
             />
-            <Button variant="secondary" icon="plus" loading={addingShift} disabled={!newShift.trim()} onclick={addShift}>{t('Add')}</Button>
+            <Button variant="secondary" icon="plus" loading={addingShift} disabled={!newShift.trim()} onclick={() => addShift()}>{t('Add')}</Button>
           </div>
         </Field>
         <div class="shift-foot">

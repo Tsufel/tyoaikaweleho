@@ -8,6 +8,8 @@ export const settings: Record<string, string> = {
   'Save changes?': 'Tallennetaanko muutokset?',
   'You changed some settings.\n\nSave them before going back?':
     'Muutit asetuksia.\n\nTallennetaanko muutokset ennen kuin palaat?',
+  'You changed some settings.\n\nSave them before closing Weleho?':
+    'Muutit asetuksia.\n\nTallennetaanko muutokset ennen kuin Weleho suljetaan?',
   'You changed some settings.\n\nSave them before changing the language?':
     'Muutit asetuksia.\n\nTallennetaanko muutokset ennen kielen vaihtoa?',
 
@@ -109,6 +111,8 @@ export const settings: Record<string, string> = {
   '{time} a week.': '{time} viikossa.',
   'Workdays': 'Työpäivät',
   'Counting from': 'Laskenta alkaa',
+  'Counts from {day} with {time}.': 'Lasketaan {day} alkaen, alkusaldo {time}.',
+  'Type the hours like 7:30 or 7,5.': 'Kirjoita tunnit muodossa 7:30 tai 7,5.',
   'Choose the date to count from': 'Valitse päivä, josta laskenta alkaa',
   'with a balance of': 'alkusaldo',
   'Bring a balance from before that day, like 12:15 or -3:30.':
@@ -137,6 +141,8 @@ export const settings: Record<string, string> = {
   'Remove {rate}, from {day}': 'Poista {rate}, {day} alkaen',
   'Add a rate change': 'Lisää palkan muutos',
   'First day of the rate': 'Palkan ensimmäinen päivä',
+  'Read as {day}.': 'Tarkoittaa päivää {day}.',
+  'Which year? Type {day}{past} or {day}{next}.': 'Minkä vuoden päivä? Kirjoita {day}{past} tai {day}{next}.',
   'Enter a date (e.g. 1.2.2027).': 'Anna päivä (esim. 1.2.2027).',
   'Enter the hourly rate (e.g. 20 or 20,50).': 'Anna tuntipalkka (esim. 20 tai 20,50).',
 

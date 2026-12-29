@@ -19,14 +19,16 @@ _BREAK_HOURS_MINUTES = re.compile(r"(\d+)\s*[ht]\.?\s*(\d+)\s*(?:min|m)?\.?")
 _BREAK_CLOCK = re.compile(r"(\d+):([0-5]\d):([0-5]\d)")
 
 
-def _shift_name(raw) -> str:
-    """A shift cell as a name storage.clean_job_shift accepts: line breaks
-    and tabs (Alt+Enter in Excel) become spaces, other control characters
-    are dropped and the name is cut to storage.JOB_SHIFT_MAX."""
+def _one_line(raw, limit: int) -> str:
+    """A shift or note cell as text storage.clean_job_shift and clean_note
+    accept: line breaks and tabs (Alt+Enter in Excel) become spaces, other
+    control characters are dropped and it's cut to *limit*."""
+    if raw is None:
+        return ""
     s = " ".join(str(raw).split())
     s = "".join(c for c in s if unicodedata.category(c) not in storage._BAD_NAME_CATEGORIES
                 and c not in storage._BIDI_CONTROLS)
-    return " ".join(s.split())[:storage.JOB_SHIFT_MAX].rstrip()
+    return " ".join(s.split())[:limit].rstrip()
 
 
 def _hhmm(minutes: int) -> str | None:
@@ -108,19 +110,23 @@ def _detect_format(ws) -> str:
 # heading → the unit of its plain numbers, None when only the number itself
 # can tell. The CSV export writes "Break (min)".
 _BREAK_HEADINGS = {"break": None, "tauko": None, "break (min)": "min"}
+_NOTE_HEADINGS = ("note", "notes", "muistiinpano", "muistiinpanot", "huom", "huom.")
+# the hours columns of our own Simple and Full exports
+_OWN_HEADINGS = ("total (h)", "(hours)")
 
 
-def _break_column(ws, first: int) -> tuple[int, str | None] | None:
-    """The index and unit of a column headed Break (both exports write one
-    when a shift has a break), at *first* or later, above the first dated row."""
+def _headings(ws, first: int) -> dict[str, int]:
+    """The texts above the first dated row, in lower case, in the columns
+    from *first* on, each with the index of its (first) column. Both exports
+    write a Break and a Note column only when a shift has one."""
+    found: dict[str, int] = {}
     for row in ws.iter_rows(min_row=1, values_only=True):
         if row and _normalise_date(row[0]) is not None:
-            return None
+            return found
         for i, cell in enumerate(row[first:], first):
-            heading = cell.strip().lower() if isinstance(cell, str) else None
-            if heading in _BREAK_HEADINGS:
-                return i, _BREAK_HEADINGS[heading]
-    return None
+            if isinstance(cell, str):
+                found.setdefault(cell.strip().lower(), i)
+    return {}   # no dated rows, so nothing to import
 
 
 def _break_minutes(val, unit: str | None = None) -> int | None:
@@ -162,8 +168,9 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
     - EAS format:    date | job_shift | time_in | time_out
     - Simple format: date | time_in   | time_out | (anything)
 
-    A break comes from the sheet's Break column when it has one, otherwise
-    from Settings → Automatic break.
+    A break comes from the sheet's Break column when it has one. Without
+    one, a sheet this app exported had no breaks; any other goes by
+    Settings → Automatic break. A Note column gives the notes.
 
     Returns (imported_count, skipped_count).
     Skips duplicates (same date + time_in already in storage).
@@ -193,7 +200,10 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
 
     for ws in wb.worksheets:
         fmt = _detect_format(ws)
-        break_col = _break_column(ws, 3 if fmt == "simple" else 4)
+        headings = _headings(ws, 3 if fmt == "simple" else 4)
+        break_head = next((h for h in headings if h in _BREAK_HEADINGS), None)
+        note_col = next((i for h, i in headings.items() if h in _NOTE_HEADINGS), None)
+        own = any(h in headings for h in _OWN_HEADINGS)
         last_date_str: str | None = None
 
         for number, row in enumerate(ws.iter_rows(min_row=1, values_only=True), 1):
@@ -216,7 +226,7 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
                 time_out = _normalise_time(row[2]) if len(row) > 2 else None
             else:  # eas
                 raw_shift = row[1] if len(row) > 1 else None
-                job_shift = _shift_name(raw_shift) if raw_shift is not None else ""
+                job_shift = _one_line(raw_shift, storage.JOB_SHIFT_MAX)
                 if not job_shift or job_shift.lower() == "none":
                     job_shift = default_js
                 raw_in = row[2] if len(row) > 2 else None
@@ -239,17 +249,19 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
                 job_shift=job_shift,
                 time_in=time_in,
                 time_out=time_out or "",
+                note=(_one_line(row[note_col], storage.NOTE_MAX)
+                      if note_col is not None and len(row) > note_col else ""),
             )
-            if break_col is None:
-                apply_break_rule(entry, rule)
-            else:
-                col, unit = break_col
+            if break_head is not None:
+                col, unit = headings[break_head], _BREAK_HEADINGS[break_head]
                 brk = _break_minutes(row[col], unit) if len(row) > col else 0
                 if brk is not None and brk < gross_minutes(entry):
                     entry.break_minutes = brk
                 elif brk != 0:
                     bad_breaks.append(_("{row} on {sheet}", row=number, sheet=ws.title) if len(wb.worksheets) > 1
                                       else str(number))
+            elif not own:
+                apply_break_rule(entry, rule)
             new_entries.append(entry)
             existing_keys.add(key)
 

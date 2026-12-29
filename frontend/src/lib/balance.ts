@@ -11,6 +11,8 @@ import { entryMinutes, fromIsoDate, monthLabel, toIsoDate } from './time';
 
 /** storage.BALANCE_OPENING_MAX */
 export const BALANCE_OPENING_MAX = 60_000;
+/** storage.BALANCE_FROM_MIN */
+export const BALANCE_FROM_MIN = '2000-01-01';
 const MONTHS_SHOWN = 12;
 
 /** Settings → Time balance as it is until set up: off, counting from the
@@ -32,6 +34,7 @@ export type BalanceField = 'from' | 'day_minutes' | 'days' | 'opening_minutes';
 export function balanceProblem(r: BalanceRule): { field: BalanceField; message: string } | null {
   const whole = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
   if (!fromIsoDate(r.from)) return { field: 'from', message: t('The balance needs a date to count from (e.g. 1.1.2027).') };
+  if (r.from < BALANCE_FROM_MIN) return { field: 'from', message: t('The balance can count from 1.1.2000 at the earliest.') };
   if (!whole(r.day_minutes) || r.day_minutes < 1 || r.day_minutes > 24 * 60)
     return { field: 'day_minutes', message: t('Hours per day must be more than 0 and at most 24.') };
   const inOrder = r.days.every((d, i) => whole(d) && d >= 0 && d <= 6 && (i === 0 || d > r.days[i - 1]));
@@ -45,8 +48,13 @@ export function balanceProblem(r: BalanceRule): { field: BalanceField; message: 
 export const signedText = (minutes: number) =>
   `${minutes > 0 ? '+' : minutes < 0 ? '−' : ''}${minutesText(Math.abs(minutes))}`;
 
+/** "7.30" may be half past seven or 7.3 hours, so hours typed like that are
+ *  refused rather than guessed. */
+export const hoursUnclear = (raw: string): boolean => /\d[.,]\d\d$/.test(raw.trim());
+
 /** A signed "-3:30", "+7,5" or "12" in minutes: '' is 0, null unreadable. */
 export function parseSigned(raw: string): number | null {
+  if (hoursUnclear(raw)) return null;
   const s = raw.trim().replace(',', '.').replace(/^[−–]/, '-');
   if (!s) return 0;
   const m = /^([+-]?)\s*(?:(\d{1,4}):([0-5]\d)|(\d{1,4}(?:\.\d+)?))$/.exec(s);

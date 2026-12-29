@@ -7,6 +7,7 @@ import {
   fitGranularity,
   formatRange,
   granularityAllowed,
+  keepOffset,
   periodTitle,
   presetRange,
   previousPeriod,
@@ -41,6 +42,26 @@ describe('presetRange', () => {
   });
   it('year', () => {
     expect(presetRange('year', today, -1)).toEqual({ start: '2025-01-01', end: '2025-12-31' });
+  });
+});
+
+describe('keepOffset', () => {
+  const then = new Date(2026, 11, 30); // Wed
+  const later = new Date(2027, 0, 4); // the Monday after
+  it('leaves the current period current', () => {
+    for (const p of ['week', 'month', 'quarter', 'year'] as const) expect(keepOffset(p, 0, then, later)).toBe(0);
+  });
+  it('counts a browsed period from the new day, so the same one shows', () => {
+    for (const p of ['week', 'month', 'year'] as const) {
+      const off = keepOffset(p, -2, then, later);
+      expect(off).toBe(-3);
+      expect(presetRange(p, later, off)).toEqual(presetRange(p, then, -2));
+    }
+    expect(keepOffset('month', -2, then, new Date(2026, 11, 31))).toBe(-2);
+    expect(keepOffset('week', -1, new Date(2026, 9, 21), new Date(2026, 9, 26))).toBe(-2); // clocks change between
+  });
+  it('makes a coming period the current one when it begins', () => {
+    expect(keepOffset('month', 1, then, later)).toBe(0);
   });
 });
 

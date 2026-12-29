@@ -1,8 +1,10 @@
 """Tests for achievements.py — the pure achievements engine."""
 from datetime import date, timedelta
+from pathlib import Path
 
 import achievements
 from achievements import CATALOGUE, evaluate, newly, norm_target
+from i18n_fi import TEXTS
 from storage import WorkEntry
 
 TODAY = date(2026, 10, 30)  # a Friday
@@ -31,6 +33,18 @@ def test_catalogue_ids_unique_and_have_medals():
     for name in icons + [f"hidden_{t}" for t in achievements.TIERS]:
         assert os.path.exists(os.path.join(medals, f"{name}.webp")), name
     assert {a["tier"] for a in CATALOGUE} == set(achievements.TIERS)
+
+
+def test_streak_texts_say_what_a_streak_skips():
+    # time off doesn't break one either (records.free_days); the page's mock and
+    # the Finnish say the same
+    texts = [a["desc"] for a in CATALOGUE if a["id"] in ("streak_5", "streak_10")]
+    mock = (Path(__file__).parents[1] / "frontend/src/lib/api/mockAchievements.ts").read_text("utf-8")
+    assert len(texts) == 2
+    for text in texts:
+        assert "(weekends, public holidays and time off don't count)" in text
+        assert text in mock
+        assert "poissaoloja" in TEXTS[text]
 
 
 def test_empty_entries_nothing_met():

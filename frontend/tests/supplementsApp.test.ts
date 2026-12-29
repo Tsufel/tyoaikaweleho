@@ -99,6 +99,30 @@ describe('texts', () => {
     expect(seen.weeks[0].earnings).toBe(126);
   });
 
+  it('comes to the same cent when the filter keeps every shift', async () => {
+    window.history.replaceState(null, '', '/?mock&empty');
+    const api = createMockApi();
+    const s = await api.get_settings();
+    if (!s.ok) throw new Error('no settings');
+    const live = {
+      ...s.settings,
+      pay_rates: [{ from: '2000-01-01', rate: 20 }],
+      supplements: [{ ...EVENING, days: [0, 1, 2, 3, 4, 5, 6], amount: 1.33 }],
+    };
+    expect(await api.save_settings(draftFromForm(formFromSettings(live), live))).toMatchObject({ status: 'saved' });
+    for (let day = 1; day <= 20; day++) {
+      const date = `2026-09-${String(day).padStart(2, '0')}`;
+      await api.save_entry({ date, job_shift: 'Bar', time_in: '12:00', time_out: '19:15' });
+    }
+    const r = await api.list_month(2026, 9);
+    if (!r.ok) throw new Error('no month');
+    expect(r.data.entries.map((e) => e.supplement)).toEqual(Array(20).fill(1.66));
+    expect(r.data.earnings).toBe(2933.25);
+    const seen = filterMonth(r.data, { job: 'Bar', text: '' });
+    expect(seen.entries).toHaveLength(20);
+    expect([seen.earnings, ...seen.weeks.map((w) => w.earnings)]).toEqual([r.data.earnings, ...r.data.weeks.map((w) => w.earnings)]);
+  });
+
   it('adds the extra to each shift once', () => {
     expect(earningsOf([{ minutes: 60, rate: 10, extra: 1.5 }, { minutes: 60, rate: 10 }])).toBe(21.5);
   });

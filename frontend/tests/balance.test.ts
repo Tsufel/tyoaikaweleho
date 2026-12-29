@@ -92,7 +92,7 @@ describe('signed durations', () => {
   it('reads what the starting balance field takes', () => {
     const read = { '-3:30': -210, '−3:30': -210, '+7,5': 450, '12': 720, '': 0, '-0:45': -45, '100:00': 6000 };
     for (const [raw, minutes] of Object.entries(read)) expect(parseSigned(raw), raw).toBe(minutes);
-    for (const raw of ['3:75', 'a lot', '--3', '3h']) expect(parseSigned(raw), raw).toBeNull();
+    for (const raw of ['3:75', 'a lot', '--3', '3h', '7.30', '-3,30']) expect(parseSigned(raw), raw).toBeNull();
   });
 
   it('writes it back the same', () => {
@@ -108,6 +108,8 @@ describe('signed durations', () => {
 describe('balanceProblem', () => {
   it.each([
     [{ from: '' }, 'from'],
+    [{ from: '1999-12-31' }, 'from'],
+    [{ from: '0001-01-01' }, 'from'],
     [{ day_minutes: 0 }, 'day_minutes'],
     [{ day_minutes: 1441 }, 'day_minutes'],
     [{ day_minutes: NaN }, 'day_minutes'],
@@ -117,6 +119,11 @@ describe('balanceProblem', () => {
     [{ opening_minutes: NaN }, 'opening_minutes'],
   ])('%o is wrong in %s', (part, field) => {
     expect(balanceProblem({ ...RULE, ...part })?.field).toBe(field);
+  });
+
+  it('says what is wrong with a year long ago', () => {
+    expect(balanceProblem({ ...RULE, from: '0202-01-01' })?.message).toContain('1.1.2000');
+    expect(balanceProblem({ ...RULE, from: '2000-01-01' })).toBeNull();
   });
 
   it('is fine otherwise', () => {

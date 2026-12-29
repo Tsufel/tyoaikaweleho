@@ -9,6 +9,7 @@ const CALLS: Partial<Record<ApiMethod, unknown[]>> = {
   bootstrap: [],
   frontend_ready: [],
   set_close_guard: [true],
+  open_window: [],
   set_theme: ['Dark', true],
   log_client_error: ['boom', 'at x'],
   open_shifts_file: [],
@@ -31,6 +32,7 @@ const CALLS: Partial<Record<ApiMethod, unknown[]>> = {
   get_job_shifts: [],
   rename_job_shift: ['Sales', 'Selling', undefined],
   set_job_shift_hidden: ['Support', true],
+  set_default_job_shift: ['Sales'],
   reorder_job_shifts: [['Sales']],
   list_absences: [],
   save_absence: [{ from: '2027-07-05', to: '2027-07-16', kind: 'holiday', note: '' }],
@@ -234,6 +236,16 @@ describe('mock API', () => {
       expect((await settle(api.set_job_shift_hidden(left[0], true))).status).toBe('invalid');
     });
 
+    it('puts a hidden default back, but only a visible name', async () => {
+      const api = await seeded();
+      await settle(api.set_job_shift_hidden('Support', true));
+      expect(await settle(api.set_default_job_shift('Support'))).toMatchObject({ error: { code: 'not_found' } });
+      await settle(api.set_job_shift_hidden('Support', false));
+      expect((await settle(api.set_default_job_shift('support'))).status).toBe('saved');
+      const s = await settle(api.get_settings());
+      expect(s.ok && s.settings.default_job_shift).toBe('Support');
+    });
+
     it('asks before renaming in past entries', async () => {
       const api = await seeded();
       const ask = await settle(api.rename_job_shift('Sales', 'Selling'));
@@ -290,6 +302,7 @@ describe('mock API', () => {
       for (const change of [
         () => api.rename_job_shift('Training', 'Course'),
         () => api.set_job_shift_hidden('Sales', true),
+        () => api.set_default_job_shift('Training'),
         () => api.reorder_job_shifts([...before].reverse()),
       ]) {
         expect(await settle(change())).toMatchObject({ status: 'error', error: { code: 'save_failed' } });

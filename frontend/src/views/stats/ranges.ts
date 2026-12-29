@@ -74,6 +74,29 @@ export function presetRange(preset: Exclude<Preset, 'all' | 'custom'>, today: Da
 }
 
 /**
+ * The offset that shows on `today` the period `offset` was on `then`: a month
+ * the user went to stays put when a new one begins. 0 is the current period,
+ * whichever that is. "Last 3 months" ends in any month, so for that one count
+ * the range from `then` instead.
+ */
+export function keepOffset(preset: Preset, offset: number, then: Date, today: Date): number {
+  if (offset === 0) return 0;
+  const years = today.getFullYear() - then.getFullYear();
+  switch (preset) {
+    case 'week': {
+      const monday = (d: Date) => +fromIsoDate(presetRange('week', d).start)!;
+      return offset - Math.round((monday(today) - monday(then)) / (7 * DAY_MS));
+    }
+    case 'month':
+      return offset - (years * 12 + today.getMonth() - then.getMonth());
+    case 'year':
+      return offset - years;
+    default:
+      return offset;
+  }
+}
+
+/**
  * Every stored shift: from the first one to today (or a later-dated shift),
  * clamped to what get_stats accepts. Just today when there are none.
  */

@@ -5,7 +5,7 @@ import { minutesText } from '../breaks';
 import { t } from '../i18n';
 import { reportError } from './confirm';
 import { showEntry, refreshMonth, setViewMonth } from './entries';
-import { savedShiftToast } from './keepExact';
+import { clockChangeNote, savedShiftToast } from './keepExact';
 import { setTimer } from './timer';
 import { toast } from './toasts';
 
@@ -54,8 +54,12 @@ export async function applyRecoveryResult(r: RecoveryResult): Promise<void> {
   if (get(pendingRecovery)) return;
   const brk = r.entry?.break_minutes ?? 0;
   const head = brk ? t('Shift saved with a {break} break', { break: minutesText(brk) }) : t('Shift saved');
-  if (r.status === 'saved' && r.overlap_warning) savedShiftToast(head, r.rounded, r.entry, 'warning', 12000, r.overlap_warning);
-  else if (r.status === 'saved' && (r.rounded || brk)) savedShiftToast(head, r.rounded, r.entry, 'success', 4000);
+  const clock = clockChangeNote(r.clock_change);
+  if (r.status === 'saved' && r.overlap_warning) {
+    savedShiftToast(head, r.rounded, r.entry, 'warning', 12000, [clock, r.overlap_warning].filter(Boolean).join(' '));
+  } else if (r.status === 'saved' && (r.rounded || brk || clock)) {
+    savedShiftToast(head, r.rounded, r.entry, 'success', clock ? 10000 : 4000, clock);
+  }
   if (r.status === 'saved' && r.entry) await showEntry(r.entry);
   else if (r.timer?.running && r.timer.start_iso) {
     const [y, m] = r.timer.start_iso.split('-').map(Number);

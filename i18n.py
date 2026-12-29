@@ -2,9 +2,10 @@
 _("Shift saved.") gives the English, or the Finnish from i18n_fi.py. A text
 with no Finnish shows in English.
 
-The shell sets the language at start and when ui_prefs.language changes, so
-never call these at import time: mark a module-level text with N_ and call
-_(THE_TEXT) where it is shown. Stored data, ids, error codes, event names,
+The shell sets the language at start and when ui_prefs.language changes, and
+restoring a backup does for its own message. So never call these at import
+time: mark a module-level text with N_ and call _(THE_TEXT) where it is shown.
+Stored data, ids, error codes, event names,
 error.log and the exported files are never translated."""
 import re
 from datetime import date

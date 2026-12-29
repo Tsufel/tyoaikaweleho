@@ -152,6 +152,7 @@ The current shift must never be lost:
 | `bootstrap()` | — | `R<{data: Bootstrap}>` (§7). Also records `last_seen_version` (after computing `changelog`; only when it changed, so a normal launch writes nothing). |
 | `frontend_ready()` | — | `R<{}>`. Shows the hidden window (restores placement/maximised). Watchdog shows it anyway after 6 s. |
 | `set_close_guard(enabled)` | `boolean` | `R<{}>`. `true` once the page handles `close:requested`; while `false` the native close just closes (session stays → recovery). |
+| `open_window()` | — | `R<{}>`. Shows the window, hidden or minimised, and brings it to the front: for a question after Quit in the tray menu. |
 | `close_app(confirm?)` | `ConfirmAnswer[]` | see §6.8. On success the window is destroyed (Promise may never resolve). |
 | `set_theme(appearance, dark)` | `'System'\|'Light'\|'Dark'`, `boolean` (effective) | `R<{}>`. Live preview: native title-bar dark mode/caption colour only; persisted only via `save_settings`. |
 | `log_client_error(message, stack?)` | `string`, `string` | `R<{}>`. Appends to error.log. |
@@ -162,14 +163,14 @@ The current shift must never be lost:
 |---|---|---|
 | `get_timer()` | — | `R<{timer: T}>` |
 | `timer_start(mode, time?, job_shift?, confirm?)` | `'now'\|'at'`, `HH:MM` (for `at`), `string`, answers | `R<{timer: T}>` status `ok` / `cancelled` / `needs_confirm(start_ahead\|start_backdate)` / `error(already_running\|recovery_pending)` / `invalid(field:'time')` |
-| `timer_stop(source, confirm?)` | `'button'\|'shortcut'\|'close'` (and `'tray'`, from Python only), answers | `R<{timer: T, entry?: E, overlap_warning?, rounded?, ended_at_pause?: true}>` §6.1 |
+| `timer_stop(source, confirm?)` | `'button'\|'shortcut'\|'close'` (and `'tray'`, from Python only), answers | `R<{timer: T, entry?: E, overlap_warning?, rounded?, clock_change?, ended_at_pause?: true}>` §6.1 |
 | `timer_pause()` | — | `R<{timer: T}>` status `ok` (already paused: nothing changes) / `error(not_running\|save_failed)` §6.1a |
 | `timer_resume()` | — | `R<{timer: T}>` status `ok` (not paused: nothing changes) / `error(not_running\|save_failed)` §6.1a |
 | `timer_discard(confirm?)` | answers | `R<{timer: T}>` needs `discard_shift`; → `discarded`; idle → `error(not_running)` |
 | `get_recovery()` | — | `R<{timer: T, recovery: Recovery\|null, data_recovery: DataRecovery\|null}>`. Read-only re-check for §6.3 (the Review link, `recovery_pending`); unlike `bootstrap` it writes nothing. `data_recovery` is a data.json repair since bootstrap, handed over once. |
-| `timer_stop_at(end, confirm?)` | `HH:MM`, answers | `R<{timer: T, entry?: E, overlap_warning?, rounded?}>` §6.3a |
+| `timer_stop_at(end, confirm?)` | `HH:MM`, answers | `R<{timer: T, entry?: E, overlap_warning?, rounded?, clock_change?}>` §6.3a |
 | `timer_adjust(start_iso, time?, job_shift?, confirm?)` | running `start_iso`, `HH:MM`, `string`, answers | `R<{timer: T}>` §6.3a |
-| `recovery_resolve(action, end?, confirm?)` | `'resume'\|'save'\|'discard'`, `HH:MM`, answers | `R<{timer: T, entry?: E, recovery: Recovery\|null, overlap_warning?, rounded?}>` §6.3 |
+| `recovery_resolve(action, end?, confirm?)` | `'resume'\|'save'\|'discard'`, `HH:MM`, answers | `R<{timer: T, entry?: E, recovery: Recovery\|null, overlap_warning?, rounded?, clock_change?}>` §6.3 |
 
 ### Entries
 | method | params | returns |
@@ -191,6 +192,7 @@ The current shift must never be lost:
 | `get_job_shifts()` | — | `ok{all: JobShift[], shifts: string[]}` (§8), for Settings → Job shifts. Read-only |
 | `rename_job_shift(name, new_name, confirm?)` | `string`, `string`, answers | needs `rename_shift` when entries have the old name; then `saved{all, shifts}` §6.9a. `ok` when nothing changes; `invalid(field:'new_name')` when blank, over 100 characters or with control characters; `error(not_found)` when `name` isn't in the list any more; `error(stale)` when the entries changed while asking; `error(save_failed)` |
 | `set_job_shift_hidden(name, hidden)` | `string`, `boolean` | `saved{all, shifts}` / `ok` (already so) / `invalid(field:'name')` for the last visible shift / `error(not_found\|save_failed)` §6.9a |
+| `set_default_job_shift(name)` | `string` | `saved{all, shifts}` / `error(not_found)` for a name that isn't visible / `error(save_failed)`. Only for Undo of hiding the default; the Settings form saves its own with `save_settings` |
 | `reorder_job_shifts(names)` | `string[]`: every visible name, in the new order | `saved{all, shifts}` / `invalid(field:'names')` when they aren't exactly the visible ones / `error(save_failed)` |
 | `save_ui_prefs(prefs)` | `Partial<UiPrefs>` | `R<{settings: Settings}>` — instant toggles (Lulz/Lulz sound/Reduce effects/Liquid glass/UI zoom/language) that do not go through the Settings Save button |
 | `set_autostart(on)` | `boolean` | `saved{settings: Settings}` / `invalid(field:'autostart')` / `error(save_failed)` (only the installed app can be started with Windows). Written at once, not with the Settings Save button: Windows keeps it, data.json doesn't |
@@ -210,7 +212,7 @@ The current shift must never be lost:
 | `open_data_folder()` | — | `R`: Explorer on the data folder (`bootstrap.data_dir`); `error(internal)` when it can't open |
 | `list_backups()` | — | `R<{backups: BackupInfo[], data_dir, backups_dir}>`, newest first. Read-only |
 | `backup_now()` | — | `saved{backup, backups}` (copy at `backups/manual-<YYYYMMDD-HHMMSS>.json`, never pruned) / `ok{backup: null}` + message when nothing is saved yet / `error(save_failed)` |
-| `restore_backup(name, confirm?)` | a `name` from `list_backups`, answers | needs `restore_backup`; then `saved{restored, safety_copy, settings, shifts, timer, backups}` and emits `data:changed {reason:'restore_backup'}` + `timer:changed`. `invalid(field:'name')` for a name not in the list or a copy that doesn't read as app data; `error(stale)` when the copy changed while asking; `error(save_failed)` (nothing changed) when a write fails |
+| `restore_backup(name, confirm?)` | a `name` from `list_backups`, answers | needs `restore_backup`; then `saved{restored, safety_copy, settings, shifts, timer, backups}` (the message is in the restored language) and emits `data:changed {reason:'restore_backup'}` + `timer:changed`. `invalid(field:'name')` for a name not in the list or a copy that doesn't read as app data; `error(stale)` when the copy changed while asking; `error(save_failed)` (nothing changed) when a write fails |
 | `get_error_log_info()` | — | `R<{path, exists, size, entries, last_at}>` for `error.log` in the data folder: bytes on disk, how many errors it holds (one per `--- <ISO time>` header) and when the newest was written (or `null`). Read-only |
 | `save_error_log()` | — | Native save dialog (initial `Weleho error log <YYYY-MM-DD>.txt`, `.txt` added when missing). Writes a header (app version and build, Windows, WebView2 version, entry count) then the log, or `No errors have been logged.`, UTF-8 with CRLF so Notepad shows it right. `saved{path, exists, size, entries, last_at}` / `cancelled` / `error(save_failed)`. `error.log` itself is left alone |
 | `reveal_error_log(copy?)` | `boolean` | Explorer with `error.log` selected (the data folder when there is none yet). With `copy: true`, the file `save_error_log` last saved this session instead: `error(not_found)` when none was saved. `error(internal)` when Explorer can't open |
@@ -324,6 +326,11 @@ go by whole clock minutes (seconds dropped on both ends), the way the HH:MM
 entry counts them, so a shift is never saved as `HH:MM–HH:MM` = 0 min.
 Elapsed time (`elapsed_minutes`, "Xh YYm ago", `start_epoch_ms`) is real
 time via the epoch, so the night the clocks go back counts the repeated hour.
+The entry holds only HH:MM and its pay goes by the clock, so that shift is
+saved an hour shorter than it took (in spring an hour longer). The saved
+result then has `clock_change`, the whole minutes the clock time (before any
+rounding) is longer (60) or shorter (-60) than the real one, and the toast
+says why; it is left out on every other night.
 A start in the repeated hour's second pass is kept in `session.json` with an
 optional `"start_fold": 1` (older files without it load as before).
 
@@ -346,7 +353,11 @@ elsewhere (the 8 h cap, `timer_stop_at`, recovery).
 stay clock time, breaks included. With Automatic break on, the longer of the
 two is saved, never the sum: `break_auto` is true when the automatic one is as
 long or longer, false when the pauses are. A break is always shorter than the
-shift. The same goes for `timer_stop_at` and `recovery_resolve('save')`.
+shift. When the automatic one is saved, the paused time goes along as
+`paused_minutes`: however the shift is edited later, its automatic break is
+never shorter than that, also when the rule no longer gives it one. A break
+the user chooses (`break_minutes` or `break_auto: true`, §6.5) drops it. The
+same goes for `timer_stop_at` and `recovery_resolve('save')`.
 
 **Rounding** (`Settings.rounding`): when the saved length is whole steps, the
 paused minutes go to the nearest 15 (7 min → none, 8 → 15) before they are
@@ -400,7 +411,8 @@ the pauses (a paused shift comes back paused), `save` takes them as the break
   ("End time must be after the start (HH:MM)."); > 14 h →
   `needs_confirm(long_entry)` (token = `start_iso`, payload keeps `recovery`). OSError → `error(save_failed)` and
   `recovery` returned again with `suggested_end = end` (modal stays). OK →
-  clear session → `saved{entry, recovery:null, overlap_warning?, rounded?}`;
+  clear session → `saved{entry, recovery:null, overlap_warning?, rounded?,
+  clock_change?}`;
   frontend shows the entry (and the warning, or the rounding with Keep exact,
   as a toast; §6.1).
 - `discard` → `needs_confirm(discard_shift)` → `discarded{recovery:null}`.
@@ -476,7 +488,8 @@ input): an entry imported before those rules then keeps its job as stored.
 asked again). The break: `break_minutes` in the draft is one the user typed;
 `break_auto: true`, or a new entry without either, goes by Settings →
 Automatic break; an edit without either keeps the stored one. When the times
-change, an automatic break is worked out again and a typed one stays:
+change, an automatic break is worked out again (never shorter than the
+entry's `paused_minutes`, §6.1a) and a typed one stays:
 `invalid(break_minutes)` "The 45 min break doesn't fit in a 0h 30m shift.
 Shorten the break first." (`update_entry_field` answers the same). OSError →
 `error(save_failed)` — modal stays open with everything typed. OK →
@@ -516,7 +529,11 @@ Native close → Python `closing` handler cancels it and emits
 `close:requested` (when the close guard is on). JS:
 1. If a modal is open: restore/focus the window and that modal; stop.
 2. `editGuard.commitEdits()`; false → stop.
-3. `runFlow(api.close_app)`:
+3. `editGuard.settleBeforeClose()`; false → stop. Settings registers a close
+   guard: with unsaved changes it calls `open_window()` (Quit in the tray menu
+   may find it hidden) and asks Save / Discard / Cancel. Cancel and a save that
+   fails keep the app open. Navigation doesn't run close guards.
+4. `runFlow(api.close_app)`:
    - Not running → placement saved, window destroyed. That includes a shift
      stopped from the tray menu while `close_running` was on screen: any answer
      but `cancel` then closes. The question is out of date by then, so the page
@@ -544,7 +561,8 @@ minutes." (exact keys `enabled` bool, `mode`, `step` int; nothing is written);
 `invalid(reminders)` "The reminder time must be a time like 09:00." / "Choose
 at least one day for the reminder." / "Remind after a whole number of hours, 1
 to 23." (exact keys, see §8); `invalid(balance)` "The balance needs a date to
-count from (e.g. 1.1.2027)." / "Hours per day must be more than 0 and at most
+count from (e.g. 1.1.2027)." / "The balance can count from 1.1.2000 at the
+earliest." / "Hours per day must be more than 0 and at most
 24." / "Choose at least one workday." / "The starting balance can be at most
 1000 hours either way." (exact keys, see §8); `invalid(supplements)`, the
 whole list, nothing written: "There can be at most 20 supplements." / "Give each
@@ -578,7 +596,9 @@ name visible, never lost.
   visible one. The stored default, the running shift and an unfinished shift
   waiting for recovery follow, whichever answer.
 - **Hide.** Entries keep the name. One that neither an entry nor the open
-  shift has is simply removed. Hiding the stored default clears it.
+  shift has is simply removed. Hiding the stored default clears it; Undo puts
+  the name back, then the default (`set_default_job_shift`) unless another was
+  chosen meanwhile, then the order, and reads the settings again.
 - `Settings.default_job_shift` is the stored one (`''` = none, on purpose);
   never set, or hidden: the first visible shift.
 
@@ -614,7 +634,8 @@ app release once every 24 h (a manual check resets the clock; never while
 again only for a version it hasn't announced yet. One update prompt at a time
 (frontend guard).
 "Version X is available (you have Y). Download and install now? (The app will
-close and relaunch automatically.)" → `install_update()`. A non-frozen run
+close and relaunch automatically.)" → the page settles what is unsaved as when
+closing (§6.8; Cancel installs nothing) → `install_update()`. A non-frozen run
 returns `error(not_frozen)` → "Updates can only be installed from the
 installed app, not when running from source."
 Manual "Check for updates": `check_updates()`; up to date → "You're up to
@@ -645,10 +666,12 @@ Bootstrap = {
 ## 8. Shared shapes
 
 - `WorkEntry {id, date, job_shift, time_in, time_out, note?, break_minutes?,
-  break_auto?}` (time_out `""` = open; `note` ≤ 200 chars, one line, stored in
+  break_auto?, paused_minutes?}` (time_out `""` = open; `note` ≤ 200 chars,
+  one line, stored in
   data.json only when not blank; `break_minutes` is the unpaid break, shorter
-  than the shift, and `break_auto` says it came from the rule; both stored only
-  when set).
+  than the shift, `break_auto` says it came from the rule and `paused_minutes`
+  how long the timer was paused under a longer automatic break, §6.1a; all
+  three stored, and `paused_minutes` sent, only when set).
 - `EntryRow = WorkEntry + {minutes: number|null, gross_minutes: number|null,
   rate: number|null, supplement, overnight, display_date ("Tue 23 Sep 2026"),
   time_out_display ("06:00 +1"), week_key ("2026-W39"), note ("" when none),
@@ -656,13 +679,17 @@ Bootstrap = {
   clock time `gross_minutes` without the break; `rate` is the one on the
   entry's date (null while the settings can't be read), and `supplement` the
   euros the supplements (`Settings.supplements`) add to `minutes / 60 * rate`,
-  to the cent, 0 without any. Every total of minutes in this document is paid
+  to the cent, 0 without any. Euros round a half cent up everywhere, as Excel
+  does (`utils.round_money`, `money` in `lib/pay.ts`).
+  Every total of minutes in this document is paid
   time, and earnings are summed entry by entry, supplements included (added up
   unrounded, so a total can differ by a cent from the rows' `supplement`s).
   `list_month` rows also carry `overlap: boolean` (overlaps another saved
   entry, including one from the day before) — the list shows a ⚠ by the date —
   and `overlap_with: WorkEntry[]`, the entries it overlaps (empty when none);
-  the ⚠ names them and jumps to the first.
+  the ⚠ names them and jumps to the first. `supplement_exact` there is
+  `supplement` before rounding: a filtered month adds these up, so it comes to
+  the same cent as `list_month`'s own totals.
 - `JobShift {name, hidden, uses}`: a row of Settings → Job shifts, `uses` = how
   many entries have it. `all` lists the visible ones in display order, then the
   hidden; `shifts` the visible names.
@@ -1088,7 +1115,8 @@ through untouched.
 - `Settings` gains `employee_name`, `manager_name` (≤ 60, cleaned like
   `pet_name`; **shipped early**, see §8).
 - The shift manager **shipped early** too: `get_job_shifts`,
-  `rename_job_shift`, `set_job_shift_hidden`, `reorder_job_shifts` (§5, §6.9a).
+  `rename_job_shift`, `set_job_shift_hidden`, `set_default_job_shift`,
+  `reorder_job_shifts` (§5, §6.9a).
 
 **Methods (2.3)**
 

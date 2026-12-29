@@ -467,3 +467,22 @@ def _minutes(v) -> int:
     if isinstance(v, timedelta):
         return round(v.total_seconds() / 60)
     return v.hour * 60 + v.minute if hasattr(v, "hour") else round(v * 24 * 60)
+
+
+def test_csv_shift_name_is_never_a_formula(tmp_path):
+    from excel_export import export_csv
+    out = tmp_path / "out.csv"
+    export_csv([WorkEntry(id=str(i), date=f"2026-05-0{i}", job_shift=job,
+                          time_in="09:00", time_out="17:00")
+                for i, job in enumerate(["=Boss", "+Extra", "Sales"], 1)], str(out))
+    rows = out.read_text(encoding="utf-8-sig").splitlines()[1:]
+    assert [r.split(";")[1] for r in rows] == ["'=Boss", "'+Extra", "Sales"]
+
+
+def test_csv_earnings_round_a_half_cent_up(tmp_path):
+    from excel_export import export_csv
+    out = tmp_path / "out.csv"
+    # 7.25 h at 20.50 = 148.625
+    export_csv([WorkEntry(id="1", date="2026-05-10", job_shift="Sales",
+                          time_in="08:00", time_out="15:15")], str(out), True, 20.5)
+    assert out.read_text(encoding="utf-8-sig").splitlines()[1].endswith(";7,25;148,63")

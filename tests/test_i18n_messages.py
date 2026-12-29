@@ -65,6 +65,27 @@ def test_a_failed_save_keeps_the_error(ctl, monkeypatch):
                             "voivat lukita data.json-tiedoston, ja yritä uudelleen.")
 
 
+@pytest.mark.parametrize("time, title, message", [
+    ("12:00", "Aloitusaika on vielä edessä",
+     "Kello on nyt 10:00, joten seuraava 12:00 on vielä edessä.\n\nAloitetaanko vuoro nyt, vai "
+     "merkitäänkö se alkaneeksi eilen klo 12:00 (ti 22.9.)?"),
+    ("16:00", "Aloitetaanko vuoro noin varhain?",
+     "Kello on nyt 10:00. Jos vuoro alkoi eilen klo 16:00, ajastimessa on heti 18 h 00 min.\n\n"
+     "Aloitetaanko vuoro nyt, vai merkitäänkö se alkaneeksi eilen klo 16:00 (ti 22.9.)?"),
+    ("01:00", "Aloitetaanko vuoro noin varhain?",
+     "Kello on nyt 10:00. Jos vuoro alkoi tänään klo 01:00, ajastimessa on heti 9 h 00 min.\n\n"
+     "Aloitetaanko vuoro nyt, vai merkitäänkö se alkaneeksi tänään klo 01:00 (ke 23.9.)?")])
+def test_a_start_in_the_past_is_in_the_past_tense(ctl, time, title, message):
+    c = ctl.timer_start("at", time=time)["confirm"]
+    assert (c["title"], c["message"].replace("\u00a0", " ")) == (title, message)
+
+
+def test_no_start_question_speaks_of_a_past_start_in_the_present():
+    said = [_(f"It's {{now}} now. Starting from {{time}} {day} puts {{duration}} on the timer{end}")
+            for day in ("today", "yesterday") for end in (".", " straight away.")]
+    assert all("Jos vuoro alkoi " in s for s in said), said
+
+
 def test_tray():
     assert tray.menu_items(None, NOW)["start"] == "Aloita vuoro"
     clock = {"start": NOW.replace(hour=0), "pauses": [[NOW.timestamp() - 60, None]]}

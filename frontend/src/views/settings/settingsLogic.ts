@@ -14,13 +14,13 @@ import type {
   Supplement,
   VersionCheck,
 } from '../../lib/api/types';
-import { balanceDefault, balanceProblem, parseSigned, signedClock, type BalanceField } from '../../lib/balance';
+import { balanceDefault, balanceProblem, hoursUnclear, parseSigned, signedClock, signedText, type BalanceField } from '../../lib/balance';
 import { BREAK_RULE_DEFAULT, breakRuleError } from '../../lib/breaks';
 import { t } from '../../lib/i18n';
 import { PAY_RATES_START, rateOn, withoutRepeats, withRateFrom } from '../../lib/pay';
 import { REMINDERS_DEFAULT, remindersError } from '../../lib/reminders';
 import { SHORTCUT_GROUPS, type ShortcutRow } from '../../lib/shortcutList';
-import { formatMoney, parseDateInput, parsePayRate, parseTimeInput, toIsoDate } from '../../lib/time';
+import { formatMoney, fromIsoDate, parseDateInput, parsePayRate, parseTimeInput, toIsoDate } from '../../lib/time';
 
 /** Which shifts a changed pay rate counts for. */
 export type PayFrom = 'today' | 'date' | 'all';
@@ -119,15 +119,15 @@ export function payChanged(f: SettingsForm): boolean {
 }
 
 /** The rate history Save would store, or null while the rate or its date
- *  can't be read. A new rate replaces the ones between its date and today;
- *  raises dated ahead stay. */
+ *  can't be read or the date's year is unclear. A new rate replaces the ones
+ *  between its date and today; raises dated ahead stay. */
 export function payHistory(f: SettingsForm, today: string = toIsoDate(new Date())): PayRateRow[] | null {
   const rate = parsePayRate(f.pay_rate);
   if (rate === null) return null;
   if (!payChanged(f)) return f.pay_rows;
   if (f.pay_from === 'all') return [{ from: PAY_RATES_START, rate }];
   const from = f.pay_from === 'today' ? today : parseDateInput(f.pay_from_date);
-  if (!from) return null;
+  if (!from || (f.pay_from === 'date' && yearError(f.pay_from_date, fromIsoDate(today) ?? undefined))) return null;
   return withoutRepeats(withRateFrom(f.pay_rows.filter((r) => r.from < from || r.from > today), from, rate));
 }
 
@@ -139,14 +139,64 @@ export function withPayRows(f: SettingsForm, rows: readonly PayRateRow[], today:
 
 /** Why the new rate's date can't be saved, or null. */
 export function payDateError(f: SettingsForm): string | null {
-  if (!payChanged(f) || f.pay_from !== 'date' || parseDateInput(f.pay_from_date)) return null;
+  if (!payChanged(f) || f.pay_from !== 'date') return null;
+  if (parseDateInput(f.pay_from_date)) return yearError(f.pay_from_date) || null;
   return t('Enter the date the new rate starts (e.g. 1.2.2027).');
+}
+
+// ── Dates without a year ─────────────────────────────────────────
+
+const noYear = (raw: string) => /^\s*\d{1,2}\.\d{1,2}\.?\s*$/.test(raw);
+
+/** The line under a date field typed without its year: which one it gets. */
+export function yearNote(raw: string): string {
+  const iso = noYear(raw) ? parseDateInput(raw) : null;
+  return iso ? t('Read as {day}.', { day: rangeText({ from: iso, to: iso }) }) : '';
+}
+
+/** Asks for the year of a date typed without one that has passed this year:
+ *  "1.1." in December may well be next year's. '' when it's clear. */
+export function yearError(raw: string, today: Date = new Date()): string {
+  const iso = noYear(raw) ? parseDateInput(raw, today) : null;
+  if (!iso || iso >= toIsoDate(today)) return '';
+  const [, month, day] = iso.split('-').map(Number);
+  const year = today.getFullYear();
+  return t('Which year? Type {day}{past} or {day}{next}.', { day: `${day}.${month}.`, past: year, next: year + 1 });
+}
+
+// ── What the server couldn't explain ─────────────────────────────
+
+/** Asks for hours like "7.30" another way; '' when they're clear. */
+export const hoursError = (raw: string): string => (hoursUnclear(raw) ? t('Type the hours like 7:30 or 7,5.') : '');
+
+/** A field Save has to ask about before it sends the form, or null. */
+export function typedError(f: SettingsForm): { field: FormField; message: string } | null {
+  const pay = payDateError(f);
+  if (pay) return { field: 'pay_rates', message: pay };
+  const shift = f.break_enabled && hoursError(f.break_shift);
+  if (shift) return { field: 'break_rule', message: shift };
+  const balance = f.balance_enabled && balanceError(f);
+  return balance ? { field: 'balance', message: balance } : null;
+}
+
+function balanceError(f: SettingsForm): string {
+  switch (balanceProblem(balanceOf(f))?.field) {
+    case undefined:
+      return yearError(f.balance_from);
+    case 'day_minutes':
+      return hoursError(f.balance_hours);
+    case 'opening_minutes':
+      return hoursError(f.balance_opening);
+    default:
+      return '';
+  }
 }
 
 // ── Automatic break ──────────────────────────────────────────────
 
 /** '6', '6,5' or '6:30' hours → minutes, else null. */
 export function parseHours(raw: string): number | null {
+  if (hoursUnclear(raw)) return null;
   const s = raw.trim().replace(',', '.');
   const clock = /^(\d{1,2}):([0-5]\d)$/.exec(s);
   if (clock) return +clock[1] * 60 + +clock[2];
@@ -205,6 +255,14 @@ export function balanceOf(f: SettingsForm): BalanceRule {
     opening_minutes: parseSigned(f.balance_opening) ?? NaN,
   };
   return !rule.enabled && balanceProblem(rule) ? balanceDefault() : rule;
+}
+
+/** The start and the opening balance as they're read, or '' when they can't be. */
+export function balanceRead(f: SettingsForm): string {
+  const from = parseDateInput(f.balance_from);
+  const opening = parseSigned(f.balance_opening);
+  if (!from || opening === null) return '';
+  return t('Counts from {day} with {time}.', { day: rangeText({ from, to: from }), time: signedText(opening) });
 }
 
 /** The balance field a refused save is about. */

@@ -138,6 +138,11 @@ class Api:
         return R.ok()
 
     @_guarded
+    def open_window(self):
+        self._shell.open_window()
+        return R.ok()
+
+    @_guarded
     def close_app(self, confirm=None):
         result = self._c.close_app(confirm)
         if result.get("quit"):
@@ -330,6 +335,10 @@ class Api:
     @_guarded
     def set_job_shift_hidden(self, name, hidden):
         return self._shifts_changed(self._c.set_job_shift_hidden(name, hidden))
+
+    @_guarded
+    def set_default_job_shift(self, name):
+        return self._shifts_changed(self._c.set_default_job_shift(name))
 
     @_guarded
     def reorder_job_shifts(self, names):

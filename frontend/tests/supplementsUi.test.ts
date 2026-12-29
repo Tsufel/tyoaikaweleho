@@ -98,6 +98,26 @@ describe('Settings → Supplements', () => {
     expect(sent()).toEqual([{ ...EVENING, since: toIsoDate(new Date()) }]);
   });
 
+  it('asks which year a past first day without one is', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 29, 12) });
+    try {
+      open();
+      await start('Evening');
+      type('amount', '1,50');
+      type('since', '1.1.');
+      expect(host.querySelector('#set-supp-since-read')!.textContent).toBe('Read as 1.1.2026.');
+      await press('Save');
+      expect(save).not.toHaveBeenCalled();
+      expect(host.querySelector('#set-supp-error')!.textContent).toContain('Which year? Type 1.1.2026 or 1.1.2027.');
+      expect(document.activeElement).toBe(input('since'));
+      type('since', '1.1.2027');
+      await press('Save');
+      expect(sent()).toEqual([{ ...EVENING, since: '2027-01-01' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('says what is missing, and holds Save up rather than dropping the rule', async () => {
     open();
     await start('Custom');

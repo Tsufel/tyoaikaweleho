@@ -4,6 +4,7 @@ import type { DlcStatus } from '../../lib/api/types';
 import { t } from '../../lib/i18n';
 import { bootstrap } from '../../lib/stores/app';
 import { alert, askYesNo, openSheet, reportError } from '../../lib/stores/confirm';
+import { commitEdits, settleBeforeClose } from '../../lib/stores/editGuard';
 import { modalOpen } from '../../lib/stores/modals';
 import { pendingRecovery } from '../../lib/stores/recovery';
 import { dlc } from '../../lib/stores/settings';
@@ -57,6 +58,11 @@ export async function promptUpdate(version: string, current = installedVersion()
     const yes = await openSheet<{ version: string; current: string }, boolean>(UpdateAvailableModal, { version, current });
     lastPrompt = { version, at: Date.now() };
     if (!yes) return;
+    // the installer ends the app without asking what closing it asks
+    if (!(await commitEdits()) || !(await settleBeforeClose())) {
+      lastPrompt = null; // Install works again at once
+      return;
+    }
   } finally {
     prompting = false;
   }

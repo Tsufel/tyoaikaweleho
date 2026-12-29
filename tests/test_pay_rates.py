@@ -11,7 +11,7 @@ import excel_export
 import stats
 import storage
 from timer import WorkTimer
-from utils import PAY_RATES_START, Pay, PayRates, as_rates, is_rate
+from utils import PAY_RATES_START, Pay, PayRates, as_rates, is_rate, round_money
 from webapp.controller import ShiftController
 
 TODAY = date.today().isoformat()
@@ -308,6 +308,21 @@ def test_one_rate_totals_are_what_they_were(env):
         _add(f"2026-02-{day:02d}", "09:07", "16:41")
     d = ctrl.list_month(2026, 2)["data"]
     assert d["earnings"] == round(28 * 454 / 60 * 12.07 + 1e-9, 2)
+
+
+def test_a_half_cent_goes_up(env):
+    ctrl, _ = env
+    storage.set_pay_rate(20.5)
+    _add("2026-05-14", "08:00", "15:15")     # 7.25 h at 20.50 = 148.625
+    d = ctrl.list_month(2026, 5)["data"]
+    assert d["earnings"] == d["weeks"][0]["earnings"] == 148.63
+
+
+@pytest.mark.parametrize("exact, euros", [
+    (1.005, 1.01), (2.675, 2.68), (148.625, 148.63), (148.624, 148.62), (0, 0.0), (1234567.895, 1234567.9),
+])
+def test_round_money(exact, euros):
+    assert round_money(exact) == euros
 
 
 def test_stats_across_a_change(tmp_storage):

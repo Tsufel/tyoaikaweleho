@@ -93,6 +93,45 @@ def test_a_list_that_is_none_reads_as_empty(tmp_storage, value):
     assert storage.get_absences() == [_row("2026-10-01")]
 
 
+def _twins():
+    # a hand-edited file: three rows with one id, and a row already called a#2
+    first, second = _row("2026-07-06", id="a"), _row("2026-08-03", id="a", later=1)
+    third, other = _row("2026-10-01", id="a"), _row("2026-11-02", id="a#2")
+    _write({"entries": [], "absences": [first, 7, second, third, other]})
+    return first, second, third, other
+
+
+def test_rows_that_share_an_id_each_get_their_own(tmp_storage):
+    _twins()
+    ids = [a["id"] for a in storage.get_absences()]
+    assert ids == ["a", "a#3", "a#4", "a#2"]
+    assert [a["id"] for a in storage.get_absences()] == ids      # the same at every read
+    # one is not hidden behind the other
+    assert storage.absence_overlapping("2026-08-03", "2026-08-03", besides="a")["id"] == "a#3"
+
+
+def test_editing_one_of_two_with_the_same_id_keeps_the_other(tmp_storage):
+    _twins()
+    storage.save_absence({**_row("2026-07-07"), "id": "a"})
+    assert [(a["id"], a["from"]) for a in storage.get_absences()] == [
+        ("a", "2026-07-07"), ("a#3", "2026-08-03"), ("a#4", "2026-10-01"), ("a#2", "2026-11-02")]
+    storage.save_absence({**_row("2026-08-04"), "id": "a#3"})
+    rows = [a for a in _raw()["absences"] if a != 7]
+    assert [a["from"] for a in rows] == ["2026-07-07", "2026-08-04", "2026-10-01", "2026-11-02"]
+    assert rows[1]["later"] == 1 and 7 in _raw()["absences"]
+
+
+def test_deleting_one_of_two_with_the_same_id_keeps_the_other(tmp_storage):
+    first, second, *_ = _twins()
+    gone = storage.delete_absence("a#3")
+    assert gone == {**second, "id": "a#3"}
+    assert [a["id"] for a in storage.get_absences()] == ["a", "a#4", "a#2"]
+    storage.save_absence(gone)
+    assert [a["id"] for a in storage.get_absences()] == ["a", "a#3", "a#4", "a#2"]
+    assert storage.delete_absence("a") == first
+    assert [a["id"] for a in storage.get_absences()] == ["a#3", "a#4", "a#2"]
+
+
 def test_overlapping_is_inclusive_and_can_leave_one_out(tmp_storage):
     row = _row("2026-10-05", "2026-10-07")
     storage.save_absence(row)
@@ -130,6 +169,7 @@ def test_the_balance_default_cannot_be_changed_by_a_caller(tmp_storage):
 
 @pytest.mark.parametrize("change,says", [
     ({"from": "1.1.2027"}, "date"), ({"from": None}, "date"),
+    ({"from": "0001-01-01"}, "1.1.2000"), ({"from": "1999-12-31"}, "1.1.2000"),
     ({"day_minutes": 0}, "Hours"), ({"day_minutes": 1441}, "Hours"),
     ({"day_minutes": 7.5}, "Hours"), ({"day_minutes": True}, "Hours"),
     ({"days": []}, "workday"), ({"days": [1, 0]}, "workday"), ({"days": [0, 0]}, "workday"),
@@ -148,6 +188,11 @@ def test_bad_balance_writes_nothing_and_reads_as_the_default(ctrl, change, says)
     if "extra" not in change:   # a newer version's key doesn't cost the rest
         _write({"balance": bad})
         assert storage.get_balance_rule(NOW.date())["from"] == "2026-09-01"
+
+
+def test_the_balance_can_start_in_2000(ctrl):
+    assert _save_settings(ctrl, balance={**BALANCE, "from": "2000-01-01"})["status"] == "saved"
+    assert storage.get_balance_rule()["from"] == "2000-01-01"
 
 
 # --- save, delete, undo -----------------------------------------------------
