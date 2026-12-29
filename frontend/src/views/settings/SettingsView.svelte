@@ -5,6 +5,7 @@
   import { emitFx } from '../../fx/fire/fxBus';
   import { api } from '../../lib/api';
   import type { Appearance, ExportFormat, PetKind, RoundMode, RoundStep } from '../../lib/api/types';
+  import { BREAK_MAX, breakExample } from '../../lib/breaks';
   import { fly, stagger } from '../../lib/motion';
   import { roundingExample } from '../../lib/rounding';
   import { registerCommand, runCommand } from '../../lib/shortcuts';
@@ -30,6 +31,7 @@
   import TextInput from '../../lib/ui/TextInput.svelte';
   import TimeInput from '../../lib/ui/TimeInput.svelte';
   import {
+    breakRuleOf,
     checkOutcome,
     clampTarget,
     dlcView,
@@ -38,6 +40,7 @@
     formFromSettings,
     isDirty,
     draftFromForm,
+    payDateError,
     payPreview,
     payRateWarning,
     SHORTCUTS,
@@ -49,6 +52,7 @@
   } from './settingsLogic';
   import { dlcBusy, installDlc, openDownloadPage, promptUpdate, removeDlc } from './updateFlow';
   import DataCard from './DataCard.svelte';
+  import PayRates from './PayRates.svelte';
   import { DEFAULT_PET_NAME, PET_NAME_MAX } from '../pet/petLogic';
   import { commitPetName } from '../pet/petState';
 
@@ -63,7 +67,8 @@
 
   const els: Partial<Record<FormField, HTMLElement | undefined>> = $state({});
 
-  const dirty = $derived(isDirty(initial, form));
+  let payRates = $state<PayRates>();
+  const dirty = $derived(isDirty(initial, form) || !!payRates?.pending());
   const version = $derived($bootstrap?.version ?? '');
   const rate = $derived(parsePayRate(form.pay_rate));
   const payHint = $derived(payPreview(rate, form.target_hours));
@@ -72,6 +77,8 @@
   const roundExample = $derived(
     roundingExample({ enabled: true, mode: form.round_mode, step: Number(form.round_step) as RoundStep }),
   );
+
+  const breakLine = $derived(breakExample(breakRuleOf(form)));
 
   const appearanceOptions: { value: Appearance; label: string; icon: IconName }[] = [
     { value: 'System', label: 'System', icon: 'monitor' },
@@ -103,16 +110,26 @@
     if (errors[f]) errors = { ...errors, [f]: undefined };
   }
 
+  function showError(f: FormField, message: string) {
+    errors = { [f]: message };
+    (els[f]?.querySelector?.('input') ?? els[f])?.focus?.();
+  }
+
   async function save(): Promise<boolean> {
     if (saving) return false;
+    const dateError = payDateError(form);
+    if (dateError) {
+      showError('pay_rates', dateError);
+      return false;
+    }
+    if (payRates && !payRates.commitAdd()) return false;
     saving = true;
     try {
       const r = await api.save_settings(draftFromForm(form, get(settings)));
       if (r.status === 'invalid') {
         const f = fieldOf(r.field);
         if (f) {
-          errors = { [f]: r.message };
-          (els[f]?.querySelector?.('input') ?? els[f])?.focus?.();
+          showError(f, r.message);
         } else {
           await reportError(r, 'Could not save settings');
         }
@@ -453,7 +470,7 @@
                 mono
                 invalid={!!errors.pay_rate}
                 aria-describedby={describedBy('set-rate')}
-                oninput={() => clearError('pay_rate')}
+                oninput={() => (clearError('pay_rate'), clearError('pay_rates'))}
               >
                 {#snippet leading()}<span class="euro" aria-hidden="true">€</span>{/snippet}
               </TextInput>
@@ -465,6 +482,9 @@
               </p>
             {/if}
           </div>
+        </div>
+        <div bind:this={els.pay_rates}>
+          <PayRates bind:this={payRates} bind:form error={errors.pay_rates} onedit={() => clearError('pay_rates')} />
         </div>
 
         <div class="divider"></div>
@@ -487,6 +507,55 @@
             <p class="muted small round-example">
               <span class="num">{roundExample}</span>. The saved toast offers <b>Keep exact</b>.
             </p>
+          {/if}
+        {/if}
+
+        <div class="divider"></div>
+        <div class="switch-row">
+          <div>
+            <div class="row-title">Automatic break</div>
+            <div class="muted small">Takes an unpaid break off long shifts as they're saved. Shifts already saved don't change.</div>
+          </div>
+          <Switch label="Automatic break" bind:checked={form.break_enabled} onchange={() => clearError('break_rule')} />
+        </div>
+        {#if form.break_enabled || errors.break_rule}
+          <div class="break-row" bind:this={els.break_rule}>
+            <label for="set-break-deduct">Take off</label>
+            <div class="break-field">
+              <TextInput
+                id="set-break-deduct"
+                bind:value={form.break_deduct}
+                size="sm"
+                mono
+                inputmode="numeric"
+                maxlength={String(BREAK_MAX).length}
+                invalid={!!errors.break_rule}
+                aria-describedby="set-break-note"
+                oninput={() => clearError('break_rule')}
+              >
+                {#snippet trailing()}<span class="unit" aria-hidden="true">min</span>{/snippet}
+              </TextInput>
+            </div>
+            <label for="set-break-shift">when a shift is at least</label>
+            <div class="break-field">
+              <TextInput
+                id="set-break-shift"
+                bind:value={form.break_shift}
+                size="sm"
+                mono
+                inputmode="decimal"
+                invalid={!!errors.break_rule}
+                aria-describedby="set-break-note"
+                oninput={() => clearError('break_rule')}
+              >
+                {#snippet trailing()}<span class="unit" aria-hidden="true">h</span>{/snippet}
+              </TextInput>
+            </div>
+          </div>
+          {#if errors.break_rule}
+            <p id="set-break-note" class="pay-warning" role="alert"><Icon name="warning" size={13} /> {errors.break_rule}</p>
+          {:else}
+            <p id="set-break-note" class="muted small round-example">{breakLine || `The break is 1 to ${BREAK_MAX} minutes, and shorter than the shift.`}</p>
           {/if}
         {/if}
       </div>
@@ -883,6 +952,21 @@
   }
   .round-example {
     margin: 0;
+  }
+  .break-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-sm);
+  }
+  .break-field {
+    width: 88px;
+  }
+  .unit {
+    padding-right: 8px;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
   }
   .euro {
     color: var(--text-muted);

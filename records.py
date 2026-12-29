@@ -4,12 +4,13 @@ Pure, like stats.py and achievements.py: everything is derived from the
 stored entries on each call, nothing is stored. The shifts counted are the
 ones achievements count (achievements.countable_shifts): closed, readable,
 not zero-length and not dated after *today*, each on its start date.
-Ties go to the earliest.
+Ties go to the earliest. Minutes are net of breaks, as in Stats; the latest
+finish is the clock time.
 """
 from datetime import date, timedelta
 
 from achievements import countable_shifts, is_workday, norm_target, prev_workday
-from utils import week_key
+from utils import net_minutes, week_key
 from webapp.results import entry_row
 
 DAY = 24 * 60
@@ -58,14 +59,15 @@ def records(entries, target_hours=8.0, today: date | None = None) -> dict:
     day_min: dict[date, int] = {}
     week: dict[tuple[int, int], list] = {}   # key -> [minutes, shifts, monday]
     month: dict[str, int] = {}
-    for d, start, mins, e in shifts:
+    for d, start, gross, e in shifts:
+        mins = net_minutes(e)
         if longest is None or mins > longest[1]:
             longest = (e, mins)
         if earliest is None or start < earliest[1]:
             earliest = (e, start)
         # minutes past the start date's midnight, so 02:40 the next morning
         # finishes later than 23:00
-        finish = start + mins
+        finish = start + gross
         if latest is None or finish > latest[1]:
             latest = (e, finish)
         day_min[d] = day_min.get(d, 0) + mins

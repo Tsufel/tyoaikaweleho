@@ -1,7 +1,8 @@
 # Työaikaweleho v2.x — Accurate pay: rate history, breaks, notes (design plan)
 
-> Status: **planning** — nothing in this document is implemented yet.
-> Releases: **2.1.4** (groundwork, below) then **2.2** (the features).
+> Status: **built** — the groundwork shipped in 2.1.4, notes shipped early,
+> rate history and breaks are 2.2. Where the build differs from the design
+> below, [As built](#as-built-22) wins.
 > Listed in [BACKLOG.md](BACKLOG.md). Interacts with
 > [V2_SYNC_PLAN.md](V2_SYNC_PLAN.md) (new keys sync) and
 > [V2_GAMIFICATION_PLAN.md](V2_GAMIFICATION_PLAN.md) (badges and the pet count
@@ -20,6 +21,28 @@ things make that number wrong:
   people either fudge their times or over-report.
 - **No notes.** There is nowhere to write "covered for Mia" or "training in
   Tampere", so people keep a second list.
+
+## As built (2.2)
+
+The rest of this document is the design as planned. What was decided
+differently while building it:
+
+- **No question when the rate changes.** Settings shows the rate history under
+  the pay rate, and changing the rate shows "The new rate counts: From today /
+  From a date / All shifts" in place. Nothing is stored before Save, and the
+  whole history is saved in one go with the rest of the settings
+  (`save_settings`, `pay_rates`); there is no `save_pay_rates` method and no
+  `pay_rate_change` confirm.
+- **Every hour shown is paid time** (net). Time on the clock is used only for
+  badges about long or late shifts, the latest finish, the timer's ring while
+  it runs and the Lulz fire. The running timer's earnings don't guess the break.
+- **The automatic break** goes by the times a shift is saved with, so after
+  rounding, and counts for shifts of the set length *or longer*. It applies to
+  new shifts from every source and to an open shift when it's closed. Turning
+  it on or changing it leaves saved shifts alone.
+- **A typed break stays typed.** Editing the times keeps it, and an edit that
+  leaves the shift shorter than its break is refused. An automatic break is
+  worked out again when the times change.
 
 ## Goals / non-goals
 
@@ -157,7 +180,7 @@ logs breaks never loses one.
 | `webapp/results.py` | `entry_row`: `minutes` (net), `gross_minutes`, `break_minutes`, `break_auto`, `note`, `earnings` |
 | `achievements.py` | `evaluate(entries, target, rates, today)` takes the rate callable; net/gross per the table; `pet_stats` net |
 | `excel_export.py` | Simple: E = net hours, F "Break" and G "Note" only when the month has any (column B stays as `import_excel._detect_format` expects); Full/EAS: (HOURS) = net, a BREAK column only in months with breaks, H8 = rate at month end plus "Rate x from d.m." lines when mixed; totals summed per entry |
-| `import_excel.py` | read the Break column when present; apply the rule otherwise |
+| `import_excel.py` | read the Break column when present (0:30, 30, "30 min" or decimal hours; a bare number below 5 is hours); apply the rule otherwise |
 | Frontend | `types.ts`, `mock.ts`; `EntryModal` (Break, Note), `EntriesView` (break chip, note icon), `ShiftSummary` / stop confirm, Settings *Timer & Pay* (rate history, break rule), Stats mixed-rate hint |
 
 ## Data model changes

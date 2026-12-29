@@ -2,7 +2,7 @@
 returns the StatsData dict."""
 from datetime import date, timedelta
 
-from utils import entry_minutes, week_key
+from utils import Pay, as_rates, gross_minutes, net_minutes, week_key
 from webapp.results import entry_row, money
 
 GRANULARITIES = ("day", "week", "month")
@@ -48,14 +48,20 @@ def span(entries) -> tuple[str | None, str | None]:
 
 
 def summarize(entries, start: date, end: date, granularity: str,
-              pay_rate: float) -> dict:
+              rates, today: date | None = None) -> dict:
     """StatsData for entries dated start..end (inclusive). An entry counts
     on its start date; entries without a time_out are only counted in
     open_entries. Zero-length entries (time_in == time_out, or times that
     can't be read) add no minutes and are not counted as shifts, as for
-    achievements, so Shifts, Worked days and Longest agree."""
+    achievements, so Shifts, Worked days and Longest agree.
+
+    Minutes are net of breaks. *rates* is a PayRates, or a number for one
+    rate throughout; each shift earns its own date's rate. `pay_rate` is
+    the one in effect *today*, and `mixed_rates` says the shifts counted
+    here don't all have the same one."""
     if granularity not in GRANULARITIES:
         raise ValueError(f"granularity must be one of {GRANULARITIES}")
+    rates = as_rates(rates)
 
     buckets, index = [], {}
     b = _bucket_start(start, granularity)
@@ -65,6 +71,10 @@ def summarize(entries, start: date, end: date, granularity: str,
         buckets.append({"key": key, "label": label, "start": b.isoformat(),
                         "minutes": 0, "earnings": 0.0, "shifts": 0})
         b = _next_start(b, granularity)
+    bucket_pay = [Pay() for _ in buckets]
+    shift_pay: dict[str, Pay] = {}
+    total_pay = Pay()
+    used_rates = set()
 
     open_entries = 0
     by_shift: dict[str, dict] = {}
@@ -81,25 +91,33 @@ def summarize(entries, start: date, end: date, granularity: str,
         if not (e.time_in and e.time_out):
             open_entries += 1
             continue
-        minutes = entry_minutes(e.time_in, e.time_out)
-        if minutes <= 0:
+        if gross_minutes(e) <= 0:
             continue
+        minutes = net_minutes(e)
+        rate = rates.on(d)
+        used_rates.add(rate)
         total_minutes += minutes
+        total_pay.add(minutes, rate)
         shifts += 1
-        bucket = buckets[index[_key_label(_bucket_start(d, granularity), granularity)[0]]]
+        at = index[_key_label(_bucket_start(d, granularity), granularity)[0]]
+        bucket = buckets[at]
         bucket["minutes"] += minutes
         bucket["shifts"] += 1
+        bucket_pay[at].add(minutes, rate)
         s = by_shift.setdefault(e.job_shift, {"job_shift": e.job_shift, "minutes": 0,
                                               "earnings": 0.0, "shifts": 0})
         s["minutes"] += minutes
         s["shifts"] += 1
+        shift_pay.setdefault(e.job_shift, Pay()).add(minutes, rate)
         day_minutes[e.date] = day_minutes.get(e.date, 0) + minutes
         if longest is None or minutes > longest[1] or (
                 minutes == longest[1] and (e.date, e.time_in) < (longest[0].date, longest[0].time_in)):
             longest = (e, minutes)
 
-    for row in buckets + list(by_shift.values()):
-        row["earnings"] = money(row["minutes"] / 60 * pay_rate)
+    for row, pay in zip(buckets, bucket_pay):
+        row["earnings"] = money(pay.total)
+    for js, row in by_shift.items():
+        row["earnings"] = money(shift_pay[js].total)
 
     worked_days = sum(1 for m in day_minutes.values() if m > 0)
     avg = total_minutes / worked_days if worked_days else 0
@@ -107,15 +125,17 @@ def summarize(entries, start: date, end: date, granularity: str,
         "start": start.isoformat(),
         "end": end.isoformat(),
         "granularity": granularity,
-        "pay_rate": pay_rate,
+        "pay_rate": rates.current(today),
+        "mixed_rates": len(used_rates) > 1,
         "buckets": buckets,
         "totals": {"minutes": total_minutes,
-                   "earnings": money(total_minutes / 60 * pay_rate),
+                   "earnings": money(total_pay.total),
                    "shifts": shifts, "worked_days": worked_days},
         "by_shift": sorted(by_shift.values(), key=lambda s: (-s["minutes"], s["job_shift"])),
         "avg_per_worked_day": {"minutes": round(avg),
-                               "earnings": money(avg / 60 * pay_rate)},
-        "longest": ({"entry": entry_row(longest[0]), "minutes": longest[1]}
+                               "earnings": money(total_pay.total / worked_days)
+                               if worked_days else 0.0},
+        "longest": ({"entry": entry_row(longest[0], rates), "minutes": longest[1]}
                     if longest else None),
         "open_entries": open_entries,
     }

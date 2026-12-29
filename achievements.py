@@ -15,7 +15,7 @@ import math
 from datetime import date, timedelta
 
 from holidays import is_holiday
-from utils import entry_minutes
+from utils import Pay, PayRates, as_rates, entry_minutes, is_rate, net_minutes
 from webapp.results import money
 
 TIERS = ("bronze", "silver", "gold", "legendary")
@@ -109,15 +109,11 @@ def _clock(t: str) -> int:
     return h * 60 + m
 
 
-def _closed_shifts(entries, today: date):
-    """(day, start minute, minutes) for every countable entry, in replay order."""
-    return [(d, start, mins) for d, start, mins, _e in countable_shifts(entries, today)]
-
-
 def countable_shifts(entries, today: date):
-    """(day, start minute, minutes, entry) for every countable entry (closed,
-    readable, not zero-length, not after *today*), in replay order. Shared
-    with records.py so both engines count the same shifts."""
+    """(day, start minute, clock minutes, entry) for every countable entry
+    (closed, readable, not zero-length, not after *today*), in replay order.
+    The minutes include breaks. Shared with records.py so both engines count
+    the same shifts."""
     out = []
     for e in entries:
         if not e.time_in or not e.time_out:
@@ -147,7 +143,8 @@ def pet_stats(entries, today: date | None = None) -> dict:
     first = today - timedelta(days=PET_WINDOW_DAYS - 1)
     lifetime = 0
     days: dict[str, int] = {}
-    for d, _start, mins in _closed_shifts(entries, today):
+    for d, _start, _gross, e in countable_shifts(entries, today):
+        mins = net_minutes(e)
         lifetime += mins
         if d >= first:
             key = d.isoformat()
@@ -173,13 +170,17 @@ def _floor(x: float, places: int = 1) -> float:
     return math.floor(x * f + 1e-9) / f
 
 
-def evaluate(entries, target_hours=8.0, pay_rate=0.0, today: date | None = None) -> list[dict]:
-    """Every catalogue achievement with its progress and `met_on` (ISO date or None)."""
+def evaluate(entries, target_hours=8.0, rates=0.0, today: date | None = None) -> list[dict]:
+    """Every catalogue achievement with its progress and `met_on` (ISO date or None).
+
+    Hours, earnings and target days are net of breaks, as in Stats; how long
+    and how late a shift ran (marathon, fire, night owl) goes by the clock.
+    *rates* is a PayRates, or a number for one rate throughout."""
     today = today or date.today()
     target = norm_target(target_hours)
     target_min = target * 60
-    rate = pay_rate if (isinstance(pay_rate, (int, float)) and not isinstance(pay_rate, bool)
-                        and math.isfinite(pay_rate) and pay_rate > 0) else 0.0
+    if not isinstance(rates, PayRates):
+        rates = as_rates(rates if is_rate(rates) else 0.0)
     goals = {a["id"]: a["goal"] for a in CATALOGUE}
     goals["lulz_inferno"] = _floor(target * INFERNO_RATIO, 2)
     goals["lulz_blue_overtime"] = target
@@ -189,16 +190,19 @@ def evaluate(entries, target_hours=8.0, pay_rate=0.0, today: date | None = None)
     def hit(aid: str, d: date) -> None:
         met.setdefault(aid, d)
 
-    shifts = _closed_shifts(entries, today)
+    shifts = countable_shifts(entries, today)
     first_day = shifts[0][0] if shifts else today
     total_min = 0
+    pay = Pay()
     longest = 0
     day_min: dict[date, int] = {}
     day_shifts: dict[date, int] = {}
-    for n, (d, start, mins) in enumerate(shifts, 1):
-        total_min += mins
+    for n, (d, start, mins, e) in enumerate(shifts, 1):
+        net = net_minutes(e)
+        total_min += net
+        pay.add(net, rates.on(d))
         longest = max(longest, mins)
-        day_min[d] = day_min.get(d, 0) + mins
+        day_min[d] = day_min.get(d, 0) + net
         day_shifts[d] = day_shifts.get(d, 0) + 1
         hit("first_shift", d)
         if n >= goals["shifts_100"]:
@@ -207,7 +211,7 @@ def evaluate(entries, target_hours=8.0, pay_rate=0.0, today: date | None = None)
             if total_min >= goals[aid] * 60:
                 hit(aid, d)
         for aid in ("earned_1k", "earned_10k"):
-            if rate and money(total_min / 60 * rate) >= goals[aid]:
+            if money(pay.total) >= goals[aid]:
                 hit(aid, d)
         # Actually past midnight: a shift ending at 00:00 is not overnight here.
         if start + mins > 24 * 60:
@@ -276,7 +280,7 @@ def evaluate(entries, target_hours=8.0, pay_rate=0.0, today: date | None = None)
             hit("no_days_off", d)
 
     hours = total_min / 60
-    earned = math.floor(money(hours * rate))  # same rounding as Stats
+    earned = math.floor(money(pay.total))  # same rounding as Stats
     longest_h = longest / 60
     cur = {
         "first_shift": len(shifts), "shifts_100": len(shifts),

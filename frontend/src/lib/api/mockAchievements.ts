@@ -1,7 +1,8 @@
 // Port of achievements.py for the dev mock (mock.ts). Keep the rules in step
 // with the Python engine; tests/test_achievements.py is the spec.
 
-import type { Achievement, AchievementTier, PetStats, WorkEntry } from './types';
+import type { Achievement, AchievementTier, PayRateRow, PetStats, WorkEntry } from './types';
+import { earningsOf, PAY_RATES_START, rateOn } from '../pay';
 import { entryMinutes, fromIsoDate, isOvernight, toIsoDate } from '../time';
 import { isWorkday, prevWorkday } from '../holidays';
 
@@ -51,7 +52,8 @@ const CATALOGUE: Def[] = [
 export const ACHIEVEMENT_IDS = new Set(CATALOGUE.map((a) => a.id));
 
 const floorTo = (x: number, places = 1) => Math.floor(x * 10 ** places + 1e-9) / 10 ** places;
-const money = (x: number) => Math.round(x * 100) / 100;
+/** utils.net_minutes */
+const netMinutes = (e: WorkEntry) => Math.max(0, entryMinutes(e.time_in, e.time_out) - (e.break_minutes ?? 0));
 const clock = (t: string) => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(t);
   return m ? +m[1] * 60 + +m[2] : null;
@@ -60,15 +62,18 @@ const clock = (t: string) => {
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const weekday = (d: Date) => (d.getDay() + 6) % 7; // Mon 0 … Sun 6
 
+/** Hours, earnings and target days are net of breaks; how long and how late a
+ *  shift ran (marathon, fire, night owl) goes by the clock. */
 export function evaluateAchievements(
   entries: WorkEntry[],
   targetHours: number,
-  payRate: number,
+  rates: readonly PayRateRow[] | number,
   today: Date,
 ): Achievement[] {
   const target = Math.max(1, Number.isFinite(targetHours) && targetHours > 0 ? targetHours : 8);
   const targetMin = target * 60;
-  const rate = Number.isFinite(payRate) && payRate > 0 ? payRate : 0;
+  const rows = typeof rates === 'number' ? [{ from: PAY_RATES_START, rate: rates }] : rates;
+  const paid: { minutes: number; rate: number }[] = [];
   const todayIso = toIsoDate(today);
   const goals: Record<string, number> = {};
   for (const a of CATALOGUE) goals[a.id] = a.goal ?? 0;
@@ -96,15 +101,18 @@ export function evaluateAchievements(
   const dayShifts = new Map<string, number>();
   for (const [i, { e, start, mins, d: day }] of shifts.entries()) {
     const d = e.date;
-    totalMin += mins;
+    const net = netMinutes(e);
+    const rate = rateOn(rows, d);
+    totalMin += net;
+    if (Number.isFinite(rate) && rate > 0) paid.push({ minutes: net, rate });
     longest = Math.max(longest, mins);
-    dayMin.set(d, (dayMin.get(d) ?? 0) + mins);
+    dayMin.set(d, (dayMin.get(d) ?? 0) + net);
     dayShifts.set(d, (dayShifts.get(d) ?? 0) + 1);
     hit('first_shift', d);
     if (i + 1 >= goals.shifts_100) hit('shifts_100', d);
     for (const id of ['hours_10', 'hours_100', 'hours_250', 'hours_500', 'hours_1000', 'hours_2500'])
       if (totalMin >= goals[id] * 60) hit(id, d);
-    for (const id of ['earned_1k', 'earned_10k']) if (rate && money((totalMin / 60) * rate) >= goals[id]) hit(id, d);
+    for (const id of ['earned_1k', 'earned_10k']) if (!met.has(id) && earningsOf(paid) >= goals[id]) hit(id, d);
     if (isOvernight(e.time_in, e.time_out)) hit('first_overnight', d);
     if (start! < 6 * 60) hit('early_bird', d);
     if (start! + mins > 22 * 60) hit('night_owl', d);
@@ -159,7 +167,7 @@ export function evaluateAchievements(
   }
 
   const hours = floorTo(totalMin / 60);
-  const earned = Math.floor(money((totalMin / 60) * rate));
+  const earned = Math.floor(earningsOf(paid));
   const longestH = floorTo(longest / 60);
   const cur: Record<string, number> = {
     first_shift: shifts.length, shifts_100: shifts.length,
@@ -211,8 +219,8 @@ export function petStats(entries: WorkEntry[], today: Date): PetStats {
   const days: Record<string, number> = {};
   for (const e of entries) {
     if (clock(e.time_in) === null || clock(e.time_out) === null || !fromIsoDate(e.date) || e.date > todayIso) continue;
-    const mins = entryMinutes(e.time_in, e.time_out);
-    if (mins <= 0) continue;
+    if (entryMinutes(e.time_in, e.time_out) <= 0) continue;
+    const mins = netMinutes(e);
     lifetime += mins;
     if (e.date >= first) days[e.date] = (days[e.date] ?? 0) + mins;
   }

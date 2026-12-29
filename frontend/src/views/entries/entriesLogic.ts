@@ -1,3 +1,5 @@
+import { minutesText } from '../../lib/breaks';
+import { earningsOf } from '../../lib/pay';
 import type { EntryDraft, EntryRow, MonthData, OverlapRef, SaveUndo, WeekGroup } from '../../lib/api/types';
 import {
   addMonths,
@@ -223,12 +225,19 @@ export function nextFreeDate(iso: string, taken: Iterable<string>): string {
   return day(1);
 }
 
-/** A copy of `e` without an id, on the next day that has no shift. */
+/** A copy of `e` without an id, on the next day that has no shift. A break
+ *  the user typed comes along; an automatic one is worked out again. */
 export function duplicateDraft(
-  e: Pick<EntryRow, 'date' | 'job_shift' | 'time_in' | 'time_out'>,
+  e: Pick<EntryRow, 'date' | 'job_shift' | 'time_in' | 'time_out'> & Partial<Pick<EntryRow, 'break_minutes' | 'break_auto'>>,
   takenDates: Iterable<string>,
 ): EntryDraft {
-  return { date: nextFreeDate(e.date, takenDates), job_shift: e.job_shift, time_in: e.time_in, time_out: e.time_out };
+  return {
+    date: nextFreeDate(e.date, takenDates),
+    job_shift: e.job_shift,
+    time_in: e.time_in,
+    time_out: e.time_out,
+    ...(e.break_minutes && !e.break_auto ? { break_minutes: e.break_minutes } : {}),
+  };
 }
 
 /** True when the modal's fields differ from `init`, after normalising
@@ -307,12 +316,11 @@ export function jobsInMonth(m: MonthData | null): string[] {
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([j]) => j);
 }
 
-const money2 = (x: number) => Math.round(x * 100) / 100;
-
 /** The month with only the matching rows; weeks and totals are recomputed
- * from them (earnings at the month's pay rate, like list_month). */
+ * from them (each shift at its own pay rate, like list_month). */
 export function filterMonth(m: MonthData, f: EntryFilter): MonthData {
   if (!isFiltering(f)) return m;
+  const pay = (rows: EntryRow[]) => earningsOf(rows.map((e) => ({ minutes: e.minutes ?? 0, rate: e.rate ?? m.pay_rate })));
   const q = f.text.trim().toLowerCase();
   const entries = m.entries.filter((e) => {
     if (f.job !== null && e.job_shift !== f.job) return false;
@@ -324,11 +332,17 @@ export function filterMonth(m: MonthData, f: EntryFilter): MonthData {
     .map((w) => {
       const ids = w.entry_ids.filter((id) => byId.has(id));
       const minutes = ids.reduce((a, id) => a + (byId.get(id)?.minutes ?? 0), 0);
-      return { ...w, entry_ids: ids, minutes, earnings: money2((minutes / 60) * m.pay_rate) };
+      return { ...w, entry_ids: ids, minutes, earnings: pay(ids.map((id) => byId.get(id)!)) };
     })
     .filter((w) => w.entry_ids.length);
   const total = entries.reduce((a, e) => a + (e.minutes ?? 0), 0);
-  return { ...m, entries, weeks, total_minutes: total, earnings: money2((total / 60) * m.pay_rate) };
+  return { ...m, entries, weeks, total_minutes: total, earnings: pay(entries) };
+}
+
+/** The Hours cell's tooltip: "8h 00m on the clock, 30 min break" ('' without a break). */
+export function breakTitle(e: Pick<EntryRow, 'gross_minutes' | 'break_minutes'>): string {
+  if (!e.break_minutes || e.gross_minutes === null) return '';
+  return `${formatDuration(e.gross_minutes)} on the clock, ${minutesText(e.break_minutes)} break`;
 }
 
 /** What the filter is showing: the job, or the quoted search text. */
@@ -366,7 +380,10 @@ export function isWeekend(iso: string): boolean {
  * then "  — note" when the shift has a note. */
 export function entryAsText(e: EntryRow): string {
   const out = e.time_out ? e.time_out_display || e.time_out : '…';
-  const dur = e.minutes === null ? '—' : formatDuration(e.minutes);
+  const dur =
+    e.minutes === null
+      ? '—'
+      : `${formatDuration(e.minutes)}${e.break_minutes ? ` (${minutesText(e.break_minutes)} break)` : ''}`;
   const line = [shortDate(e.date), e.job_shift || '—', `${e.time_in}–${out}`, dur].join('  ');
   return e.note ? `${line}  — ${e.note}` : line;
 }

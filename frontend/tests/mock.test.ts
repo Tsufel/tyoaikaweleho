@@ -132,6 +132,23 @@ describe('mock API', () => {
     if (r.status === 'error') expect(r.error.code).toBe('save_failed');
   });
 
+  it('brings an automatic break up to date only when asked', async () => {
+    setFlags('?mock&empty&breaks');
+    const api: Api = createMockApi();
+    const draft = { date: '2026-09-01', time_in: '08:00', time_out: '16:00', job_shift: 'Sales' };
+    const add = await settle(api.save_entry(draft));
+    if (add.status !== 'saved') throw new Error('not saved');
+    expect(add.entry.break_minutes).toBe(30);
+    const b = await settle(api.bootstrap());
+    if (!b.ok) throw new Error('no bootstrap');
+    const rule = { enabled: true, min_shift_minutes: 360, deduct_minutes: 45 };
+    expect((await settle(api.save_settings({ ...b.data.settings, pay_rate: '20', break_rule: rule }))).ok).toBe(true);
+    const noted = await settle(api.save_entry({ ...draft, id: add.entry.id, note: 'x' }));
+    expect(noted.status === 'saved' && noted.entry.break_minutes).toBe(30);
+    const ruled = await settle(api.save_entry({ ...draft, id: add.entry.id, break_auto: true }));
+    expect(ruled.status === 'saved' && ruled.entry.break_minutes).toBe(45);
+  });
+
   it('saves a trimmed note and undoes an edit only while unchanged', async () => {
     setFlags('?mock&empty');
     const api: Api = createMockApi();

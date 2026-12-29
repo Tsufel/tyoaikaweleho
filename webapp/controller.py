@@ -15,10 +15,11 @@ import storage
 import timer as timer_module
 from services import dlc, net
 from timer import WorkTimer
-from utils import (MIN_SHIFT_SECONDS, entry_minutes, format_duration, format_rate,
-                   is_long_shift, is_overnight, overlapping, parse_date_input,
-                   parse_pay_rate, parse_time_input, resolve_start_time, round_shift,
-                   start_far_behind, start_time_needs_confirm, week_key)
+from utils import (MIN_SHIFT_SECONDS, Pay, apply_break_rule, entry_minutes,
+                   format_duration, format_rate, gross_minutes, is_long_shift,
+                   is_overnight, overlapping, parse_date_input, parse_pay_rate,
+                   parse_time_input, resolve_start_time, round_shift, start_far_behind,
+                   start_time_needs_confirm, week_key)
 from webapp import results as R
 from webapp.results import Stale, answer, describe, entry_row, money, opt, stored_entry_dict
 
@@ -65,7 +66,12 @@ def _wall_minutes(start: datetime, end: datetime) -> int:
 
 
 def _fingerprint(e) -> str:
-    return f"{e.id}|{e.date}|{e.job_shift}|{e.time_in}|{e.time_out}|{e.note}"
+    return (f"{e.id}|{e.date}|{e.job_shift}|{e.time_in}|{e.time_out}"
+            f"|{e.break_minutes}|{int(e.break_auto)}|{e.note}")
+
+
+def _same_times(a, b) -> bool:
+    return (a.time_in, a.time_out) == (b.time_in, b.time_out)
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -116,11 +122,23 @@ class ShiftController:
             storage.append_error_log(f"timer_state: {getter.__name__} failed: {exc}")
             return fallback
 
+    def _row(self, entry) -> dict:
+        """entry_row with the rate for its date; None while data.json can't
+        be read (the shift itself is already saved then)."""
+        return entry_row(entry, self._setting(storage.get_pay_rates, None))
+
     def timer_state(self) -> dict:
         with self._lock:
             t = self._timer
             running = t.is_running and t.start_dt is not None
             default_js = self._setting(storage.get_default_job_shift, "")
+            rates = self._setting(storage.get_pay_rates, None)
+            # a running shift earns the rate of the day it started, like
+            # the entry it's saved as
+            if rates is None:
+                rate = 0.0
+            else:
+                rate = rates.on(t.start_dt.date()) if running else rates.current()
             return {
                 "running": running,
                 "start_iso": _iso(t.start_dt) if running else None,
@@ -128,7 +146,7 @@ class ShiftController:
                 "job_shift": t.job_shift if running else default_js,
                 "default_job_shift": default_js,
                 "default_start_time": self._setting(storage.get_default_start_time, ""),
-                "pay_rate": self._setting(storage.get_pay_rate, 0.0),
+                "pay_rate": rate,
                 "recovery_pending": self._session_pending(),
             }
 
@@ -322,6 +340,10 @@ class ShiftController:
     def bootstrap(self, version: str, frozen: bool = False, dev: bool = False) -> dict:
         with self._lock:
             changelog = self.changelog(version)
+            try:
+                storage.settle_pay_rates()
+            except (OSError, ValueError) as exc:
+                storage.append_error_log(f"could not settle pay rates: {exc}")
             recovery = self.recovery()
             now = self._now()
             return R.ok(data={
@@ -549,13 +571,24 @@ class ShiftController:
         return self._save_stopped(start, job_shift, time_out or now.strftime("%H:%M"))
 
     @staticmethod
+    def _auto_break(entry):
+        """Settings → Automatic break on a timer shift. Never stops it from
+        being saved: whatever goes wrong here saves it without a break."""
+        try:
+            apply_break_rule(entry, storage.get_break_rule())
+        except Exception as exc:  # noqa: BLE001 - never lose the shift over a break
+            storage.append_error_log(f"automatic break failed, saved without: {exc!r}")
+            entry.break_minutes, entry.break_auto = 0, False
+
+    @staticmethod
     def _timer_entry(start: datetime, job_shift: str, time_out: str) -> tuple:
         """The entry a timer shift start–time_out is saved as, with its times
         rounded while Settings → Round shift times is on, and the payload
         that says so: {"rounded": {before, token}}, where *before* is the
         entry with the exact times and *token* the saved one's fingerprint,
         so "Keep exact" is a revert_entry(before, token). Rounding never
-        stops a shift from being saved: an unreadable setting saves it exact."""
+        stops a shift from being saved: an unreadable setting saves it exact.
+        The automatic break goes by the times it's saved with."""
         t_in = start.strftime("%H:%M")
         entry = storage.WorkEntry(
             id=storage.new_entry_id(), date=start.strftime("%Y-%m-%d"),
@@ -571,10 +604,14 @@ class ShiftController:
             storage.append_error_log(f"rounding failed, saved the exact times: {exc!r}")
             times = None
         if times is None:
+            ShiftController._auto_break(entry)
             return entry, {}
-        before = stored_entry_dict(entry)
+        exact = copy.copy(entry)
+        ShiftController._auto_break(exact)
         entry.time_in, entry.time_out = times
-        return entry, {"rounded": {"before": before, "token": _fingerprint(entry)}}
+        ShiftController._auto_break(entry)
+        return entry, {"rounded": {"before": stored_entry_dict(exact),
+                                   "token": _fingerprint(entry)}}
 
     def _save_stopped(self, start: datetime, job_shift: str, time_out: str) -> dict:
         """Stop the running shift and save it as start–time_out (rounded
@@ -597,7 +634,7 @@ class ShiftController:
                            f"{exc}\n\n{_LOCKED_HINT} and press STOP again.",
                            timer=self.timer_state())
         self._clear_session()
-        return R.saved(entry=entry_row(entry), timer=self.timer_state(), **rounded,
+        return R.saved(entry=self._row(entry), timer=self.timer_state(), **rounded,
                        **self._overlap_warning(entry))
 
     @staticmethod
@@ -816,7 +853,7 @@ class ShiftController:
                                    timer=self.timer_state(),
                                    recovery={**rec, "suggested_end": t_out})
                 self._clear_session()
-                return R.saved(entry=entry_row(entry), timer=self.timer_state(),
+                return R.saved(entry=self._row(entry), timer=self.timer_state(),
                                recovery=None, **rounded, **self._overlap_warning(entry))
 
             if action == "discard":
@@ -847,15 +884,17 @@ class ShiftController:
         with self._lock:
             entries = sorted(storage.load_month(first.year, first.month),
                              key=lambda e: (e.date, e.time_in))
-            rate = storage.get_pay_rate()
+            rates = storage.get_pay_rates()
             # an overnight shift on the last day of the previous month can
             # overlap the 1st, so the neighbouring days are compared too
             lo = (first - timedelta(days=1)).isoformat()
             hi = (date(first.year + first.month // 12, first.month % 12 + 1, 1)).isoformat()
             nearby = [e for e in storage.load_all_entries() if lo <= e.date <= hi]
         rows = []
+        pay = Pay()
         for e in entries:
-            row = entry_row(e)
+            row = entry_row(e, rates)
+            pay.add(row["minutes"] or 0, row["rate"])
             hits = overlapping(e, nearby)
             row["overlap"] = bool(hits)
             # which shifts it clashes with, so the list can name and jump to them
@@ -864,6 +903,7 @@ class ShiftController:
                                    for o in hits]
             rows.append(row)
         weeks: dict[tuple[int, int], dict] = {}
+        week_pay: dict[tuple[int, int], Pay] = {}
         for row in rows:
             try:
                 key = week_key(date.fromisoformat(row["date"]))
@@ -874,23 +914,58 @@ class ShiftController:
                                        "earnings": 0.0})
             w["entry_ids"].append(row["id"])
             w["minutes"] += row["minutes"] or 0
-        for w in weeks.values():
-            w["earnings"] = money(w["minutes"] / 60 * rate)
-        total = sum(r["minutes"] or 0 for r in rows)
+            week_pay.setdefault(key, Pay()).add(row["minutes"] or 0, row["rate"])
+        for key, w in weeks.items():
+            w["earnings"] = money(week_pay[key].total)
         return R.ok(data={
             "year": first.year, "month": first.month, "label": first.strftime("%B %Y"),
-            "pay_rate": rate, "entries": rows,
+            "pay_rate": rates.current(), "entries": rows,
             "weeks": [weeks[k] for k in sorted(weeks)],
-            "total_minutes": total, "earnings": money(total / 60 * rate),
+            "total_minutes": sum(r["minutes"] or 0 for r in rows),
+            "earnings": money(pay.total),
             "holidays": holidays.holidays_in_month(first.year, first.month),
         })
 
     def get_entry(self, entry_id: str) -> dict:
         with self._lock:
             entry = self._find(entry_id)
-        return R.ok(entry=entry_row(entry)) if entry else self._not_found()
+        return R.ok(entry=self._row(entry)) if entry else self._not_found()
+
+    @staticmethod
+    def _settle_break(entry, stored) -> dict | None:
+        """The break of *entry* after an edit of *stored* (None: it's new),
+        or an invalid result. Entries made before a rule keep what they
+        have, and so does one whose times didn't change."""
+        if stored is not None and _same_times(entry, stored):
+            return None
+        gross = gross_minutes(entry)
+        # a shift that had no end yet gets its break as it's closed
+        if stored is None or entry.break_auto or gross_minutes(stored) <= 0:
+            apply_break_rule(entry, storage.get_break_rule())
+        elif gross <= 0:
+            entry.break_minutes = 0
+        elif entry.break_minutes >= gross:
+            return R.invalid("break_minutes",
+                             f"The {entry.break_minutes} min break doesn't fit in a "
+                             f"{format_duration(gross)} shift. Shorten the break first.")
+        return None
+
+    @staticmethod
+    def _typed_break(draft: dict, gross: int) -> dict | None:
+        """An invalid result when the break typed in *draft* can't be right."""
+        brk = draft["break_minutes"]
+        if type(brk) is not int or brk < 0:
+            return R.invalid("break_minutes", "Break must be whole minutes (e.g. 30).")
+        if brk and gross <= 0:
+            return R.invalid("break_minutes", "Add an end time to save a break.")
+        if brk and brk >= gross:
+            return R.invalid("break_minutes", "The break must be shorter than the shift.")
+        return None
 
     def save_entry(self, draft: dict, confirm=None) -> dict:
+        """Create or edit an entry. The break: `break_minutes` is one the
+        user typed; `break_auto: true`, or a new entry without either, goes
+        by Settings → Automatic break; an edit without either keeps it."""
         draft = draft if isinstance(draft, dict) else {}
         d = parse_date_input(str(draft.get("date") or ""))
         if d is None:
@@ -921,6 +996,12 @@ class ShiftController:
             note = storage.clean_note(draft.get("note"))
         except ValueError as exc:
             return R.invalid("note", str(exc))
+        by_rule = draft.get("break_auto") is True
+        typed_break = not by_rule and draft.get("break_minutes") is not None
+        if typed_break:
+            problem = self._typed_break(draft, entry_minutes(t_in, t_out))
+            if problem:
+                return problem
         if t_out:
             minutes = entry_minutes(t_in, t_out)
             if is_long_shift(minutes):
@@ -946,6 +1027,16 @@ class ShiftController:
                     entry.extra = dict(stored.extra)
                     if "note" not in draft:   # a draft without the field keeps it
                         entry.note = stored.note
+                    entry.break_minutes = stored.break_minutes
+                    entry.break_auto = stored.break_auto
+                if typed_break:
+                    entry.break_minutes, entry.break_auto = draft["break_minutes"], False
+                elif by_rule:
+                    apply_break_rule(entry, storage.get_break_rule())
+                else:
+                    problem = self._settle_break(entry, stored)
+                    if problem:
+                        return problem
                 if choice is None:
                     hits = self._overlaps(entry, stored)
                     if hits:
@@ -956,7 +1047,7 @@ class ShiftController:
                                f"The entry could not be saved:\n\n{exc}\n\n"
                                f"{_LOCKED_HINT} and press Save again.")
         # token + before let the UI undo this save (§6.6)
-        return R.saved(entry=entry_row(entry), token=_fingerprint(entry),
+        return R.saved(entry=self._row(entry), token=_fingerprint(entry),
                        before=stored_entry_dict(stored) if stored is not None else None)
 
     def _kept_job(self, draft: dict) -> str | None:
@@ -999,6 +1090,12 @@ class ShiftController:
                 return R.ok(unchanged=True)
             before = copy.copy(entry)
             setattr(entry, field, parsed)
+            try:
+                problem = self._settle_break(entry, before)
+            except OSError as exc:
+                return self._field_save_failed(exc)
+            if problem:
+                return problem
             if entry.time_in and entry.time_out:
                 minutes = entry_minutes(entry.time_in, entry.time_out)
                 if is_long_shift(minutes):
@@ -1019,7 +1116,7 @@ class ShiftController:
                 storage.update_entry(entry)
             except OSError as exc:
                 return self._field_save_failed(exc)
-            return R.saved(entry=entry_row(entry), token=_fingerprint(entry),
+            return R.saved(entry=self._row(entry), token=_fingerprint(entry),
                            before=stored_entry_dict(before))
 
     @staticmethod
@@ -1086,7 +1183,7 @@ class ShiftController:
             except OSError as exc:
                 return R.error("save_failed", f"The entry could not be restored:\n\n{exc}",
                                description=desc)
-        return R.saved(f"Restored {desc}.", entry=entry_row(restored), description=desc)
+        return R.saved(f"Restored {desc}.", entry=self._row(restored), description=desc)
 
     def revert_entry(self, entry: dict, token: str) -> dict:
         """Undo of an edit: put back *entry* (a save's `before`) only while the
@@ -1107,24 +1204,27 @@ class ShiftController:
             except OSError as exc:
                 return R.error("save_failed", f"The change could not be undone:\n\n{exc}",
                                description=desc)
-        return R.saved(f"Undid the change to the shift {desc}.", entry=entry_row(restored),
+        return R.saved(f"Undid the change to the shift {desc}.", entry=self._row(restored),
                        description=desc)
 
     # ── shifts & settings ────────────────────────────────────────
 
     def _settings(self) -> dict:
-        rate = storage.get_pay_rate()
+        rates = storage.get_pay_rates()
+        rate = rates.current()
         fmt = storage.get_export_format()
         return {
             "appearance": storage.get_appearance_mode(),
             "default_start_time": storage.get_default_start_time(),
             "pay_rate": rate, "pay_rate_text": format_rate(rate),
+            "pay_rates": rates.rows,
             "default_job_shift": storage.get_default_job_shift(),
             "export_format": fmt if fmt in storage.EXPORT_FORMATS else "Simple",
             "export_include_pay": storage.get_export_include_pay(),
             "export_include_names": storage.get_export_include_names(),
             **storage.get_sheet_names(),
             "rounding": storage.get_rounding(),
+            "break_rule": storage.get_break_rule(),
             "ui_prefs": storage.get_ui_prefs(),
         }
 
@@ -1138,12 +1238,20 @@ class ShiftController:
         if t is None:
             return R.invalid("default_start_time",
                              "Default start time must be a valid time (e.g. 09:30).")
-        rate = parse_pay_rate(str(draft.get("pay_rate") or ""))
-        if rate is None:
-            return R.invalid("pay_rate",
-                             "Pay rate must be a positive number (e.g. 20 or 20,50).")
+        # the whole rate history, or one new rate from today
+        if "pay_rates" in draft:
+            if storage._pay_rates_error(draft["pay_rates"]):
+                return R.invalid("pay_rates", "Give each pay rate a date of its own and a "
+                                              "positive number (e.g. 20 or 20,50).")
+            pay = {"pay_rates": draft["pay_rates"]}
+        else:
+            rate = parse_pay_rate(str(draft.get("pay_rate") or ""))
+            if rate is None:
+                return R.invalid("pay_rate",
+                                 "Pay rate must be a positive number (e.g. 20 or 20,50).")
+            pay = {"pay_rate": rate}
         values = {
-            "default_start_time": t, "pay_rate": rate,
+            "default_start_time": t, **pay,
             "default_job_shift": str(draft.get("default_job_shift") or "").strip(),
             "export_include_pay": bool(draft.get("export_include_pay")),
         }
@@ -1169,6 +1277,11 @@ class ShiftController:
                 return R.invalid("rounding", "Rounding must be up, down or to the nearest "
                                              "15, 30 or 60 minutes.")
             values["rounding"] = draft["rounding"]
+        if "break_rule" in draft:  # optional: left out = unchanged
+            if storage._break_rule_error(draft["break_rule"]):
+                return R.invalid("break_rule", f"The break must be 1 to {storage.BREAK_MAX} "
+                                               "minutes and shorter than the shift it's for.")
+            values["break_rule"] = draft["break_rule"]
         prefs = draft.get("ui_prefs")
         if prefs is not None:
             invalid = self._check_prefs(prefs)
@@ -1317,8 +1430,8 @@ class ShiftController:
             return R.invalid("granularity", "Group by day, week or month.")
         with self._lock:
             entries = storage.load_all_entries()
-            rate = storage.get_pay_rate()
-        return R.ok(data=stats.summarize(entries, start, end, granularity, rate))
+            rates = storage.get_pay_rates()
+        return R.ok(data=stats.summarize(entries, start, end, granularity, rates))
 
     def get_stats_span(self) -> dict:
         """First and last entry date, for the All time range. Read-only."""
@@ -1334,10 +1447,10 @@ class ShiftController:
         import achievements
         with self._lock:
             entries = storage.load_all_entries()
-            rate = storage.get_pay_rate()
+            rates = storage.get_pay_rates()
             target = storage.get_ui_prefs()["target_hours"]
             seen = storage.get_achievements_seen()
-        items = achievements.evaluate(entries, target, rate, self._now().date())
+        items = achievements.evaluate(entries, target, rates, self._now().date())
         return items, seen
 
     def get_achievements(self) -> dict:
@@ -1401,13 +1514,13 @@ class ShiftController:
             entries = storage.load_month(int(year), int(month))
             fmt = storage.get_export_format()
             include_pay = storage.get_export_include_pay()
-            rate = storage.get_pay_rate()
+            rates = storage.get_pay_rates()
             # the names are printed only when the user turned that on
             names = storage.get_sheet_names() if storage.get_export_include_names() else {}
         try:
             excel_export.export_month(entries=entries, year=int(year), month=int(month),
                                       save_path=path, fmt=fmt, include_pay=include_pay,
-                                      pay_rate=rate, **names)
+                                      pay_rate=rates, **names)
         except PermissionError:
             return R.error("file_locked",
                            f"Could not write:\n{path}\n\n"
@@ -1456,10 +1569,10 @@ class ShiftController:
         with self._lock:
             entries = storage.load_all_entries()
             include_pay = storage.get_export_include_pay()
-            rate = storage.get_pay_rate()
+            rates = storage.get_pay_rates()
         try:
             excel_export.export_range(entries, start, end, path, kind=kind,
-                                      include_pay=include_pay, pay_rate=rate)
+                                      include_pay=include_pay, pay_rate=rates)
         except PermissionError:
             return R.error("file_locked",
                            f"Could not write:\n{path}\n\n"
@@ -1554,6 +1667,23 @@ class ShiftController:
                         candidates=[], errors=errors)
         return R.ok(candidates=candidates, errors=errors)
 
+    @staticmethod
+    def _break_new_entries(known: set[str]):
+        """Settings → Automatic break on the entries not in *known*. The
+        Image OCR add-on saves them itself, and an older one knows nothing
+        of breaks. The rows are saved by now, so a failure is only logged."""
+        try:
+            rule = storage.get_break_rule()
+            if not rule["enabled"]:
+                return
+            new = [e for e in storage.load_all_entries()
+                   if e.id not in known and gross_minutes(e) > 0]
+            for e in new:
+                apply_break_rule(e, rule)
+            storage.add_entries(new)   # one save, so .bak rotates once
+        except Exception as exc:  # noqa: BLE001 - the shifts are saved already
+            storage.append_error_log(f"automatic break failed after an image import: {exc!r}")
+
     def ocr_save(self, rows, module=None) -> dict:
         mod = module or dlc.module()
         if mod is None:
@@ -1568,9 +1698,11 @@ class ShiftController:
                 invalid_skipped += 1
         with self._lock:
             try:
+                known = {e.id for e in storage.load_all_entries()}
                 imported, skipped = mod.save_confirmed_entries(valid)
             except OSError as exc:
                 return R.error("save_failed", f"The entries could not be saved:\n\n{exc}")
+            self._break_new_entries(known)
         msg = f"Imported {imported} {_plural(imported, 'entry', 'entries')}."
         if skipped:
             msg += f"\n{skipped} {_plural(skipped, 'duplicate', 'duplicates')} skipped."

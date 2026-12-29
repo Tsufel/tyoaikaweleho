@@ -11,7 +11,8 @@ import {
   toIsoDate,
   weekKey,
 } from '../../lib/time';
-import type { MonthData, WorkEntry } from '../../lib/api/types';
+import type { BreakRule, MonthData, WorkEntry } from '../../lib/api/types';
+import { BREAK_RULE_DEFAULT, autoBreak, minutesText } from '../../lib/breaks';
 import { holidayName } from '../../lib/holidays';
 
 export const IDLE_TEXT = 'Press START (F5) to begin tracking';
@@ -236,13 +237,15 @@ export function elapsedHM(fromMs: number, nowMs: number = Date.now()): string {
 
 /** Toast after a saved shift: 'Shift saved — 8h 00m · €160.00 earned' (pay
  *  only with a pay rate set). With `fun` (Lulz on) the pay gets a fun
- *  equivalent: '… earned. That's about 2 concert tickets'. */
-export function savedToastText(minutes: number | null | undefined, payRate: number, fun = false): string {
+ *  equivalent: '… earned. That's about 2 concert tickets'. `minutes` are
+ *  the paid ones, without the break. */
+export function savedToastText(minutes: number | null | undefined, payRate: number, fun = false, breakMinutes = 0): string {
   if (minutes == null) return 'Shift saved';
   const eur = (minutes / 60) * payRate;
   const pay = payRate > 0 ? ` · ${formatMoney(eur)} earned` : '';
   const extra = fun && payRate > 0 ? earningsEquivalent(eur) : null;
-  return `Shift saved — ${formatDuration(minutes)}${pay}${extra ? `. ${extra}` : ''}`;
+  const less = breakMinutes > 0 ? ` after a ${minutesText(breakMinutes)} break` : '';
+  return `Shift saved — ${formatDuration(minutes)}${less}${pay}${extra ? `. ${extra}` : ''}`;
 }
 
 /** "5 hours ago" / "2 days ago" for how long an unfinished shift has sat. */
@@ -259,12 +262,15 @@ export function recoveryEndNote(
   timeIn: string,
   end: string,
   payRate: number,
+  rule: BreakRule = BREAK_RULE_DEFAULT,
 ): { text: string; tone: 'muted' | 'warning' } | null {
   const t = parseTimeInput(end);
   if (!t) return null;
   const minutes = entryMinutes(timeIn, t);
   if (minutes === 0) return { text: `Must be after the start (${timeIn})`, tone: 'warning' };
-  let text = `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m · ${formatMoney((minutes / 60) * (payRate || 0))}`;
+  const brk = autoBreak(minutes, rule);
+  const paid = minutes - brk;
+  let text = `${formatDuration(paid)}${brk ? ` after a ${minutesText(brk)} break` : ''} · ${formatMoney((paid / 60) * (payRate || 0))}`;
   if (isOvernight(timeIn, t)) text += ' (+1 day)';
   if (isLongShift(minutes)) return { text: `${text} — unusually long`, tone: 'warning' };
   return { text, tone: 'muted' };

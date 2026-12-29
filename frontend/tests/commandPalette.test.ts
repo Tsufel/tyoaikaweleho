@@ -94,7 +94,7 @@ describe('availableItems', () => {
     expect(has()).toBe(false);
     month.set({
       year: 2026, month: 11, label: '', pay_rate: 0, weeks: [], total_minutes: 480, earnings: 0,
-      entries: [{ id: 'a', date: '2026-11-02', job_shift: 'Sales', time_in: '09:00', time_out: '17:00', minutes: 480, overnight: false, display_date: '', time_out_display: '17:00', week_key: '2026-W45', note: '' }],
+      entries: [{ id: 'a', date: '2026-11-02', job_shift: 'Sales', time_in: '09:00', time_out: '17:00', minutes: 480, gross_minutes: 480, break_minutes: 0, break_auto: false, rate: null, overnight: false, display_date: '', time_out_display: '17:00', week_key: '2026-W45', note: '' }],
     });
     expect(has()).toBe(true);
     month.set(null);

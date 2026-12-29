@@ -901,8 +901,8 @@ def test_unknown_entry_keys_load(tmp_storage):
     _raw_append(_future_row())
     [e] = storage.load_month(2026, 6)
     assert (e.id, e.date, e.time_in, e.time_out) == ("f1", "2026-06-02", "09:00", "17:00")
-    assert e.extra == {"break_minutes": 30, "updated_at": "2026-06-02T17:00:00Z"}
-    assert e.note == "covered"
+    assert e.extra == {"updated_at": "2026-06-02T17:00:00Z"}
+    assert e.note == "covered" and e.break_minutes == 30 and e.break_auto is False
     assert storage.load_all_entries()[0].note == "covered"
 
 

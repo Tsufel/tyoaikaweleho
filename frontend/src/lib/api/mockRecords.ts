@@ -33,8 +33,10 @@ export function computeRecords(
   const shifts = entries
     .map((e) => ({ e, start: clock(e.time_in), end: clock(e.time_out), d: fromIsoDate(e.date) }))
     .filter((s) => s.start !== null && s.end !== null && s.d && s.e.date <= todayIso)
-    .map((s) => ({ ...s, start: s.start!, d: s.d!, mins: entryMinutes(s.e.time_in, s.e.time_out) }))
-    .filter((s) => s.mins > 0)
+    .map((s) => ({ ...s, start: s.start!, d: s.d!, gross: entryMinutes(s.e.time_in, s.e.time_out) }))
+    .filter((s) => s.gross > 0)
+    // hours are net of breaks; when a shift ended goes by the clock
+    .map((s) => ({ ...s, mins: Math.max(0, s.gross - (s.e.break_minutes ?? 0)) }))
     .sort((a, b) => (a.e.date < b.e.date ? -1 : a.e.date > b.e.date ? 1 : a.start - b.start));
 
   let longest: (typeof shifts)[number] | null = null;
@@ -48,7 +50,7 @@ export function computeRecords(
   for (const s of shifts) {
     if (!longest || s.mins > longest.mins) longest = s;
     if (!earliest || s.start < earliest.start) earliest = s;
-    const finish = s.start + s.mins;
+    const finish = s.start + s.gross;
     if (!latest || finish > latest.finish) latest = { s, finish };
     dayMin.set(s.e.date, (dayMin.get(s.e.date) ?? 0) + s.mins);
     const wk = weekKey(s.d);

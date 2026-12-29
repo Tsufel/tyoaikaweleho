@@ -3,7 +3,10 @@
   import { api } from '../../lib/api';
   import type { OcrCandidate, OcrSaveResult } from '../../lib/api/types';
   import { fly, stagger } from '../../lib/motion';
+  import { minutesText } from '../../lib/breaks';
   import { reportError } from '../../lib/stores/confirm';
+  import { settings } from '../../lib/stores/settings';
+  import { formatDuration } from '../../lib/time';
   import { tooltip } from '../../lib/ui/actions';
   import Button from '../../lib/ui/Button.svelte';
   import Combobox from '../../lib/ui/Combobox.svelte';
@@ -69,7 +72,12 @@
 
 <Modal {title} size="xl" onclose={close} closeButton class="ocr-sheet">
   <div class="intro-line">
-    <p class="muted">Review detected entries. Uncheck rows to skip; edit fields as needed.</p>
+    <p class="muted">
+      Review detected entries. Uncheck rows to skip; edit fields as needed.
+      {#if $settings.break_rule.enabled}
+        New shifts of {formatDuration($settings.break_rule.min_shift_minutes)} or more get the automatic {minutesText($settings.break_rule.deduct_minutes)} break.
+      {/if}
+    </p>
     {#if uncertain}
       <span class="pill amber"><Icon name="warning" size={13} /> {uncertain} uncertain</span>
     {/if}

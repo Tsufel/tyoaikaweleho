@@ -3,7 +3,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 from storage import WorkEntry
-from utils import entry_minutes, is_overnight, week_key
+from utils import (Pay, PayRates, as_rates, gross_minutes, is_overnight, net_minutes,
+                   week_key)
 
 
 # ── shared helpers ─────────────────────────────────────────────────────────────
@@ -21,7 +22,7 @@ def _time_fraction(hhmm: str) -> float:
 
 
 def _shift_fraction(entry: WorkEntry) -> float | None:
-    """Shift length as an Excel day fraction, or None if not finished.
+    """Paid shift length as an Excel day fraction, or None if not finished.
 
     Written as a plain value rather than a formula: openpyxl can't store a
     cached result, so viewers that don't recalculate (mail/Drive/phone
@@ -29,30 +30,65 @@ def _shift_fraction(entry: WorkEntry) -> float | None:
     """
     if not entry.time_in or not entry.time_out:
         return None
-    frac = _time_fraction(entry.time_out) - _time_fraction(entry.time_in)
-    if is_overnight(entry.time_in, entry.time_out):
-        frac += 1.0
-    return frac
+    return net_minutes(entry) / (24 * 60)
+
+
+def _break_minutes(entry: WorkEntry) -> int:
+    """The break taken off a finished shift, so end - start - break is
+    always the hours beside it."""
+    if not entry.time_in or not entry.time_out:
+        return 0
+    return gross_minutes(entry) - net_minutes(entry)
+
+
+def _day_text(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.day}.{d.month}.{d.year}"
+
+
+def _rate_changes(entries: list[WorkEntry], rates: PayRates,
+                  no_entries_day: str) -> list[tuple[str, float]]:
+    """The rates *entries* are paid at, in date order, as (since, rate).
+    One pair unless the rate changed between two of the shifts."""
+    out: list[tuple[str, float]] = []
+    for day in sorted({e.date for e in entries}) or [no_entries_day]:
+        rate = rates.on(day)
+        if not out or out[-1][1] != rate:
+            since = max((r["from"] for r in rates.rows if r["from"] <= day),
+                        default=rates.rows[0]["from"])
+            out.append((since, rate))
+    return out
+
+
+def _earned(entries: list[WorkEntry], rates: PayRates) -> float:
+    pay = Pay()
+    for e in entries:
+        if e.time_in and e.time_out:
+            pay.add(net_minutes(e), rates.on(e.date))
+    return pay.total
 
 
 # ── public entry point ─────────────────────────────────────────────────────────
 
 def export_month(entries: list[WorkEntry], year: int, month: int, save_path: str,
-                 fmt: str = "Simple", include_pay: bool = False, pay_rate: float = 20.0,
+                 fmt: str = "Simple", include_pay: bool = False,
+                 pay_rate: float | PayRates = 20.0,
                  employee_name: str = "", manager_name: str = ""):
     """Export *entries* to an Excel file at *save_path*.
 
     fmt:         "Simple" → clean minimal table (default)
                  "Full" → original elaborate EAS layout
     include_pay: when True and fmt=="Simple", append Rate + Earned rows
-    pay_rate:    hourly rate used for the earnings calculation
+    pay_rate:    hourly rate used for the earnings calculation, or the
+                 PayRates to pay each shift at its own date's rate
     employee_name, manager_name: written after EMPLOYEE: / MANAGER: on the
                  Full sheet; blank leaves the line to fill in by hand
     """
+    rates = as_rates(pay_rate)
     if fmt == "Full":
-        _export_full(entries, year, month, save_path, pay_rate, employee_name, manager_name)
+        _export_full(entries, year, month, save_path, rates, employee_name, manager_name)
     else:
-        _export_simple(entries, year, month, save_path, include_pay, pay_rate)
+        _export_simple(entries, year, month, save_path, include_pay, rates)
 
 
 # ── any date range (Simple workbook or CSV) ────────────────────────────────────
@@ -66,7 +102,8 @@ def range_label(start: date, end: date) -> str:
 
 
 def export_range(entries: list[WorkEntry], start: date, end: date, save_path: str,
-                 kind: str = "xlsx", include_pay: bool = False, pay_rate: float = 20.0):
+                 kind: str = "xlsx", include_pay: bool = False,
+                 pay_rate: float | PayRates = 20.0):
     """Export the entries dated *start*..*end* (inclusive) as a Simple
     workbook (kind 'xlsx') or a CSV (kind 'csv')."""
     lo, hi = start.isoformat(), end.isoformat()
@@ -75,40 +112,59 @@ def export_range(entries: list[WorkEntry], start: date, end: date, save_path: st
         export_csv(picked, save_path, include_pay, pay_rate)
     else:
         _export_simple(picked, start.year, start.month, save_path, include_pay,
-                       pay_rate, title=f"Hours {range_label(start, end)}")
+                       as_rates(pay_rate), title=f"Hours {range_label(start, end)}")
 
 
 def _decimal_comma(value: float) -> str:
     return f"{value:.2f}".replace(".", ",")
 
 
+def _csv_text(s: str) -> str:
+    """A note as text: Excel would run one starting with = + - @ as a formula."""
+    return "'" + s if s[:1] in ("=", "+", "-", "@") else s
+
+
 def export_csv(entries: list[WorkEntry], save_path: str, include_pay: bool = False,
-               pay_rate: float = 20.0):
+               pay_rate: float | PayRates = 20.0):
     """A CSV that Finnish Excel opens straight into columns: ';' separator,
     decimal comma, UTF-8 with a BOM and CRLF line ends. Hours are decimal
-    (7,50); a shift still in progress has no end, hours or earnings."""
+    (7,50) without the break; a shift still in progress has no end, hours
+    or earnings. Break and note columns come last, and only when some
+    shift has one."""
     import csv
+    rates = as_rates(pay_rate)
+    breaks = any(_break_minutes(e) for e in entries)
+    notes = any(e.note for e in entries)
     header = ["Date", "Shift", "Start", "End", "Hours"]
     if include_pay:
         header.append("Earnings")
+    if breaks:
+        header.append("Break (min)")
+    if notes:
+        header.append("Note")
     with open(save_path, "w", encoding="utf-8-sig", newline="") as f:
         out = csv.writer(f, delimiter=";", lineterminator="\r\n")
         out.writerow(header)
         for e in sorted(entries, key=lambda x: (x.date, x.time_in)):
             d = date.fromisoformat(e.date)
             done = bool(e.time_in and e.time_out)
-            hours = entry_minutes(e.time_in, e.time_out) / 60 if done else None
+            hours = net_minutes(e) / 60 if done else None
             row = [f"{d.day}.{d.month}.{d.year}", e.job_shift, e.time_in, e.time_out,
                    _decimal_comma(hours) if hours is not None else ""]
             if include_pay:
-                row.append(_decimal_comma(hours * pay_rate) if hours is not None else "")
+                row.append(_decimal_comma(hours * rates.on(e.date))
+                           if hours is not None else "")
+            if breaks:
+                row.append(str(_break_minutes(e) or ""))
+            if notes:
+                row.append(_csv_text(e.note))
             out.writerow(row)
 
 
 # ── Simple layout ──────────────────────────────────────────────────────────────
 
 def _export_simple(entries: list[WorkEntry], year: int, month: int,
-                   save_path: str, include_pay: bool, pay_rate: float,
+                   save_path: str, include_pay: bool, rates: PayRates,
                    title: str | None = None):
     wb = Workbook()
     wb.calculation.fullCalcOnLoad = True
@@ -142,6 +198,18 @@ def _export_simple(entries: list[WorkEntry], year: int, month: int,
     ws["E1"].font = bold
     ws["G1"] = "Week (h)"
     ws["G1"].font = bold
+    # Break and Note only when some shift has one; A-E stay where every
+    # version's import looks for them
+    breaks = any(_break_minutes(e) for e in entries)
+    notes = any(e.note for e in entries)
+    if breaks:
+        ws["F1"] = "Break"
+        ws["F1"].font = bold
+        ws.column_dimensions["F"].width = 10
+    if notes:
+        ws["I1"] = "Note"
+        ws["I1"].font = bold
+        ws.column_dimensions["I"].width = 40
     ws.freeze_panes = "A2"
     wb.properties.creator = "Työaikaweleho"
     wb.properties.title = title or f"Hours {date(year, month, 1):%B %Y}"
@@ -187,6 +255,14 @@ def _export_simple(entries: list[WorkEntry], year: int, month: int,
             ws[f"D{r}"] = "In progress"
             ws[f"D{r}"].alignment = center
 
+        if _break_minutes(entry):
+            ws[f"F{r}"] = _break_minutes(entry) / (24 * 60)
+            ws[f"F{r}"].number_format = "[H]:MM"
+            ws[f"F{r}"].alignment = center
+        if entry.note:
+            ws[f"I{r}"] = entry.note
+            ws[f"I{r}"].data_type = "s"   # never a formula
+
         # Week subtotal (a value, see _shift_fraction) on each week's last row
         nxt = sorted_entries[i + 1] if i + 1 < len(sorted_entries) else None
         if nxt is None or week_key(date.fromisoformat(nxt.date)) != week_key(d):
@@ -196,7 +272,7 @@ def _export_simple(entries: list[WorkEntry], year: int, month: int,
             week_total = 0.0
 
     if sorted_entries:
-        ws.auto_filter.ref = f"A1:E{len(sorted_entries) + 1}"
+        ws.auto_filter.ref = f"A1:{'F' if breaks else 'E'}{len(sorted_entries) + 1}"
 
     # Summary — Total label + total hours in column G
     last_data_row = len(sorted_entries) + 1  # row number of last data row
@@ -212,17 +288,20 @@ def _export_simple(entries: list[WorkEntry], year: int, month: int,
 
     # Optional pay section
     if include_pay:
-        rate_row   = total_sum_row + 2
-        earned_row = total_sum_row + 3
-
-        ws[f"G{rate_row}"] = "Rate"
-        ws[f"G{rate_row}"].font = bold
-        ws[f"H{rate_row}"] = pay_rate
-        ws[f"H{rate_row}"].number_format = "#,##0.00"
+        rate_row = total_sum_row + 2
+        changes = _rate_changes(sorted_entries, rates, date(year, month, 1).isoformat())
+        for i, (since, rate) in enumerate(changes):
+            ws[f"G{rate_row + i}"] = f"From {_day_text(since)}" if i else "Rate"
+            ws[f"G{rate_row + i}"].font = bold
+            ws[f"H{rate_row + i}"] = rate
+            ws[f"H{rate_row + i}"].number_format = "#,##0.00"
+        if len(changes) > 1:
+            ws.column_dimensions["G"].width = 17   # "From 15.12.2026"
+        earned_row = rate_row + len(changes)
 
         ws[f"G{earned_row}"] = "Earned"
         ws[f"G{earned_row}"].font = bold
-        ws[f"H{earned_row}"] = total * 24 * pay_rate
+        ws[f"H{earned_row}"] = _earned(sorted_entries, rates)
         ws[f"H{earned_row}"].number_format = '#,##0.00\\ "€"'
         ws[f"H{earned_row}"].font = Font(bold=True)
 
@@ -239,7 +318,7 @@ def _put_text(cell, text: str, font):
 
 
 def _export_full(entries: list[WorkEntry], year: int, month: int,
-                 save_path: str, pay_rate: float, employee_name: str = "",
+                 save_path: str, rates: PayRates, employee_name: str = "",
                  manager_name: str = ""):
     wb = Workbook()
     wb.calculation.fullCalcOnLoad = True
@@ -290,9 +369,14 @@ def _export_full(entries: list[WorkEntry], year: int, month: int,
     ws["E7"] = month_name; ws["E7"].font = normal_font
     ws["G7"] = "STANDARD";  ws["G7"].font = label_font
     ws["G8"] = "PAY RATE:"; ws["G8"].font = label_font
-    ws["H8"] = pay_rate
+    changes = _rate_changes(entries, rates, date(year, month, 1).isoformat())
+    ws["H8"] = changes[0][1]
     ws["H8"].font = Font(name="Arial", bold=True, size=10)
     ws["H8"].number_format = "#,##0.00"
+    if len(changes) > 1:
+        # beside it, as one text running over the empty cells to the right
+        _put_text(ws["I8"], ", ".join(f"from {_day_text(since)}: {rate:.2f}"
+                                      for since, rate in changes[1:]), normal_font)
 
     # Row 10: TOTAL label
     ws["E10"] = "TOTAL"; ws["E10"].font = label_font; ws["E10"].alignment = center
@@ -302,6 +386,10 @@ def _export_full(entries: list[WorkEntry], year: int, month: int,
     headers = {"A": "DATE", "B": "JOB / SHIFT", "C": "TIME IN",
                "D": "TIME OUT", "E": "(HOURS)",
                "F": "NOTES"}
+    # after the others, so months without breaks look as they always have
+    # and every version's import still finds its columns
+    if any(_break_minutes(e) for e in entries):
+        headers["G"] = "BREAK"
     for col, text in headers.items():
         cell = ws[f"{col}11"]
         cell.value = text; cell.font = header_font
@@ -361,7 +449,12 @@ def _export_full(entries: list[WorkEntry], year: int, month: int,
                 _put_text(ws[f"F{r}"], entry.note, normal_font)
                 ws[f"F{r}"].alignment = left
 
-            for col in "ABCDEF":
+            if _break_minutes(entry):
+                ws[f"G{r}"] = _break_minutes(entry) / (24 * 60)
+                ws[f"G{r}"].number_format = "[H]:MM"
+                ws[f"G{r}"].alignment = center; ws[f"G{r}"].font = normal_font
+
+            for col in headers:
                 ws[f"{col}{r}"].border = _thin_border()
 
             current_row += 1
@@ -388,7 +481,7 @@ def _export_full(entries: list[WorkEntry], year: int, month: int,
 
     subtotal_row = summary_start + 5
     ws[f"D{subtotal_row}"] = "SUB-TOTAL"; ws[f"D{subtotal_row}"].font = label_font
-    subtotal = total * 24 * pay_rate
+    subtotal = _earned(entries, rates)
     ws[f"E{subtotal_row}"] = subtotal
     ws[f"E{subtotal_row}"].number_format = "#,##0.00"
     ws[f"E{subtotal_row}"].font = Font(name="Arial", bold=True, size=10)

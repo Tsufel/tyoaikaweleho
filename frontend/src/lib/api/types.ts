@@ -174,6 +174,10 @@ export interface WorkEntry {
   time_out: HHMM | '';
   /** One-line note (≤ 200 chars); stored only when not blank. */
   note?: string;
+  /** Unpaid break in minutes; stored only when there is one. */
+  break_minutes?: number;
+  /** The break came from Settings → Automatic break, not typed. */
+  break_auto?: boolean;
 }
 
 /** What a saved add/edit hands back so the UI can undo it: `token` is the
@@ -205,8 +209,15 @@ export interface RoundedSave {
 export interface EntryRow extends WorkEntry {
   /** "" when the entry has none. */
   note: string;
-  /** null when time_out is empty. */
+  /** Paid minutes: the clock time without the break. null when time_out is empty. */
   minutes: number | null;
+  /** Clock time from start to end, break included. null when time_out is empty. */
+  gross_minutes: number | null;
+  /** 0 when the entry has none. */
+  break_minutes: number;
+  break_auto: boolean;
+  /** The hourly rate on the entry's date; null when the settings can't be read. */
+  rate: number | null;
   overnight: boolean;
   /** "Tue 23 Sep 2026" */
   display_date: string;
@@ -232,6 +243,27 @@ export interface EntryDraft {
   time_out: string;
   /** Absent keeps the stored note on an edit; "" clears it. */
   note?: string;
+  /** A break the user typed, in minutes (0 for none). */
+  break_minutes?: number;
+  /** true: by Settings → Automatic break. A new entry without either field
+   *  goes by it too; an edit without either keeps its break. */
+  break_auto?: boolean;
+}
+
+/** An hourly rate from a date until the next row's. */
+export interface PayRateRow {
+  from: IsoDate;
+  rate: number;
+}
+
+/** Settings → Automatic break: shifts of min_shift_minutes or more on the
+ *  clock are saved with an unpaid break of deduct_minutes. */
+export interface BreakRule {
+  enabled: boolean;
+  /** Longer than the break, at most 23 h 59 min. */
+  min_shift_minutes: number;
+  /** 1 to 240. */
+  deduct_minutes: number;
 }
 
 export type EditableField = 'time_in' | 'time_out';
@@ -250,6 +282,7 @@ export interface MonthData {
   month: number;
   /** "October 2026" */
   label: string;
+  /** Today's rate; the earnings go by each entry's own `rate`. */
   pay_rate: number;
   entries: EntryRow[];
   weeks: WeekGroup[];
@@ -378,6 +411,9 @@ export interface Settings {
   manager_name: string;
   /** Round timer shifts when they're saved (default off, nearest 30). */
   rounding: Rounding;
+  /** The rate history by date, one row or more; `pay_rate` is today's. */
+  pay_rates: PayRateRow[];
+  break_rule: BreakRule;
   ui_prefs: UiPrefs;
 }
 
@@ -397,6 +433,11 @@ export interface SettingsDraft {
   manager_name?: string;
   /** Left out = unchanged. */
   rounding?: Rounding;
+  /** The whole rate history, in date order; wins over pay_rate, which on
+   *  its own is a new rate from today. */
+  pay_rates?: PayRateRow[];
+  /** Left out = unchanged. */
+  break_rule?: BreakRule;
   ui_prefs: UiPrefs;
 }
 
@@ -471,7 +512,10 @@ export interface StatsData {
   start: IsoDate;
   end: IsoDate;
   granularity: Granularity;
+  /** Today's rate. */
   pay_rate: number;
+  /** The shifts counted here weren't all at the same rate. */
+  mixed_rates: boolean;
   /** Every bucket in range, zero-filled, chronological. */
   buckets: StatsBucket[];
   totals: { minutes: number; earnings: number; shifts: number; worked_days: number };

@@ -155,7 +155,7 @@ describe('stop (§6.1)', () => {
 
   it('saved → burst, toast and jump to the entry', async () => {
     setTimer(running);
-    const entry = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480 };
+    const entry = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480, gross_minutes: 480, break_minutes: 0, rate: 20 };
     fakeApi.timer_stop.mockResolvedValueOnce({ ok: true, status: 'saved', timer: idle, entry });
     // At emit time: burst already bumped, toast not yet shown.
     let atBlast: { burst: number; toasts: number } | null = null;
@@ -177,7 +177,7 @@ describe('stop (§6.1)', () => {
 
   it('saved with an overlap → warning toast that stays longer', async () => {
     setTimer(running);
-    const entry = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480 };
+    const entry = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480, gross_minutes: 480, break_minutes: 0, rate: 20 };
     fakeApi.timer_stop.mockResolvedValueOnce({
       ok: true,
       status: 'saved',
@@ -195,8 +195,8 @@ describe('stop (§6.1)', () => {
 
   it('saved rounded → says from what, offers Keep exact for 10 s', async () => {
     setTimer(running);
-    const entry = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480 };
-    const before = { ...entry, time_in: '09:07', time_out: '16:41', minutes: 454 };
+    const entry = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480, gross_minutes: 480, break_minutes: 0, rate: 20 };
+    const before = { ...entry, time_in: '09:07', time_out: '16:41', minutes: 454, gross_minutes: 454 };
     fakeApi.timer_stop.mockResolvedValueOnce({ ok: true, status: 'saved', timer: idle, entry, rounded: { before, token: 'tok' } });
     await actions.stopShift('button');
     const t = get(toasts).at(-1)!;
@@ -213,8 +213,8 @@ describe('stop (§6.1)', () => {
 
   it('saved rounded with an overlap → one warning toast with both notes', async () => {
     setTimer(running);
-    const entry = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480 };
-    const before = { ...entry, time_in: '09:07', time_out: '16:41', minutes: 454 };
+    const entry = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480, gross_minutes: 480, break_minutes: 0, rate: 20 };
+    const before = { ...entry, time_in: '09:07', time_out: '16:41', minutes: 454, gross_minutes: 454 };
     fakeApi.timer_stop.mockResolvedValueOnce({
       ok: true, status: 'saved', timer: idle, entry, rounded: { before, token: 'tok' },
       overlap_warning: 'This shift overlaps another entry:\n• Sales on Thu 29 Oct, 08:00–10:00',
@@ -227,7 +227,7 @@ describe('stop (§6.1)', () => {
 
   it('Keep exact after the shift changed or went → says so, changes nothing', async () => {
     const { keepExact } = await import('../src/lib/stores/keepExact');
-    const before = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:07', time_out: '16:41', minutes: 454 };
+    const before = { id: 'e1', date: '2026-10-29', job_shift: 'Support', time_in: '09:07', time_out: '16:41', minutes: 454, gross_minutes: 454 };
     spies.showEntry.mockClear();
     fakeApi.revert_entry.mockResolvedValueOnce({ ok: false, status: 'error', error: { code: 'stale', message: '' } });
     await keepExact({ before, token: 'tok' });
@@ -265,7 +265,7 @@ describe('stop (§6.1)', () => {
 });
 
 describe('stop at / adjust (§6.3a)', () => {
-  const entry = { id: 'e2', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480 };
+  const entry = { id: 'e2', date: '2026-10-29', job_shift: 'Support', time_in: '09:00', time_out: '17:00', minutes: 480, gross_minutes: 480, break_minutes: 0, rate: 20 };
 
   it('stop at saves like STOP, with the pay in the toast', async () => {
     setTimer(running);

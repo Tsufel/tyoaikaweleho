@@ -2,6 +2,8 @@ import { get, writable } from 'svelte/store';
 import { api } from '../api/bridge';
 import { onEvent } from '../api/events';
 import type { DlcStatus, Settings, UiPrefs } from '../api/types';
+import { BREAK_RULE_DEFAULT } from '../breaks';
+import { PAY_RATES_START } from '../pay';
 import { toast } from './toasts';
 
 export const DEFAULT_UI_PREFS: UiPrefs = {
@@ -29,6 +31,8 @@ export const DEFAULT_SETTINGS: Settings = {
   employee_name: '',
   manager_name: '',
   rounding: { enabled: false, mode: 'nearest', step: 30 },
+  pay_rates: [{ from: PAY_RATES_START, rate: 20 }],
+  break_rule: { ...BREAK_RULE_DEFAULT },
   ui_prefs: { ...DEFAULT_UI_PREFS },
 };
 

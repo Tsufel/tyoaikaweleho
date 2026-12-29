@@ -270,7 +270,11 @@ export function defaultEntryDate(view: { year: number; month: number }, today: D
 }
 
 /** Live duration line of the add/edit modal (EditEntryDialog._update_duration). */
-export function durationNote(timeIn: string, timeOut: string): { text: string; tone: 'muted' | 'warning' } {
+export function durationNote(
+  timeIn: string,
+  timeOut: string,
+  breakMinutes = 0,
+): { text: string; tone: 'muted' | 'warning' } {
   const tIn = parseTimeInput(timeIn);
   const outRaw = timeOut.trim();
   const tOut = outRaw ? parseTimeInput(outRaw) : '';
@@ -279,6 +283,7 @@ export function durationNote(timeIn: string, timeOut: string): { text: string; t
   const minutes = entryMinutes(tIn, tOut);
   let text = `Duration: ${formatDuration(minutes)}`;
   if (isOvernight(tIn, tOut)) text += '  (+1 day)';
+  if (breakMinutes > 0 && breakMinutes < minutes) text += ` · ${formatDuration(minutes - breakMinutes)} paid`;
   if (isLongShift(minutes)) return { text: text + '  — unusually long', tone: 'warning' };
   return { text, tone: 'muted' };
 }

@@ -105,11 +105,12 @@ async function afterStop(r: StopResult): Promise<StopResult> {
   if (r.status === 'saved') {
     savedEntry.set(r.entry ?? null);
     burst.update((n) => n + 1);
-    emitFx({ kind: 'blast', minutes: r.entry?.minutes ?? null });
+    emitFx({ kind: 'blast', minutes: r.entry?.gross_minutes ?? null });
     if (r.entry) {
-      const mins = r.entry.minutes;
-      if (r.overlap_warning) savedShiftToast(savedToastText(mins, 0), r.rounded, 'warning', 12000, r.overlap_warning);
-      else savedShiftToast(savedToastText(mins, r.timer?.pay_rate ?? 0, get(lulz)), r.rounded, 'success', 4000);
+      const { minutes: mins, break_minutes: brk } = r.entry;
+      const rate = r.entry.rate ?? r.timer?.pay_rate ?? 0;
+      if (r.overlap_warning) savedShiftToast(savedToastText(mins, 0, false, brk), r.rounded, 'warning', 12000, r.overlap_warning);
+      else savedShiftToast(savedToastText(mins, rate, get(lulz), brk), r.rounded, 'success', 4000);
       await showEntry(r.entry);
     }
   } else if (r.status === 'discarded') {

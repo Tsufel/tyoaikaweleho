@@ -9,6 +9,8 @@
 // &pet=familiar|wizard turns the Timer card pet on; &nopethint hides the
 // one-time pet offer shown while it is off.
 // &round turns Settings → Round shift times on (nearest 30 min).
+// &breaks turns Settings → Automatic break on (30 min from 6 h).
+// &raise makes the pay rate go up on the first of this month.
 // &certfail makes update checks and installs fail as on a PC missing GitHub's root.
 // window.__welehoMock exposes the same switches at runtime.
 
@@ -30,6 +32,7 @@ import type {
   Granularity,
   MonthData,
   OcrRow,
+  PayRateRow,
   Recovery,
   RoundedSave,
   Settings,
@@ -67,6 +70,8 @@ import { ACHIEVEMENT_IDS, evaluateAchievements, petStats, withSeen } from './moc
 import { computeRecords } from './mockRecords';
 import { ZOOM_LEVELS } from '../zoom';
 import { roundShift, ROUND_MODES, ROUND_STEPS } from '../rounding';
+import { breakByRule, breakRuleError } from '../breaks';
+import { earningsOf, PAY_RATES_MAX, PAY_RATES_START, rateOn, withRateFrom } from '../pay';
 
 /** storage.PET_SKINS */
 const PET_SKIN_IDS: readonly PetSkinId[] = ['classic', 'cosmic', 'neon', 'gilded', 'legend'];
@@ -177,6 +182,10 @@ function overlapsOf(e: WorkEntry, others: WorkEntry[]): WorkEntry[] {
   });
 }
 
+/** utils.net_minutes: the clock time without the break. */
+const netMinutes = (e: WorkEntry) => Math.max(0, entryMinutes(e.time_in, e.time_out) - (e.break_minutes ?? 0));
+
+/** results.entry_row, without the rate */
 function toRow(e: WorkEntry): EntryRow {
   const d = fromIsoDate(e.date) ?? new Date();
   const has = !!e.time_out;
@@ -184,7 +193,11 @@ function toRow(e: WorkEntry): EntryRow {
   return {
     ...e,
     note: e.note ?? '',
-    minutes: has ? entryMinutes(e.time_in, e.time_out) : null,
+    minutes: has ? netMinutes(e) : null,
+    gross_minutes: has ? entryMinutes(e.time_in, e.time_out) : null,
+    break_minutes: e.break_minutes ?? 0,
+    break_auto: !!e.break_auto,
+    rate: null,
     overnight,
     display_date: strftime(d, '%a %d %b %Y'),
     time_out_display: overnight ? `${e.time_out} +1` : e.time_out,
@@ -193,7 +206,39 @@ function toRow(e: WorkEntry): EntryRow {
 }
 
 /** controller._fingerprint: the undo / delete token of an entry. */
-const fingerprint = (e: WorkEntry) => [e.id, e.date, e.job_shift, e.time_in, e.time_out, e.note ?? ''].join('|');
+const fingerprint = (e: WorkEntry) =>
+  [e.id, e.date, e.job_shift, e.time_in, e.time_out, e.note ?? '', e.break_minutes ?? 0, !!e.break_auto].join('|');
+
+/** WorkEntry.to_dict: the break is stored only when there is one. */
+function withBreak(e: WorkEntry, b: { break_minutes: number; break_auto: boolean }): WorkEntry {
+  const { break_minutes: _m, break_auto: _a, ...rest } = e;
+  return {
+    ...rest,
+    ...(b.break_minutes ? { break_minutes: b.break_minutes } : {}),
+    ...(b.break_auto ? { break_auto: true } : {}),
+  };
+}
+const breakOf = (e: WorkEntry) => ({ break_minutes: e.break_minutes ?? 0, break_auto: !!e.break_auto });
+
+/** storage._pay_rates_error */
+function validRates(rows: unknown): rows is PayRateRow[] {
+  return (
+    Array.isArray(rows) &&
+    rows.length >= 1 &&
+    rows.length <= PAY_RATES_MAX &&
+    rows.every(
+      (r, i) =>
+        !!r &&
+        typeof r === 'object' &&
+        Object.keys(r).sort().join() === 'from,rate' &&
+        typeof r.from === 'string' &&
+        !!fromIsoDate(r.from) &&
+        Number.isFinite(r.rate) &&
+        r.rate > 0 &&
+        (i === 0 || rows[i - 1].from < r.from),
+    )
+  );
+}
 
 /** storage.clean_note: one line, trimmed; null when too long. */
 function cleanNote(v: string): string | null {
@@ -262,6 +307,12 @@ export function createMockApi(): Api {
     employee_name: '',
     manager_name: '',
     rounding: { enabled: q.has('round'), mode: 'nearest', step: 30 },
+    // ?raise: a raise from the first of this month
+    pay_rates: [
+      { from: PAY_RATES_START, rate: q.has('raise') ? 18.5 : 20 },
+      ...(q.has('raise') ? [{ from: toIsoDate(new Date(today.getFullYear(), today.getMonth(), 1)), rate: 20 }] : []),
+    ],
+    break_rule: { enabled: q.has('breaks'), min_shift_minutes: 360, deduct_minutes: 30 },
     ui_prefs: {
       lulz: q.has('lulz'),
       reduce_effects: false,
@@ -317,6 +368,10 @@ export function createMockApi(): Api {
     setTimeout(() => emitEvent('update:available', { version: '2.1.0', current: VERSION }), 2500);
   }
 
+  const todaysRate = () => rateOn(settings.pay_rates, toIsoDate(new Date()));
+  /** toRow with the rate of the entry's date, as the controller sends it. */
+  const ratedRow = (e: WorkEntry): EntryRow => ({ ...toRow(e), rate: rateOn(settings.pay_rates, e.date) });
+
   function timerState(): TimerState {
     return {
       running: !!session,
@@ -325,7 +380,8 @@ export function createMockApi(): Api {
       job_shift: session ? session.job : settings.default_job_shift,
       default_job_shift: settings.default_job_shift,
       default_start_time: settings.default_start_time,
-      pay_rate: settings.pay_rate,
+      // a running shift earns the rate of the day it started
+      pay_rate: session ? rateOn(settings.pay_rates, toIsoDate(session.start)) : todaysRate(),
       recovery_pending: !!recoverySession,
     };
   }
@@ -352,7 +408,7 @@ export function createMockApi(): Api {
     if (i >= 0) entries[i] = e;
     else entries.push(e);
     entries.sort(sortEntries);
-    return toRow(e);
+    return ratedRow(e);
   }
   const saveFailMsg = (what = 'data.json') =>
     `[Errno 13] Permission denied: '${what}' (mock: save failures are switched on)`;
@@ -364,7 +420,7 @@ export function createMockApi(): Api {
       .sort(sortEntries)
       .map((e) => {
         const hits = overlapsOf(e, entries).map(({ id, date, job_shift, time_in, time_out }) => ({ id, date, job_shift, time_in, time_out }));
-        return { ...toRow(e), overlap: hits.length > 0, overlap_with: hits };
+        return { ...ratedRow(e), overlap: hits.length > 0, overlap_with: hits };
       });
     const weeks = new Map<string, { iso_year: number; week: number; ids: string[]; minutes: number }>();
     for (const r of rows) {
@@ -375,18 +431,18 @@ export function createMockApi(): Api {
       weeks.set(r.week_key, g);
     }
     const total = rows.reduce((s, r) => s + (r.minutes ?? 0), 0);
-    const pay = (min: number) => Math.round((min / 60) * settings.pay_rate * 100) / 100;
+    const pay = (of: EntryRow[]) => earningsOf(of.map((r) => ({ minutes: r.minutes ?? 0, rate: r.rate ?? 0 })));
     return {
       year,
       month: m,
       label: monthLabel(year, m),
-      pay_rate: settings.pay_rate,
+      pay_rate: todaysRate(),
       entries: rows,
       weeks: [...weeks.entries()]
         .sort((a, b) => a[1].iso_year - b[1].iso_year || a[1].week - b[1].week)
-        .map(([key, g]) => ({ key, iso_year: g.iso_year, week: g.week, entry_ids: g.ids, minutes: g.minutes, earnings: pay(g.minutes) })),
+        .map(([key, g]) => ({ key, iso_year: g.iso_year, week: g.week, entry_ids: g.ids, minutes: g.minutes, earnings: pay(rows.filter((r) => r.week_key === key)) })),
       total_minutes: total,
-      earnings: pay(total),
+      earnings: pay(rows),
       holidays: holidaysInMonth(year, m),
     };
   }
@@ -547,9 +603,36 @@ export function createMockApi(): Api {
   function timerEntry(entry: WorkEntry): { entry: WorkEntry; rounded?: RoundedSave } {
     const r = settings.rounding;
     const out = r.enabled ? roundShift(entry.time_in, entry.time_out, r.mode, r.step) : null;
-    if (!out) return { entry };
-    const next = { ...entry, time_in: out[0], time_out: out[1] };
-    return { entry: next, rounded: { before: { ...entry }, token: fingerprint(next) } };
+    if (!out) return { entry: ruled(entry) };
+    // the automatic break goes by the times it's saved with
+    const next = ruled({ ...entry, time_in: out[0], time_out: out[1] });
+    return { entry: next, rounded: { before: ruled(entry), token: fingerprint(next) } };
+  }
+
+  /** utils.apply_break_rule */
+  const ruled = (e: WorkEntry): WorkEntry =>
+    withBreak(e, breakByRule(entryMinutes(e.time_in, e.time_out), settings.break_rule, breakOf(e)));
+
+  /** controller._settle_break: the entry with its break after an edit of
+   *  `stored` (undefined: it's new), or why its typed break can't stay. */
+  function settleBreak(e: WorkEntry, stored: WorkEntry | undefined): { entry: WorkEntry; problem?: string } {
+    if (stored && e.time_in === stored.time_in && e.time_out === stored.time_out) return { entry: e };
+    const gross = entryMinutes(e.time_in, e.time_out);
+    if (!stored || e.break_auto || entryMinutes(stored.time_in, stored.time_out) <= 0) return { entry: ruled(e) };
+    const b = e.break_minutes ?? 0;
+    if (gross <= 0) return { entry: withBreak(e, { break_minutes: 0, break_auto: false }) };
+    if (b >= gross) {
+      return { entry: e, problem: `The ${b} min break doesn't fit in a ${formatDuration(gross)} shift. Shorten the break first.` };
+    }
+    return { entry: e };
+  }
+
+  /** controller._typed_break */
+  function typedBreakProblem(b: unknown, gross: number): string | null {
+    if (typeof b !== 'number' || !Number.isInteger(b) || b < 0) return 'Break must be whole minutes (e.g. 30).';
+    if (b && gross <= 0) return 'Add an end time to save a break.';
+    if (b && b >= gross) return 'The break must be shorter than the shift.';
+    return null;
   }
 
   /** New overlaps only: ones the stored version already had aren't asked again. */
@@ -976,7 +1059,7 @@ ${saveFailMsg()}`, { timer: timerState() });
     },
     async get_entry(id) {
       const e = entries.find((x) => x.id === id);
-      return e ? okR('ok', { entry: toRow(e) }) : err('not_found', 'That shift no longer exists.');
+      return e ? okR('ok', { entry: ratedRow(e) }) : err('not_found', 'That shift no longer exists.');
     },
     async save_entry(draft, confirm) {
       await latency();
@@ -991,12 +1074,16 @@ ${saveFailMsg()}`, { timer: timerState() });
       const stored = entries.find((x) => x.id === draft.id);
       const note = cleanNote(draft.note ?? stored?.note ?? '');
       if (note === null) return invalid('note', 'Notes can be at most 200 characters.');
+      const byRule = draft.break_auto === true;
+      const typed = !byRule && draft.break_minutes !== undefined && draft.break_minutes !== null;
+      const typedProblem = typed ? typedBreakProblem(draft.break_minutes, entryMinutes(tIn, tOut)) : null;
+      if (typedProblem) return invalid('break_minutes', typedProblem);
       if (tOut && entryMinutes(tIn, tOut) > LONG_SHIFT_MINUTES) {
         const a = answerFor(confirm, 'long_entry');
         if (!a) return needs(longEntryConfirm(tIn, tOut));
         if (a.choice !== 'save') return okR('cancelled');
       }
-      const e: WorkEntry = {
+      let e: WorkEntry = {
         id: draft.id ?? `m${++nextId}`,
         date,
         job_shift: draft.job_shift.trim(),
@@ -1004,6 +1091,14 @@ ${saveFailMsg()}`, { timer: timerState() });
         time_out: tOut,
         ...(note ? { note } : {}),
       };
+      if (stored) e = withBreak(e, breakOf(stored));
+      if (typed) e = withBreak(e, { break_minutes: draft.break_minutes!, break_auto: false });
+      else if (byRule) e = ruled(e);
+      else {
+        const settled = settleBreak(e, stored);
+        if (settled.problem) return invalid('break_minutes', settled.problem);
+        e = settled.entry;
+      }
       const ov = answerFor(confirm, 'overlap');
       if (!ov) {
         const hits = newOverlaps(e, stored);
@@ -1024,7 +1119,9 @@ ${saveFailMsg()}`, { timer: timerState() });
         return invalid(field, field === 'time_in' ? 'Time In must be a valid time (e.g. 09:30).' : 'Time Out must be a valid time (e.g. 17:00).');
       }
       if (parsed === e[field]) return okR('ok', { unchanged: true });
-      const next = { ...e, [field]: parsed };
+      const settled = settleBreak({ ...e, [field]: parsed }, e);
+      if (settled.problem) return invalid('break_minutes', settled.problem);
+      const next = settled.entry;
       if (next.time_out && entryMinutes(next.time_in, next.time_out) > LONG_SHIFT_MINUTES) {
         const a = answerFor(confirm, 'long_entry');
         if (!a) return needs(longEntryConfirm(next.time_in, next.time_out));
@@ -1096,8 +1193,19 @@ ${saveFailMsg()}`, { timer: timerState() });
       await latency();
       const start = parseTimeInput(draft.default_start_time);
       if (!start) return invalid('default_start_time', 'Default start time must be a valid time (e.g. 09:30).');
-      const rate = parsePayRate(draft.pay_rate);
-      if (rate === null) return invalid('pay_rate', 'Pay rate must be a positive number (e.g. 20 or 20,50).');
+      // the whole rate history, or one new rate from today
+      let rates = settings.pay_rates;
+      if (draft.pay_rates !== undefined) {
+        if (!validRates(draft.pay_rates)) {
+          return invalid('pay_rates', 'Give each pay rate a date of its own and a positive number (e.g. 20 or 20,50).');
+        }
+        rates = draft.pay_rates.map((r) => ({ ...r }));
+      } else {
+        const rate = parsePayRate(draft.pay_rate);
+        if (rate === null) return invalid('pay_rate', 'Pay rate must be a positive number (e.g. 20 or 20,50).');
+        if (rate !== todaysRate()) rates = withRateFrom(rates, toIsoDate(new Date()), rate);
+      }
+      const rate = rateOn(rates, toIsoDate(new Date()));
       const th = draft.ui_prefs.target_hours;
       if (!(th >= 1 && th <= 24)) return invalid('target_hours', 'Daily target must be between 1 and 24 hours.');
       // like storage._sheet_name_error; left out = unchanged
@@ -1127,6 +1235,10 @@ ${saveFailMsg()}`, { timer: timerState() });
       ) {
         return invalid('rounding', 'Rounding must be up, down or to the nearest 15, 30 or 60 minutes.');
       }
+      if (draft.break_rule !== undefined) {
+        const problem = breakRuleError(draft.break_rule);
+        if (problem) return invalid('break_rule', problem);
+      }
       if (controls.failSave) return err('save_failed', `Settings could not be written: ${saveFailMsg()}`);
       const job = draft.default_job_shift.trim();
       if (job && !shifts.some((s) => s.toLowerCase() === job.toLowerCase())) shifts = [...shifts, job];
@@ -1142,6 +1254,8 @@ ${saveFailMsg()}`, { timer: timerState() });
         export_include_names: draft.export_include_names ?? settings.export_include_names,
         ...names,
         rounding: rd ? { ...rd } : settings.rounding,
+        pay_rates: rates,
+        break_rule: draft.break_rule ? { ...draft.break_rule } : settings.break_rule,
         ui_prefs: { ...draft.ui_prefs },
       };
       emitEvent('timer:changed', timerState());
@@ -1276,8 +1390,11 @@ ${saveFailMsg()}`, { timer: timerState() });
       }
       const buckets = statsBuckets(start, end, granularity);
       const byKey = new Map(buckets.map((b) => [b.key, b]));
-      const rate = settings.pay_rate;
-      const pay = (min: number) => Math.round((min / 60) * rate * 100) / 100;
+      type Part = { minutes: number; rate: number };
+      const all: Part[] = [];
+      const bucketParts = new Map<string, Part[]>();
+      const shiftParts = new Map<string, Part[]>();
+      const put = (m: Map<string, Part[]>, k: string, p: Part) => m.set(k, [...(m.get(k) ?? []), p]);
       const byShift = new Map<string, { minutes: number; shifts: number }>();
       const days = new Set<string>();
       let open = 0;
@@ -1291,39 +1408,45 @@ ${saveFailMsg()}`, { timer: timerState() });
           continue;
         }
         const d = fromIsoDate(e.date)!;
-        const min = entryMinutes(e.time_in, e.time_out);
-        if (min <= 0) continue; // zero-length: not a shift (stats.summarize)
+        if (entryMinutes(e.time_in, e.time_out) <= 0) continue; // zero-length: not a shift (stats.summarize)
+        const min = netMinutes(e);
+        const part = { minutes: min, rate: rateOn(settings.pay_rates, e.date) };
+        all.push(part);
+        put(shiftParts, e.job_shift, part);
         const key =
           granularity === 'day' ? e.date : granularity === 'week' ? weekKey(d) : e.date.slice(0, 7);
         const b = byKey.get(key);
         if (b) {
           b.minutes += min;
           b.shifts += 1;
+          put(bucketParts, key, part);
         }
         const s = byShift.get(e.job_shift) ?? { minutes: 0, shifts: 0 };
         s.minutes += min;
         s.shifts += 1;
         byShift.set(e.job_shift, s);
-        if (min > 0) days.add(e.date);
+        days.add(e.date);
         totalMin += min;
         totalShifts += 1;
-        if (!longest || min > longest.minutes) longest = { entry: toRow(e), minutes: min };
+        if (!longest || min > longest.minutes) longest = { entry: ratedRow(e), minutes: min };
       }
-      for (const b of buckets) b.earnings = pay(b.minutes);
+      for (const b of buckets) b.earnings = earningsOf(bucketParts.get(b.key) ?? []);
+      const earned = earningsOf(all);
       const worked = days.size;
       return okR('ok', {
         data: {
           start: startIso,
           end: endIso,
           granularity,
-          pay_rate: rate,
+          pay_rate: todaysRate(),
+          mixed_rates: new Set(all.map((p) => p.rate)).size > 1,
           buckets,
-          totals: { minutes: totalMin, earnings: pay(totalMin), shifts: totalShifts, worked_days: worked },
+          totals: { minutes: totalMin, earnings: earned, shifts: totalShifts, worked_days: worked },
           by_shift: [...byShift.entries()]
-            .map(([job_shift, s]) => ({ job_shift, minutes: s.minutes, earnings: pay(s.minutes), shifts: s.shifts }))
+            .map(([job_shift, s]) => ({ job_shift, minutes: s.minutes, earnings: earningsOf(shiftParts.get(job_shift) ?? []), shifts: s.shifts }))
             .sort((a, b) => b.minutes - a.minutes),
           avg_per_worked_day: worked
-            ? { minutes: Math.round(totalMin / worked), earnings: pay(totalMin / worked) }
+            ? { minutes: Math.round(totalMin / worked), earnings: Math.round((earned / worked) * 100) / 100 }
             : { minutes: 0, earnings: 0 },
           longest,
           open_entries: open,
@@ -1340,7 +1463,7 @@ ${saveFailMsg()}`, { timer: timerState() });
     // ── achievements ──
     async get_achievements() {
       await latency();
-      const items = evaluateAchievements(entries, settings.ui_prefs.target_hours, settings.pay_rate, new Date());
+      const items = evaluateAchievements(entries, settings.ui_prefs.target_hours, settings.pay_rates, new Date());
       const known = achievementsSeen ?? {};
       return okR('ok', {
         items: withSeen(items, known),
@@ -1354,7 +1477,7 @@ ${saveFailMsg()}`, { timer: timerState() });
         return invalid('ids', 'Unknown achievement.');
       }
       if (controls.failSave) return err('save_failed', `Achievements could not be saved: ${saveFailMsg()}`);
-      const items = evaluateAchievements(entries, settings.ui_prefs.target_hours, settings.pay_rate, new Date());
+      const items = evaluateAchievements(entries, settings.ui_prefs.target_hours, settings.pay_rates, new Date());
       const seen = { ...(achievementsSeen ?? {}) };
       for (const i of items) {
         if (i.met_on && ids.includes(i.id) && !(i.id in seen)) seen[i.id] = i.met_on;

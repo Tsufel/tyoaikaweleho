@@ -4,11 +4,14 @@ from datetime import datetime, date, time as dt_time, timedelta
 from openpyxl import load_workbook
 
 import storage
-from utils import parse_date_input, parse_time_input
+from utils import (apply_break_rule, entry_minutes, gross_minutes, parse_date_input,
+                   parse_time_input)
 
 # The Full (EAS) export writes column A as text in this format
 _EXPORT_DATE_FORMAT = "%a %d %b %Y"
 _HAS_YEAR = re.compile(r"\d{4}")
+# "30", "30 min", "0,5" or "0,5 h" in a Break cell
+_BREAK_TEXT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(min|h)?\.?")
 
 
 def _shift_name(raw) -> str:
@@ -97,12 +100,57 @@ def _detect_format(ws) -> str:
     return "eas"
 
 
+# heading → the unit of its plain numbers, None when only the number itself
+# can tell. The CSV export writes "Break (min)".
+_BREAK_HEADINGS = {"break": None, "tauko": None, "break (min)": "min"}
+
+
+def _break_column(ws, first: int) -> tuple[int, str | None] | None:
+    """The index and unit of a column headed Break (both exports write one
+    when a shift has a break), at *first* or later, above the first dated row."""
+    for row in ws.iter_rows(min_row=1, values_only=True):
+        if row and _normalise_date(row[0]) is not None:
+            return None
+        for i, cell in enumerate(row[first:], first):
+            heading = cell.strip().lower() if isinstance(cell, str) else None
+            if heading in _BREAK_HEADINGS:
+                return i, _BREAK_HEADINGS[heading]
+    return None
+
+
+def _break_minutes(val, unit: str | None = None) -> int:
+    """A Break cell in minutes: a length of time (0:30), a number of *unit*,
+    or a bare number. That is hours below 5 (0,5 or 1) and whole minutes from
+    there on. 0 when it's blank or none of those."""
+    if isinstance(val, str):
+        m = _BREAK_TEXT.fullmatch(val.strip().lower())
+        if m:
+            val, unit = float(m[1].replace(",", ".")), m[2] or unit
+    if isinstance(val, bool):
+        return 0
+    if isinstance(val, (int, float)):
+        if val <= 0:
+            return 0
+        if unit is None and val < 0.1:
+            # 2 h 24 min of a day, 6 min of an hour: a time cell that lost
+            # its format, so a fraction of a day
+            return round(val * 24 * 60)
+        if unit == "h" or (unit is None and val < 5):
+            return round(val * 60)
+        return int(val) if float(val).is_integer() else 0
+    t = _normalise_time(val)
+    return entry_minutes("00:00", t) if t else 0
+
+
 def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
     """Parse a timesheet Excel file and insert entries into storage.
 
     Handles two formats automatically:
     - EAS format:    date | job_shift | time_in | time_out
     - Simple format: date | time_in   | time_out | (anything)
+
+    A break comes from the sheet's Break column when it has one, otherwise
+    from Settings → Automatic break.
 
     Returns (imported_count, skipped_count).
     Skips duplicates (same date + time_in already in storage).
@@ -120,6 +168,7 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
     existing_keys = {(e.date, e.time_in) for e in existing}
     # rows with no shift column (Simple) or an empty one (EAS)
     default_js = storage.get_default_job_shift()
+    rule = storage.get_break_rule()
 
     new_entries: list[storage.WorkEntry] = []
     skipped = 0
@@ -128,6 +177,7 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
 
     for ws in wb.worksheets:
         fmt = _detect_format(ws)
+        break_col = _break_column(ws, 3 if fmt == "simple" else 4)
         last_date_str: str | None = None
 
         for row in ws.iter_rows(min_row=1, values_only=True):
@@ -174,6 +224,13 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
                 time_in=time_in,
                 time_out=time_out or "",
             )
+            if break_col is None:
+                apply_break_rule(entry, rule)
+            else:
+                col, unit = break_col
+                brk = _break_minutes(row[col], unit) if len(row) > col else 0
+                if brk < gross_minutes(entry):
+                    entry.break_minutes = brk
             new_entries.append(entry)
             existing_keys.add(key)
 

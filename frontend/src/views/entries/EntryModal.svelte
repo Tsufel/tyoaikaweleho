@@ -1,11 +1,13 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api, runFlow } from '../../lib/api';
+  import { autoBreak, minutesText, parseBreak, untypedBreak } from '../../lib/breaks';
   import type { EntryDraft, EntryRow } from '../../lib/api/types';
   import { fade } from '../../lib/motion';
   import { askYesNo, reportError } from '../../lib/stores/confirm';
   import { viewMonth } from '../../lib/stores/entries';
   import { settings, shifts } from '../../lib/stores/settings';
-  import { durationNote, parseDateInput } from '../../lib/time';
+  import { durationNote, entryMinutes, parseDateInput, parseTimeInput } from '../../lib/time';
   import Button from '../../lib/ui/Button.svelte';
   import CalendarPopover from '../../lib/ui/CalendarPopover.svelte';
   import Combobox from '../../lib/ui/Combobox.svelte';
@@ -31,7 +33,7 @@
     onclose: (saved: SavedEntry | null) => void;
   } = $props();
 
-  type FieldName = 'date' | 'job_shift' | 'time_in' | 'time_out' | 'note';
+  type FieldName = 'date' | 'job_shift' | 'time_in' | 'time_out' | 'break_minutes' | 'note';
 
   function initial(): EntryDraft {
     if (entry) {
@@ -61,18 +63,56 @@
   let timeIn = $state(init.time_in);
   let timeOut = $state(init.time_out);
   let noteText = $state(init.note ?? '');
+
+  // ── Break: worked out from the times until the user types one ──
+  const startBreak = untrack(() => template?.break_minutes ?? 0);
+  let breakBy = $state<'times' | 'typed' | 'rule'>(startBreak ? 'typed' : 'times');
+  let breakText = $state(String(startBreak || ''));
+  let breakTouched = $state(false);
+  const gross = $derived.by(() => {
+    const [a, b] = [parseTimeInput(timeIn), parseTimeInput(timeOut)];
+    return a && b ? entryMinutes(a, b) : 0;
+  });
+  const sameTimes = $derived(parseTimeInput(timeIn) === init.time_in && (parseTimeInput(timeOut) ?? '') === init.time_out);
+  const ruleBreak = $derived(autoBreak(gross, $settings.break_rule));
+  const untyped = $derived(untypedBreak(entry, !sameTimes, gross, $settings.break_rule));
+  const breakMinutes = $derived(breakBy === 'typed' ? parseBreak(breakText) : breakBy === 'rule' ? ruleBreak : untyped);
+  const breakShown = $derived(breakBy === 'typed' ? breakText : String(breakMinutes));
+
+  /** What the draft says about the break: nothing when it's the one the
+   *  save works out by itself. */
+  function breakDraft(): Pick<EntryDraft, 'break_minutes' | 'break_auto'> {
+    if (breakBy === 'rule') return { break_auto: true };
+    return breakBy === 'typed' && breakMinutes !== untyped ? { break_minutes: breakMinutes } : {};
+  }
+
+  function typeBreak(v: string) {
+    breakText = v;
+    breakBy = 'typed';
+    breakTouched = true;
+    clear('break_minutes');
+  }
+
+  function useRule() {
+    breakBy = 'rule';
+    breakTouched = true;
+    clear('break_minutes');
+    els.break_minutes?.focus();
+  }
   let errors = $state<Partial<Record<FieldName, string>>>({});
   let saveError = $state<string | null>(null);
   let saving = $state(false);
 
   const current = (): EntryDraft => ({ date, job_shift: job, time_in: timeIn, time_out: timeOut, note: noteText });
+  const breakChanged = () => breakTouched && (!!template || Object.keys(breakDraft()).length > 0);
+  const changed = () => draftChanged(init, current()) || breakChanged();
   let asking = false;
 
   /** Esc / × / Cancel; ignored while a save is in flight. Typed changes
    *  are only thrown away after a yes. */
   async function dismiss() {
     if (saving || asking) return;
-    if (draftChanged(init, current())) {
+    if (changed()) {
       asking = true;
       try {
         const discard = await askYesNo('Discard changes?', 'What you typed in this shift will be lost.', {
@@ -93,7 +133,7 @@
   let calBtn = $state<HTMLButtonElement>();
   const els: Partial<Record<FieldName, HTMLInputElement>> = $state({});
 
-  const note = $derived(durationNote(timeIn, timeOut));
+  const note = $derived(durationNote(timeIn, timeOut, breakMinutes));
   const dateIso = $derived(parseDateInput(date));
   const hint = $derived(dateHint(dateIso, new Date(), $viewMonth));
 
@@ -101,17 +141,27 @@
     if (errors[f]) errors = { ...errors, [f]: undefined };
   }
 
+  function showError(f: FieldName, message: string) {
+    errors = { [f]: message };
+    els[f]?.focus();
+    els[f]?.select();
+  }
+
   async function save(e?: Event) {
     e?.preventDefault();
     if (saving) return;
     // an unchanged edit needs no write (and no backup rotation)
-    if (entry && !draftChanged(init, current())) {
+    if (entry && !changed()) {
       onclose({ entry, undo: null });
+      return;
+    }
+    if (Number.isNaN(breakMinutes)) {
+      showError('break_minutes', 'Break must be whole minutes (e.g. 30).');
       return;
     }
     saving = true;
     saveError = null;
-    const draft: EntryDraft = { date, job_shift: job.trim(), time_in: timeIn, time_out: timeOut, note: noteText.trim() };
+    const draft: EntryDraft = { date, job_shift: job.trim(), time_in: timeIn, time_out: timeOut, note: noteText.trim(), ...breakDraft() };
     if (entry) draft.id = entry.id;
     try {
       const r = await runFlow((c) => api.save_entry(draft, c));
@@ -120,12 +170,9 @@
         return;
       }
       if (r.status === 'invalid') {
-        const f = (['date', 'job_shift', 'time_in', 'time_out', 'note'] as const).find((x) => x === r.field);
-        if (f) {
-          errors = { [f]: r.message };
-          els[f]?.focus();
-          els[f]?.select();
-        } else await reportError(r, 'Invalid input');
+        const f = (['date', 'job_shift', 'time_in', 'time_out', 'break_minutes', 'note'] as const).find((x) => x === r.field);
+        if (f) showError(f, r.message);
+        else await reportError(r, 'Invalid input');
       } else if (r.status === 'error') {
         if (r.error.code === 'internal') await reportError(r);
         else saveError = `${r.error.message}\n\nNothing you typed was lost — press Save again.`;
@@ -210,6 +257,27 @@
       {#if note.tone === 'warning'}<Icon name="warning" size={15} />{:else}<Icon name="clock" size={15} />{/if}
       <span>{note.text}</span>
     </p>
+
+    <Field label="Unpaid break (minutes)" forId="em-break" error={errors.break_minutes}>
+      <div class="break-row">
+        <div class="break-field">
+          <TextInput
+            id="em-break"
+            bind:value={() => breakShown, typeBreak}
+            bind:el={els.break_minutes}
+            mono
+            inputmode="numeric"
+            maxlength={4}
+            placeholder="0"
+            invalid={!!errors.break_minutes}
+            aria-describedby={errors.break_minutes ? 'em-break-note' : 'em-duration'}
+          />
+        </div>
+        {#if $settings.break_rule.enabled && gross > 0 && breakMinutes !== ruleBreak}
+          <Button variant="ghost" size="sm" onclick={useRule}>Use the automatic break ({ruleBreak ? minutesText(ruleBreak) : 'none'})</Button>
+        {/if}
+      </div>
+    </Field>
 
     <Field label="Note (optional)" forId="em-note" error={errors.note}>
       <TextInput
@@ -302,6 +370,15 @@
     margin: 0;
     color: var(--accent-text);
     font-size: var(--fs-xs);
+  }
+  .break-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .break-field {
+    width: 110px;
   }
   .duration.warning {
     color: var(--warning-text);

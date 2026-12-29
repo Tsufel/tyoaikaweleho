@@ -399,13 +399,20 @@ Draft fields are raw text. Validation order and messages as `EditEntryDialog._sa
 `invalid(time_out)` "Time Out must be a valid time (e.g. 17:00)." (empty
 time_out allowed), `invalid(note)` "Notes can be at most 200 characters." (the
 note is trimmed and made one line; a draft without `note` keeps the stored
-one, `""` clears it), `invalid(job_shift)` for a line break / control
+one, `""` clears it), `invalid(break_minutes)` "Break must be whole minutes
+(e.g. 30)." / "Add an end time to save a break." / "The break must be shorter
+than the shift.", `invalid(job_shift)` for a line break / control
 character or a name over 100 characters — except when an edit sends back the
 stored job unchanged (trimmed, or with its line breaks dropped by the one-line
 input): an entry imported before those rules then keeps its job as stored.
 >14 h → `needs_confirm(long_entry)`, then a new overlap →
 `needs_confirm(overlap)` (an edit that keeps an overlap it already had isn't
-asked again). OSError →
+asked again). The break: `break_minutes` in the draft is one the user typed;
+`break_auto: true`, or a new entry without either, goes by Settings →
+Automatic break; an edit without either keeps the stored one. When the times
+change, an automatic break is worked out again and a typed one stays:
+`invalid(break_minutes)` "The 45 min break doesn't fit in a 0h 30m shift.
+Shorten the break first." (`update_entry_field` answers the same). OSError →
 `error(save_failed)` — modal stays open with everything typed. OK →
 `saved{entry}`; modal closes, view jumps to the entry's month and selects it.
 New-entry defaults (date = today if viewing the current month, else the 1st of
@@ -457,7 +464,11 @@ Native close → Python `closing` handler cancels it and emits
 One locked transaction (single `_load_raw`/`_save_raw`).
 `invalid(default_start_time)` "Default start time must be a valid time (e.g.
 09:30)."; `invalid(pay_rate)` "Pay rate must be a positive number (e.g. 20 or
-20,50)." (`parse_pay_rate`); `invalid(target_hours)` (must be 1–24);
+20,50)." (`parse_pay_rate`); `pay_rates`, the whole history as `[{from,
+rate}]`, wins over `pay_rate`, which on its own is a new rate from today:
+`invalid(pay_rates)` "Give each pay rate a date of its own and a positive
+number (e.g. 20 or 20,50)."; `invalid(break_rule)` "The break must be 1 to 240
+minutes and shorter than the shift it's for."; `invalid(target_hours)` (must be 1–24);
 `invalid(rounding)` "Rounding must be up, down or to the nearest 15, 30 or 60
 minutes." (exact keys `enabled` bool, `mode`, `step` int; nothing is written);
 OSError → `error(save_failed)` "Settings could not be written: …". OK →
@@ -504,11 +515,18 @@ Bootstrap = {
 
 ## 8. Shared shapes
 
-- `WorkEntry {id, date, job_shift, time_in, time_out, note?}` (time_out `""` =
-  open; `note` ≤ 200 chars, one line, stored in data.json only when not blank).
-- `EntryRow = WorkEntry + {minutes: number|null, overnight, display_date
-  ("Tue 23 Sep 2026"), time_out_display ("06:00 +1"), week_key ("2026-W39"),
-  note ("" when none)}`.
+- `WorkEntry {id, date, job_shift, time_in, time_out, note?, break_minutes?,
+  break_auto?}` (time_out `""` = open; `note` ≤ 200 chars, one line, stored in
+  data.json only when not blank; `break_minutes` is the unpaid break, shorter
+  than the shift, and `break_auto` says it came from the rule; both stored only
+  when set).
+- `EntryRow = WorkEntry + {minutes: number|null, gross_minutes: number|null,
+  rate: number|null, overnight, display_date ("Tue 23 Sep 2026"),
+  time_out_display ("06:00 +1"), week_key ("2026-W39"), note ("" when none),
+  break_minutes (0 when none), break_auto}`. `minutes` is **paid** time, the
+  clock time `gross_minutes` without the break; `rate` is the one on the
+  entry's date (null while the settings can't be read). Every total of minutes
+  in this document is paid time, and earnings are summed entry by entry.
   `list_month` rows also carry `overlap: boolean` (overlaps another saved
   entry, including one from the day before) — the list shows a ⚠ by the date —
   and `overlap_with: WorkEntry[]`, the entries it overlaps (empty when none);
@@ -517,6 +535,8 @@ Bootstrap = {
   default_start_time, pay_rate, recovery_pending}` — idle: start fields null.
   The JS clock ticks from `start_epoch_ms`; Python is authoritative on stop.
 - `Settings {appearance, default_start_time, pay_rate, pay_rate_text,
+  pay_rates: [{from: IsoDate, rate}], break_rule:{enabled:false,
+  min_shift_minutes:360, deduct_minutes:30},
   default_job_shift, export_format:'Simple'|'Full', export_include_pay,
   export_include_names:false, employee_name:'', manager_name:'',
   rounding:{enabled:false, mode:'nearest', step:30}, ui_prefs: {lulz:false, reduce_effects:false, lulz_sound:false,
@@ -536,6 +556,11 @@ Bootstrap = {
   to the default, a non-bool `enabled` reads as off) but `save_settings` is
   strict. The Settings form always sends it whole; a draft that leaves it out
   keeps the stored one.
+  `pay_rates` is the rate history in date order, one row or more; `pay_rate`
+  is today's rate. `break_rule` is Settings → Automatic break: shifts of
+  `min_shift_minutes` or more are saved with an unpaid break of
+  `deduct_minutes` (1–240, shorter than the shift). It is read and saved like
+  `rounding`, and shifts already saved don't change with it.
   `pet` is `'off'|'familiar'|'wizard'`; `pet_name` is stored trimmed with inner
   whitespace collapsed, at most 24 printable characters (`''` = the default name
   "Tähti" / "Weleho"); a bad name is `invalid(field:'pet_name')`.
@@ -585,7 +610,8 @@ Empty month → JS shows
 ## 10. `get_stats` payload
 
 ```ts
-StatsData = { start, end, granularity, pay_rate,
+StatsData = { start, end, granularity, pay_rate,              // today's rate
+  mixed_rates: boolean,                                       // the shifts counted weren't all at one rate
   buckets: [{key, label, start, minutes, earnings, shifts}],  // every bucket in range, zero-filled
   totals: {minutes, earnings, shifts, worked_days},
   by_shift: [{job_shift, minutes, earnings, shifts}],          // minutes desc
@@ -828,36 +854,16 @@ foundation-owned stores/registries below; ask the foundation owner for changes.
 | `src/views/ocr/OcrPreviewSheet.svelte` | `{candidates: OcrCandidate[], errors: string[], shifts: string[], onclose: (r: OcrSaveResult\|null) => void}` | opened by `openOcrImport()` exported from `src/views/ocr/ocrImport.ts`, which EntriesView's Import ▾ calls |
 | `src/fx/fire/FireLayer.svelte` | `{running, elapsedSeconds, burst: number}` | lazy; TimerView mounts only when `lulz` on |
 
-## 13. Planned (2.2 / 2.3) — not built yet
+## 13. Planned (2.3) — not built yet
 
 Nothing in this section exists in the code yet. It is the contract the plans
 aim for, so the frontend and backend can be built against it; it moves into
-§3–§10 as each piece ships. Designs:
-[V2_ACCURATE_PAY_PLAN.md](V2_ACCURATE_PAY_PLAN.md) (2.1.4 / 2.2) and
-[V2_TIMESHEET_DAY_PLAN.md](V2_TIMESHEET_DAY_PLAN.md) (2.3).
+§3–§10 as each piece ships. Design:
+[V2_TIMESHEET_DAY_PLAN.md](V2_TIMESHEET_DAY_PLAN.md).
 
 **2.1.4** — no API change. `WorkEntry` may carry extra keys from a newer
 version; `delete_entry`'s `deleted` and `restore_entry(entry)` pass them
 through untouched.
-
-**Shapes (2.2)**
-
-- `WorkEntry` gains optional `break_minutes` (int, `0 ≤ b <` gross minutes)
-  and `break_auto` (bool), present only when non-default. (`note` **shipped
-  early**, see §8 and §6.5.)
-- `EntryRow`: `minutes` becomes **net** (gross − break); new `gross_minutes`,
-  `break_minutes`, `break_auto`, `earnings` (net × the rate on the
-  entry's date).
-- `MonthData` / `WeekGroup` / `StatsData` minutes are net; earnings are summed
-  per entry. `MonthData.pay_rate` and `StatsData.pay_rate` = the rate in effect
-  today; new `mixed_rates: boolean` when the range spans a rate change.
-- `get_pet_stats` minutes are net.
-- `Settings` gains `pay_rates: {rows: [{from: IsoDate, rate}]}` (no `mirror` —
-  it is internal) and `break_rule: {enabled, min_shift_minutes,
-  deduct_minutes}`. `pay_rate` stays = today's rate.
-- `save_entry` / `update_entry_field` accept `break_minutes`
-  (`invalid(field:'break_minutes')`); a typed break clears
-  `break_auto`.
 
 **Shapes (2.3)**
 
@@ -865,11 +871,10 @@ through untouched.
   `pet_name`; **shipped early**, see §8) and `job_shifts: [{name, hidden}]`;
   `shifts: string[]` keeps listing the visible ones.
 
-**Methods (2.2 / 2.3)**
+**Methods (2.3)**
 
 | method | params | returns |
 |---|---|---|
-| `save_pay_rates(rows)` (2.2) | `[{from, rate}]` | `R<{settings: Settings}>`; `invalid(field:'pay_rates')` (empty, bad date or rate) |
 | `rename_shift(old, new, confirm?)` | `string`, `string`, answers | needs `rename_shift` when entries use `old`; `R<{shifts, renamed_entries}>`; `invalid` when blank or a duplicate |
 | `set_shift_hidden(name, hidden)` | `string`, `boolean` | `R<{settings: Settings, shifts}>` |
 | `reorder_shifts(names)` | `string[]` (every name, new order) | `R<{settings: Settings, shifts}>`; `invalid` if the set differs |
@@ -879,5 +884,4 @@ through untouched.
 
 | kind | asked by | options (id) | default / cancel |
 |---|---|---|---|
-| `pay_rate_change` (2.2) | `save_settings` when `pay_rate` changes | `today` "From today", `from_date` "From date…" (`details.date`), `all` "Correct all history", `cancel` | `today` / `cancel` |
 | `rename_shift` (2.3) | `rename_shift` when N entries use the old name | `everywhere` "Rename everywhere", `list_only` "Only in the list", `cancel` | `everywhere` / `cancel` |

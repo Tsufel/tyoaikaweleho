@@ -1,5 +1,22 @@
-import type { Appearance, DlcStatus, ExportFormat, RoundMode, RoundStep, Settings, SettingsDraft, VersionCheck } from '../../lib/api/types';
+import type {
+  Appearance,
+  BreakRule,
+  DlcStatus,
+  ExportFormat,
+  PayRateRow,
+  RoundMode,
+  RoundStep,
+  Settings,
+  SettingsDraft,
+  VersionCheck,
+} from '../../lib/api/types';
+import { BREAK_RULE_DEFAULT, breakRuleError } from '../../lib/breaks';
+import { PAY_RATES_START, rateOn, withoutRepeats, withRateFrom } from '../../lib/pay';
 import { SHORTCUT_GROUPS } from '../../lib/shortcutList';
+import { parseDateInput, parsePayRate, toIsoDate } from '../../lib/time';
+
+/** Which shifts a changed pay rate counts for. */
+export type PayFrom = 'today' | 'date' | 'all';
 
 /** Editable Settings form state (raw text where the user types). */
 export interface SettingsForm {
@@ -17,26 +34,120 @@ export interface SettingsForm {
   round_mode: RoundMode;
   /** Segmented wants strings: '15' | '30' | '60'. */
   round_step: `${RoundStep}`;
+  /** The rate in effect when the form opened; pay_rate differing from it is a new rate. */
+  pay_now: number;
+  pay_from: PayFrom;
+  pay_from_date: string;
+  /** The rate history without the change typed in pay_rate (see payHistory). */
+  pay_rows: PayRateRow[];
+  break_enabled: boolean;
+  /** Hours: '6', '6,5' or '6:30'. */
+  break_shift: string;
+  /** Minutes. */
+  break_deduct: string;
 }
 
 export type FormField =
   | 'default_start_time'
   | 'pay_rate'
+  | 'pay_rates'
   | 'default_job_shift'
   | 'target_hours'
   | 'employee_name'
   | 'manager_name'
-  | 'rounding';
+  | 'rounding'
+  | 'break_rule';
 
 export const TARGET_MIN = 1;
 export const TARGET_MAX = 24;
 export const TARGET_STEP = 0.5;
 
-export function formFromSettings(s: Settings): SettingsForm {
+// ── Pay rate history ─────────────────────────────────────────────
+
+/** The rate every install starts with. */
+const UNSET_PAY_RATE = 20;
+
+/** Someone still on the preset rate is telling us their rate, not a raise. */
+const defaultPayFrom = (rows: readonly PayRateRow[]): PayFrom =>
+  rows.length === 1 && rows[0].rate === UNSET_PAY_RATE ? 'all' : 'today';
+
+/** The pay part of the form for a rate history. */
+function payFields(rows: readonly PayRateRow[], text: string, rate: number) {
+  return {
+    pay_rate: text,
+    pay_now: parsePayRate(text) ?? rate,
+    pay_from: defaultPayFrom(rows),
+    pay_from_date: '',
+    pay_rows: rows.map((r) => ({ ...r })),
+  };
+}
+
+/** The pay rate field holds a rate other than the one in effect. */
+export function payChanged(f: SettingsForm): boolean {
+  const rate = parsePayRate(f.pay_rate);
+  return rate !== null && rate !== f.pay_now;
+}
+
+/** The rate history Save would store, or null while the rate or its date
+ *  can't be read. A new rate replaces the ones between its date and today;
+ *  raises dated ahead stay. */
+export function payHistory(f: SettingsForm, today: string = toIsoDate(new Date())): PayRateRow[] | null {
+  const rate = parsePayRate(f.pay_rate);
+  if (rate === null) return null;
+  if (!payChanged(f)) return f.pay_rows;
+  if (f.pay_from === 'all') return [{ from: PAY_RATES_START, rate }];
+  const from = f.pay_from === 'today' ? today : parseDateInput(f.pay_from_date);
+  if (!from) return null;
+  return withoutRepeats(withRateFrom(f.pay_rows.filter((r) => r.from < from || r.from > today), from, rate));
+}
+
+/** The form with `rows` as its history (a row was added or removed). */
+export function withPayRows(f: SettingsForm, rows: readonly PayRateRow[], today: string = toIsoDate(new Date())): SettingsForm {
+  const rate = rateOn(rows, today);
+  return { ...f, ...payFields(rows, String(rate), rate) };
+}
+
+/** Why the new rate's date can't be saved, or null. */
+export function payDateError(f: SettingsForm): string | null {
+  if (!payChanged(f) || f.pay_from !== 'date' || parseDateInput(f.pay_from_date)) return null;
+  return 'Enter the date the new rate starts (e.g. 1.2.2027).';
+}
+
+// ── Automatic break ──────────────────────────────────────────────
+
+/** '6', '6,5' or '6:30' hours → minutes, else null. */
+export function parseHours(raw: string): number | null {
+  const s = raw.trim().replace(',', '.');
+  const clock = /^(\d{1,2}):([0-5]\d)$/.exec(s);
+  if (clock) return +clock[1] * 60 + +clock[2];
+  return /^\d{1,2}(\.\d+)?$/.test(s) ? Math.round(Number(s) * 60) : null;
+}
+
+/** Minutes as parseHours reads them: 360 → '6', 390 → '6:30'. */
+export function hoursText(minutes: number): string {
+  const m = minutes % 60;
+  return `${Math.floor(minutes / 60)}${m ? `:${String(m).padStart(2, '0')}` : ''}`;
+}
+
+/** The form's rule. What can't be read comes out as NaN, which no check lets
+ *  through; with the rule off it's the default instead, so Save isn't held
+ *  up by fields that aren't on screen. */
+export function breakRuleOf(f: SettingsForm): BreakRule {
+  const shift = parseHours(f.break_shift);
+  const deduct = /^\d{1,3}$/.test(f.break_deduct.trim()) ? Number(f.break_deduct) : null;
+  const rule = { enabled: !!f.break_enabled, min_shift_minutes: shift ?? NaN, deduct_minutes: deduct ?? NaN };
+  return !rule.enabled && breakRuleError(rule) ? { ...BREAK_RULE_DEFAULT } : rule;
+}
+
+export function formFromSettings(s: Settings, today: string = toIsoDate(new Date())): SettingsForm {
+  const rule = s.break_rule ?? BREAK_RULE_DEFAULT;
+  const rows = s.pay_rates?.length ? s.pay_rates : [{ from: PAY_RATES_START, rate: s.pay_rate }];
+  // not s.pay_rate alone: a planned raise may have started since it was loaded
+  const rate = rateOn(rows, today);
   return {
     appearance: s.appearance,
     default_start_time: s.default_start_time,
-    pay_rate: s.pay_rate_text || String(s.pay_rate),
+    ...payFields(rows, (rate === s.pay_rate && s.pay_rate_text) || String(rate), rate),
     default_job_shift: s.default_job_shift,
     export_format: s.export_format,
     export_include_pay: s.export_include_pay,
@@ -47,6 +158,9 @@ export function formFromSettings(s: Settings): SettingsForm {
     round_enabled: !!s.rounding?.enabled,
     round_mode: s.rounding?.mode ?? 'nearest',
     round_step: `${s.rounding?.step ?? 30}`,
+    break_enabled: !!rule.enabled,
+    break_shift: hoursText(rule.min_shift_minutes),
+    break_deduct: String(rule.deduct_minutes),
   };
 }
 
@@ -54,7 +168,7 @@ export function formFromSettings(s: Settings): SettingsForm {
 export function snapshot(f: SettingsForm): string {
   return JSON.stringify([
     f.default_start_time.trim(),
-    f.pay_rate.trim(),
+    payHistory(f) ?? [f.pay_rate.trim(), f.pay_from, f.pay_from_date.trim()],
     f.default_job_shift.trim(),
     f.export_format,
     !!f.export_include_pay,
@@ -66,6 +180,9 @@ export function snapshot(f: SettingsForm): string {
     !!f.round_enabled,
     f.round_mode,
     f.round_step,
+    !!f.break_enabled,
+    f.break_shift.trim(),
+    f.break_deduct.trim(),
   ]);
 }
 
@@ -73,10 +190,13 @@ export const isDirty = (initial: SettingsForm, current: SettingsForm) => snapsho
 
 /** Lulz / Reduce effects are saved instantly, so they come from the live settings. */
 export function draftFromForm(f: SettingsForm, live: Settings): SettingsDraft {
+  // always sent when readable: pay_rate alone would mean "from today"
+  const pay_rates = payHistory(f);
   return {
     appearance: f.appearance,
     default_start_time: f.default_start_time.trim(),
     pay_rate: f.pay_rate.trim(),
+    ...(pay_rates && { pay_rates: pay_rates.map((r) => ({ from: r.from, rate: r.rate })) }),
     default_job_shift: f.default_job_shift.trim(),
     export_format: f.export_format,
     export_include_pay: !!f.export_include_pay,
@@ -84,6 +204,7 @@ export function draftFromForm(f: SettingsForm, live: Settings): SettingsDraft {
     employee_name: f.employee_name.trim(),
     manager_name: f.manager_name.trim(),
     rounding: { enabled: !!f.round_enabled, mode: f.round_mode, step: Number(f.round_step) as RoundStep },
+    break_rule: breakRuleOf(f),
     ui_prefs: { ...live.ui_prefs, target_hours: f.target_hours },
   };
 }
@@ -105,11 +226,13 @@ export function fieldOf(name: string | undefined): FormField | null {
   switch (name) {
     case 'default_start_time':
     case 'pay_rate':
+    case 'pay_rates':
     case 'default_job_shift':
     case 'target_hours':
     case 'employee_name':
     case 'manager_name':
     case 'rounding':
+    case 'break_rule':
       return name;
     default:
       return null;

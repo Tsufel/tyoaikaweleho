@@ -39,6 +39,7 @@
     cumulative,
     earningsModel,
     kpiDelta,
+    earningsChange,
     previousTotalsAt,
     shiftSlices,
     type DailyEarnings,
@@ -165,6 +166,8 @@
     if (span?.first !== first || span?.last !== last) span = { first, last };
   }
 
+  const ratesKey = $derived(JSON.stringify($settings.pay_rates));
+
   function refresh() {
     void loadSpan();
     void load();
@@ -174,7 +177,7 @@
     void range.start;
     void range.end;
     void granularity;
-    void $settings.pay_rate;
+    void ratesKey;
     void load();
   });
 
@@ -253,6 +256,10 @@
   });
   const runningTotals = $derived(data ? cumulative(data.buckets.map((b) => b.earnings)) : []);
 
+  const oneRate = $derived($settings.pay_rates.length <= 1);
+  /** The rate of the shifts shown, when they all have the same one. */
+  const shownRate = $derived(data?.longest?.entry.rate ?? data?.pay_rate ?? 0);
+
   // ── change from the previous period, at the same point ─────────
   const deltas = $derived.by((): Record<'minutes' | 'earnings' | 'avg' | 'days', KpiDelta | null> | null => {
     // nothing to compare against before the first shift of the period before
@@ -262,9 +269,8 @@
     const who = prev.period.phrase;
     const when = toIsoDate(new Date()) > data.end ? '' : ' at this point';
     const t = data.totals;
-    // Earnings and the average are compared from whole minutes, not from figures the backend
-    // rounded on different bases: the same hours in both periods always read "Same".
-    const earnDiff = ((t.minutes - before.minutes) / 60) * data.pay_rate;
+    const earnDiff = earningsChange(t, before, oneRate ? data.pay_rate : null);
+    // from whole minutes, not from averages the backend rounded: the same hours read "Same"
     const avgDiff =
       t.worked_days > 0 && before.worked_days > 0
         ? Math.round(t.minutes / t.worked_days - before.minutes / before.worked_days)
@@ -395,7 +401,11 @@
     <p class="note" in:fade>
       <Icon name="info" size={14} />
       <span>
-        Earnings use your current pay rate ({formatMoney(data.pay_rate)}/h), also for older shifts.
+        {#if oneRate}
+          Earnings use your pay rate, {formatMoney(data.pay_rate)}/h.
+        {:else}
+          Each shift earns the pay rate of its own date.
+        {/if}
         {#if data.open_entries > 0}
           {shiftsWord(data.open_entries)} without an end time {data.open_entries === 1 ? 'is' : 'are'} left out.
         {/if}
@@ -427,7 +437,7 @@
           delay={60}
           delta={deltas?.earnings}
         >
-          {#snippet sub()}at {formatMoney(data!.pay_rate)}/h{/snippet}
+          {#snippet sub()}{data!.mixed_rates ? 'at each shift’s own rate' : `at ${formatMoney(shownRate)}/h`}{/snippet}
         </KpiTile>
       </div>
       <div in:fly={{ y: 14, delay: stagger(2, 50) }}>

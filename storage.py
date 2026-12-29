@@ -12,7 +12,8 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from utils import ROUND_MODES, ROUND_STEPS, parse_date_input, parse_time_input
+from utils import (PAY_RATES_START, ROUND_MODES, ROUND_STEPS, PayRates, is_rate,
+                   parse_date_input, parse_time_input)
 
 # Dev / test / smoke runs point this at a scratch folder so they never touch
 # the real data next to the exe (timer.py honours it for session.json too)
@@ -47,7 +48,12 @@ class WorkEntry:
     # Optional one-line note. Stored only when not blank, so a plain entry
     # keeps the five-key 2.1 shape and older versions carry it as an extra.
     note: str = ""
-    # Keys this version doesn't know (written by a newer one, e.g. a break).
+    # Unpaid break, in minutes, and whether Settings → Automatic break set it
+    # (then a change of times works it out again). Stored only when not the
+    # default, like the note.
+    break_minutes: int = 0
+    break_auto: bool = False
+    # Keys this version doesn't know (written by a newer one).
     # Carried through load, save and undo so going back a version never
     # strips them; never shown or compared.
     extra: dict = field(default_factory=dict, compare=False, repr=False)
@@ -57,20 +63,32 @@ class WorkEntry:
         out = {**self.extra, **{k: getattr(self, k) for k in ENTRY_FIELDS}}
         if self.note:
             out["note"] = self.note
+        if self.break_minutes:
+            out["break_minutes"] = self.break_minutes
+        if self.break_auto:
+            out["break_auto"] = True
         return out
 
     @classmethod
     def from_dict(cls, e: dict) -> "WorkEntry":
         """Tolerant reader: unknown keys go to `extra`, missing text fields
-        are blank (only id and date are required). A note that isn't text
-        (some newer shape) stays in `extra` untouched."""
+        are blank (only id and date are required). A note or break of the
+        wrong type (some newer shape) stays in `extra` untouched."""
         known = {k: e.get(k, "") for k in ENTRY_FIELDS}
         known = {k: "" if v is None else v for k, v in known.items()}
         note = e.get("note")
         note = note if isinstance(note, str) else ""
+        brk = e.get("break_minutes")
+        # type(): True is an int to isinstance
+        brk_ok = type(brk) is int and 0 <= brk < 24 * 60
+        auto = e.get("break_auto")
+        auto_ok = isinstance(auto, bool)
+        read = {"note": isinstance(e.get("note"), str),
+                "break_minutes": brk_ok, "break_auto": auto_ok}
         extra = {k: v for k, v in e.items()
-                 if k not in ENTRY_FIELDS and not (k == "note" and isinstance(v, str))}
-        return cls(**known, note=note, extra=extra)
+                 if k not in ENTRY_FIELDS and not read.get(k, False)}
+        return cls(**known, note=note, break_minutes=brk if brk_ok else 0,
+                   break_auto=auto if auto_ok else False, extra=extra)
 
 
 ENTRY_FIELDS = ("id", "date", "job_shift", "time_in", "time_out")
@@ -644,21 +662,127 @@ def update_entry(entry: WorkEntry):
 
 
 _DEFAULT_PAY_RATE = 20.0
+PAY_RATES_MAX = 100
+
+
+def _is_iso_date(v) -> bool:
+    return isinstance(v, str) and len(v) == 10 and parse_date_input(v) == v
+
+
+def _pay_rates(data: dict, today: date | None = None) -> PayRates:
+    """The rate history in *data*. Missing (2.1 and older) or unreadable, it
+    is the one pay_rate for every date. When pay_rate isn't the rate this
+    version last wrote beside the history (`mirror`), an older version
+    changed it: that counts from today on. It's compared with the mirror,
+    not with today's rate, so a raise dated ahead doesn't look like one."""
+    top = data.get("pay_rate", _DEFAULT_PAY_RATE)
+    top_ok = is_rate(top)
+    top = float(top) if top_ok else _DEFAULT_PAY_RATE
+    saved = data.get("pay_rates")
+    saved = saved if isinstance(saved, dict) else {}
+    raw = saved.get("rows")
+    by_day = {r["from"]: {"from": r["from"], "rate": float(r["rate"])}
+              for r in (raw if isinstance(raw, list) else [])
+              if isinstance(r, dict) and _is_iso_date(r.get("from")) and is_rate(r.get("rate"))}
+    if not by_day:
+        return PayRates([{"from": PAY_RATES_START, "rate": top}])
+    rates = PayRates([by_day[d] for d in sorted(by_day)])
+    mirror = saved.get("mirror")
+    if top_ok and is_rate(mirror) and top != float(mirror):
+        rates = rates.changed_from((today or date.today()).isoformat(), top)
+    return rates
+
+
+def get_pay_rates() -> PayRates:
+    return _pay_rates(_read_raw())
 
 
 def get_pay_rate() -> float:
-    rate = _read_raw().get("pay_rate", _DEFAULT_PAY_RATE)
-    # bool is an int subclass; nan/inf got in through older Settings versions
-    if (isinstance(rate, bool) or not isinstance(rate, (int, float))
-            or not math.isfinite(rate) or rate <= 0):
-        return _DEFAULT_PAY_RATE
-    return float(rate)
+    """The rate in effect today."""
+    return get_pay_rates().current()
+
+
+def _put_pay_rates(data: dict, rates: PayRates):
+    """Store *rates* in *data*, with today's rate beside them as `pay_rate`,
+    which is all an older version reads."""
+    now = rates.current()
+    saved = data.get("pay_rates")
+    data["pay_rates"] = {**(saved if isinstance(saved, dict) else {}),
+                         "rows": rates.rows, "mirror": now}
+    data["pay_rate"] = now
+
+
+def settle_pay_rates():
+    """Write down what reading the history works out: a rate an older
+    version changed gets its row (dated today, so it mustn't wait for a
+    later day), and a raise that has come due becomes `pay_rate`. Run at
+    startup; writes only when something differs."""
+    data = _read_raw()
+    if not isinstance(data.get("pay_rates"), dict):
+        return
+    now = _pay_rates(data).current()
+    if data.get("pay_rate") == now and data["pay_rates"].get("mirror") == now:
+        return
+    data = _load_raw()
+    _put_pay_rates(data, _pay_rates(data))
+    _save_raw(data)
 
 
 def set_pay_rate(rate: float):
+    """One rate for every date, with no history."""
     data = _load_raw()
+    data.pop("pay_rates", None)
     data["pay_rate"] = rate
     _save_raw(data)
+
+
+def _pay_rates_error(rows) -> str | None:
+    """Why *rows* can't be stored as the rate history, or None."""
+    if not isinstance(rows, list) or not 1 <= len(rows) <= PAY_RATES_MAX:
+        return f"pay_rates must be a list of 1 to {PAY_RATES_MAX} rows"
+    for r in rows:
+        if not isinstance(r, dict) or set(r) != {"from", "rate"}:
+            return "a pay_rates row must be {from, rate}"
+        if not _is_iso_date(r["from"]):
+            return "pay_rates from must be YYYY-MM-DD"
+        if not is_rate(r["rate"]):
+            return "a pay_rates rate must be a positive number"
+    days = [r["from"] for r in rows]
+    if any(a >= b for a, b in zip(days, days[1:])):
+        return "pay_rates rows must be in date order, one per date"
+    return None
+
+
+# Settings → Automatic break (off by default): shifts at least this long get
+# this many unpaid minutes as they're saved. Stamped on the entry, so turning
+# it on or off never changes shifts already saved.
+BREAK_RULE_DEFAULT = {"enabled": False, "min_shift_minutes": 360, "deduct_minutes": 30}
+BREAK_SHIFT_MAX = 24 * 60 - 1
+BREAK_MAX = 240
+
+
+def _break_rule_error(v) -> str | None:
+    """Why *v* can't be stored as break_rule, or None when it can."""
+    if not isinstance(v, dict) or set(v) != set(BREAK_RULE_DEFAULT):
+        return "break_rule must be {enabled, min_shift_minutes, deduct_minutes}"
+    if not isinstance(v["enabled"], bool):
+        return "break_rule.enabled must be true or false"
+    shift, deduct = v["min_shift_minutes"], v["deduct_minutes"]
+    if type(deduct) is not int or not 1 <= deduct <= BREAK_MAX:
+        return f"break_rule.deduct_minutes must be 1 to {BREAK_MAX}"
+    if type(shift) is not int or not deduct < shift <= BREAK_SHIFT_MAX:
+        return "break_rule.min_shift_minutes must be longer than the break"
+    return None
+
+
+def get_break_rule() -> dict:
+    """{enabled, min_shift_minutes, deduct_minutes}. A hand-edited rule that
+    can't be right reads as the default, which is off."""
+    v = _read_raw().get("break_rule")
+    if not isinstance(v, dict):
+        return dict(BREAK_RULE_DEFAULT)
+    rule = {k: v.get(k) for k in BREAK_RULE_DEFAULT}
+    return dict(BREAK_RULE_DEFAULT) if _break_rule_error(rule) else rule
 
 
 def get_default_start_time() -> str:
@@ -1167,9 +1291,16 @@ def get_sheet_names() -> dict:
 
 def _check_setting(key: str, value):
     if key == "pay_rate":
-        if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not math.isfinite(value) or value <= 0):
+        if not is_rate(value):
             raise ValueError("pay_rate must be a positive number")
+    elif key == "pay_rates":
+        problem = _pay_rates_error(value)
+        if problem:
+            raise ValueError(problem)
+    elif key == "break_rule":
+        problem = _break_rule_error(value)
+        if problem:
+            raise ValueError(problem)
     elif key == "default_start_time":
         if not isinstance(value, str) or parse_time_input(value) != value:
             raise ValueError("default_start_time must be HH:MM")
@@ -1202,19 +1333,32 @@ def save_settings(values: dict):
     them are stored. Keys are the data.json names (pay_rate,
     default_start_time, default_job_shift, export_format,
     export_include_pay, export_include_names, appearance_mode,
-    employee_name, manager_name, rounding, ui_prefs — which may be partial).
+    employee_name, manager_name, rounding, break_rule, ui_prefs — which may
+    be partial). pay_rates is the whole rate history as a list of rows; a
+    pay_rate on its own is a new rate from today.
     Raises ValueError, writing nothing, for a bad key or value."""
     for key, value in values.items():
         _check_setting(key, value)
     data = _load_raw()
+    if "pay_rates" in values:
+        _put_pay_rates(data, PayRates([{"from": r["from"], "rate": float(r["rate"])}
+                                       for r in values["pay_rates"]]))
+    elif "pay_rate" in values:
+        rates = _pay_rates(data)
+        # the rate already in effect is no change (and starts no history)
+        if float(values["pay_rate"]) != rates.current():
+            _put_pay_rates(data, rates.changed_from(date.today().isoformat(),
+                                                    values["pay_rate"]))
+        elif "pay_rates" not in data:
+            data["pay_rate"] = float(values["pay_rate"])  # may have been unreadable
     for key, value in values.items():
+        if key in ("pay_rate", "pay_rates"):
+            continue
         if key == "ui_prefs":
             value = merge_ui_prefs(data.get("ui_prefs"), value)
-        elif key == "pay_rate":
-            value = float(value)
         elif key in SHEET_NAME_KEYS:
             value = " ".join(value.split())
-        elif key == "rounding":
+        elif key in ("rounding", "break_rule"):
             value = dict(value)
         data[key] = value
     _save_raw(data)

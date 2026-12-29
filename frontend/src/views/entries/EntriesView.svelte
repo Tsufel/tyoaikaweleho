@@ -38,6 +38,7 @@
   import {
     buildRows,
     decideClose,
+    breakTitle,
     duplicateDraft,
     earlyExportMonth,
     EMPTY_HINT,
@@ -178,10 +179,12 @@
       return true;
     }
     if (r.status === 'invalid') {
-      if (!strict) {
-        toast('Invalid time, not saved', { tone: 'warning', ms: 4000 });
-        return true;
+      // the time is fine, but the shift's break no longer fits in it
+      const noFit = r.field === 'break_minutes';
+      if (noFit || !strict) {
+        toast(noFit ? `Not saved. ${r.message}` : 'Invalid time, not saved', { tone: 'warning', ms: noFit ? 8000 : 4000 });
       }
+      if (!strict) return true;
       await openEditor(ed.id, ed.field, ed.text, ed.original, true);
       return false;
     }
@@ -890,7 +893,9 @@
                     {/if}
                   </td>
                 {/each}
-                <td class="c-hours num">{hours(e)}</td>
+                <td class="c-hours num">
+                  {hours(e)}{#if e.break_minutes}<span class="brk" title={breakTitle(e)} role="img" aria-label={breakTitle(e)}>−{e.break_minutes}</span>{/if}
+                </td>
               {:else if row.kind === 'week'}
                 <td colspan="5">
                   <span class="week-line">
@@ -1211,6 +1216,13 @@
     to {
       opacity: 0.55;
     }
+  }
+  .brk {
+    margin-left: 5px;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    cursor: help;
   }
   .note-mark {
     display: inline-flex;

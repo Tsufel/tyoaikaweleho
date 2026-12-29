@@ -1932,11 +1932,13 @@ def test_future_entry_in_month_stats_and_export(env, monkeypatch):
     _add_future()
     d = ctrl.list_month(2026, 9)["data"]
     assert [e["id"] for e in d["entries"]] == ["fut1"]
-    assert d["total_minutes"] == 480 and d["earnings"] == 160.0
-    assert "break_minutes" not in d["entries"][0]   # unknown keys stay hidden
+    # 8 h on the clock with the row's 30 min break off
+    assert d["total_minutes"] == 450 and d["earnings"] == 150.0
+    assert d["entries"][0]["break_minutes"] == 30 and d["entries"][0]["gross_minutes"] == 480
+    assert "updated_at" not in d["entries"][0]      # unknown keys stay hidden
     assert d["entries"][0]["note"] == "covered"     # the note is shown
     r = ctrl.get_stats("2026-09-21", "2026-09-27", "day")
-    assert r["data"]["totals"]["minutes"] == 480
+    assert r["data"]["totals"]["minutes"] == 450
     calls = []
     monkeypatch.setattr(excel_export, "export_month", lambda **k: calls.append(k))
     assert ctrl.export_month(2026, 9, "C:/x/out.xlsx")["status"] == "saved"

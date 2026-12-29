@@ -2,9 +2,11 @@
   import { onDestroy } from 'svelte';
   import { api, runFlow } from '../../lib/api';
   import type { Recovery, RecoveryResult } from '../../lib/api/types';
-  import { fromIsoDateTime, hhmm, parseTimeInput } from '../../lib/time';
+  import { rateOn } from '../../lib/pay';
+  import { settings } from '../../lib/stores/settings';
+  import { fromIsoDateTime, hhmm, parseTimeInput, toIsoDate } from '../../lib/time';
   import { pendingRecovery } from '../../lib/stores/recovery';
-  import { timer } from '../../lib/stores/timer';
+
   import Button from '../../lib/ui/Button.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
   import Modal from '../../lib/ui/Modal.svelte';
@@ -30,7 +32,7 @@
 
   const start = $derived(fromIsoDateTime(recovery.start_iso));
   const elapsed = $derived(elapsedHM(recovery.start_epoch_ms, now));
-  const note = $derived(start ? recoveryEndNote(hhmm(start), end, $timer.pay_rate) : null);
+  const note = $derived(start ? recoveryEndNote(hhmm(start), end, rateOn($settings.pay_rates, toIsoDate(start)), $settings.break_rule) : null);
   const stale = $derived(recovery.over_limit);
 
   async function run(action: Action, call: () => Promise<RecoveryResult>) {

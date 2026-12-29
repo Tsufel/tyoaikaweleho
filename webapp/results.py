@@ -3,7 +3,7 @@
 from dataclasses import asdict, is_dataclass
 from datetime import date
 
-from utils import entry_minutes, is_overnight, week_key
+from utils import entry_minutes, is_overnight, net_minutes, week_key
 
 
 class Stale(Exception):
@@ -101,8 +101,10 @@ def stored_entry_dict(entry) -> dict:
     return work_entry_dict(entry)
 
 
-def entry_row(entry) -> dict:
-    """WorkEntry + minutes/overnight/display fields (EntryRow)."""
+def entry_row(entry, rates=None) -> dict:
+    """WorkEntry + minutes/overnight/display fields (EntryRow). `minutes`
+    are paid minutes, `gross_minutes` the clock time with the break.
+    With *rates* (a PayRates), `rate` is the one for the entry's date."""
     row = work_entry_dict(entry)
     t_in, t_out = row["time_in"], row["time_out"]
     closed = bool(t_in and t_out)
@@ -115,7 +117,11 @@ def entry_row(entry) -> dict:
     except ValueError:
         display_date, wk = row["date"], ""
     row.update(
-        minutes=entry_minutes(t_in, t_out) if closed else None,
+        minutes=net_minutes(entry) if closed else None,
+        gross_minutes=entry_minutes(t_in, t_out) if closed else None,
+        break_minutes=entry.break_minutes,
+        break_auto=entry.break_auto,
+        rate=rates.on(entry.date) if rates is not None else None,
         overnight=overnight,
         display_date=display_date,
         time_out_display=f"{t_out} +1" if overnight else t_out,

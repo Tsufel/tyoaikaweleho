@@ -1,6 +1,7 @@
 import { get, writable } from 'svelte/store';
 import { api } from '../api/bridge';
 import type { DataRecovery, Recovery, RecoveryResult } from '../api/types';
+import { minutesText } from '../breaks';
 import { reportError } from './confirm';
 import { showEntry, refreshMonth, setViewMonth } from './entries';
 import { savedShiftToast } from './keepExact';
@@ -51,8 +52,10 @@ export async function applyRecoveryResult(r: RecoveryResult): Promise<void> {
     return;
   }
   if (get(pendingRecovery)) return;
-  if (r.status === 'saved' && r.overlap_warning) savedShiftToast('Shift saved', r.rounded, 'warning', 12000, r.overlap_warning);
-  else if (r.status === 'saved' && r.rounded) savedShiftToast('Shift saved', r.rounded, 'success', 4000);
+  const brk = r.entry?.break_minutes ?? 0;
+  const head = brk ? `Shift saved with a ${minutesText(brk)} break` : 'Shift saved';
+  if (r.status === 'saved' && r.overlap_warning) savedShiftToast(head, r.rounded, 'warning', 12000, r.overlap_warning);
+  else if (r.status === 'saved' && (r.rounded || brk)) savedShiftToast(head, r.rounded, 'success', 4000);
   if (r.status === 'saved' && r.entry) await showEntry(r.entry);
   else if (r.timer?.running && r.timer.start_iso) {
     const [y, m] = r.timer.start_iso.split('-').map(Number);

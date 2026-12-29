@@ -262,7 +262,7 @@ def test_marathon_is_one_shift_not_a_day_total():
 
 def test_earnings_use_pay_rate():
     entries = _days(MON, 10)  # 80 h
-    a = _by_id(entries, pay_rate=12.5)  # 1000 € exactly on day 10
+    a = _by_id(entries, rates=12.5)  # 1000 € exactly on day 10
     assert a["earned_1k"]["met_on"] == (MON + timedelta(9)).isoformat()
     assert a["earned_10k"]["progress"] == {"cur": 1000, "goal": 10000, "unit": "€"}
 
@@ -270,7 +270,7 @@ def test_earnings_use_pay_rate():
 def test_earnings_round_to_cents_like_stats():
     # 4971 min at 12.07 = 999.9995 -> Stats shows 1000.00, so the badge unlocks.
     entries = _days(MON, 10, "00:00", "08:00") + [_e(MON + timedelta(10), "00:00", "02:51")]
-    a = _by_id(entries, pay_rate=12.07)
+    a = _by_id(entries, rates=12.07)
     assert a["earned_1k"]["met_on"] == (MON + timedelta(10)).isoformat()
     assert a["earned_10k"]["progress"]["cur"] == 1000
 
@@ -278,7 +278,7 @@ def test_earnings_round_to_cents_like_stats():
 def test_earnings_without_valid_pay_rate():
     entries = _days(MON, 10)
     for rate in (0, -5, float("nan"), None, True):
-        a = _by_id(entries, pay_rate=rate)
+        a = _by_id(entries, rates=rate)
         assert a["earned_1k"]["met_on"] is None
         assert a["earned_1k"]["progress"]["cur"] == 0
 
@@ -338,8 +338,8 @@ def test_invalid_target_falls_back_to_8h():
 
 def test_input_order_does_not_matter():
     entries = _days(MON, 12) + [_e("2026-10-02", "05:00", "18:00")]
-    a = evaluate(entries, pay_rate=15, today=TODAY)
-    b = evaluate(list(reversed(entries)), pay_rate=15, today=TODAY)
+    a = evaluate(entries, rates=15, today=TODAY)
+    b = evaluate(list(reversed(entries)), rates=15, today=TODAY)
     assert a == b
 
 

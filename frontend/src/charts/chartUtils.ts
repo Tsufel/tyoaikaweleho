@@ -434,6 +434,15 @@ export function previousTotalsAt(
   return out;
 }
 
+/** Earnings now less before. With one pay rate (`rate`) it comes from whole minutes, not from
+ * figures rounded on different bases, so the same hours always read "Same". With several (null)
+ * only the earnings can tell, and cents left by rounding each day don't count as a change. */
+export function earningsChange(now: PeriodTotals, before: PeriodTotals, rate: number | null): number {
+  if (rate !== null) return ((now.minutes - before.minutes) / 60) * rate;
+  const diff = now.earnings - before.earnings;
+  return now.minutes === before.minutes && Math.abs(diff) <= 0.005 * (before.worked_days + 1) ? 0 : diff;
+}
+
 export interface KpiDelta {
   tone: 'up' | 'down' | 'even';
   /** Short, unsigned: "6h 30m". */
