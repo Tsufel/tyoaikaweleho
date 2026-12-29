@@ -1,5 +1,6 @@
 import { get } from 'svelte/store';
 import { api } from './api/bridge';
+import { t } from './i18n';
 import { commitEdits } from './stores/editGuard';
 import { modalOpen } from './stores/modals';
 import { toast } from './stores/toasts';
@@ -73,7 +74,8 @@ export async function importOrReload<T>(chunk: string, load: () => Promise<T>): 
 
 /** Load a lazy view chunk. When it can't load, reload the page once (see
  *  reloadForStaleChunk); if that didn't help, say so in a toast and log why to
- *  error.log, instead of the click doing nothing. Resolves to null then. */
+ *  error.log, instead of the click doing nothing. Resolves to null then.
+ *  `label` names the view in that toast, already in the app's language. */
 export async function loadView<T>(
   chunk: string,
   label: string,
@@ -87,8 +89,8 @@ export async function loadView<T>(
     logChunkFailure(chunk, err);
     toast(
       outcome === 'busy'
-        ? `Couldn't open ${label} right now. Close what's open, then try again.`
-        : `Couldn't open ${label}. If this keeps happening, reinstall Weleho.`,
+        ? t("Couldn't open {label} right now. Close what's open, then try again.", { label })
+        : t("Couldn't open {label}. If this keeps happening, reinstall Weleho.", { label }),
       { tone: 'error', undo: false },
     );
     return null;

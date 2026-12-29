@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from i18n import N_, _
 from utils import (PAY_RATES_START, PUBLIC_HOLIDAYS, ROUND_MODES, ROUND_STEPS, PayRates,
                    is_number, is_rate, parse_date_input, parse_time_input)
 
@@ -192,10 +193,11 @@ def _recover(raw: bytes) -> dict:
     append_error_log(f"data.json is damaged and no backup could be read"
                      f" (damaged copy: {damaged or 'could not be kept'})")
     raise DataFileCorrupt(
-        "Your hours file (data.json) is damaged and no backup of it could be "
-        "read.\n\n"
-        f"The damaged file was kept as {damaged or DATA_FILE}. "
-        f"Backups are in {os.path.join(DATA_DIR, 'backups')}.")
+        _("Your hours file (data.json) is damaged and no backup of it could be "
+          "read.\n\n"
+          "The damaged file was kept as {file}. "
+          "Backups are in {folder}.",
+          file=damaged or DATA_FILE, folder=os.path.join(DATA_DIR, "backups")))
 
 
 def _load_raw() -> dict:
@@ -966,8 +968,8 @@ def get_balance_rule(today: date | None = None) -> dict:
 
 # Time off (`absences`): date ranges, both ends included, sorted by `from`.
 # Rows this version can't read are skipped but stay in the file.
-ABSENCE_KINDS = {"holiday": "Holiday", "sick": "Sick leave", "flex": "Flex day",
-                 "other": "Other day off"}
+ABSENCE_KINDS = {"holiday": N_("Holiday"), "sick": N_("Sick leave"), "flex": N_("Flex day"),
+                 "other": N_("Other day off")}
 ABSENCE_KEYS = ("id", "from", "to", "kind", "note")
 ABSENCE_DAYS_MAX = 366
 
@@ -1479,7 +1481,7 @@ def set_window_placement(placement: dict):
 UI_PREF_DEFAULTS = {"lulz": False, "reduce_effects": False, "lulz_sound": False,
                     "liquid_glass": False, "target_hours": 8.0, "pet": "off", "pet_name": "",
                     "pet_hint_seen": False, "pet_skin": "classic", "zoom": 100,
-                    "tray_icon": True, "close_to_tray": False}
+                    "tray_icon": True, "close_to_tray": False, "language": "en"}
 _BOOL_PREFS = ("lulz", "reduce_effects", "lulz_sound", "liquid_glass", "pet_hint_seen",
                "tray_icon", "close_to_tray")
 TARGET_HOURS_RANGE = (1.0, 24.0)
@@ -1488,6 +1490,7 @@ PET_NAME_MAX = 24
 # Pet looks (frontend/src/views/pet/petSkins.ts). Each unlocks at a pet level;
 # the app shows a locked choice as classic, so only the id is checked here.
 PET_SKINS = ("classic", "cosmic", "neon", "gilded", "legend")
+LANGUAGES = ("en", "fi")
 # In-app UI zoom, percent (Ctrl+= / Ctrl+- / Ctrl+0): 80 to 150 in steps of 10.
 ZOOM_LEVELS = tuple(range(80, 151, 10))
 
@@ -1521,13 +1524,13 @@ def clean_job_shift(v) -> str:
     if v is None:
         return ""
     if not isinstance(v, str):
-        raise ValueError("The shift name must be text.")
+        raise ValueError(_("The shift name must be text."))
     if any(unicodedata.category(c) in _BAD_NAME_CATEGORIES or c in _BIDI_CONTROLS for c in v):
-        raise ValueError("Shift names can't contain line breaks, tabs or other "
-                         "control characters.")
+        raise ValueError(_("Shift names can't contain line breaks, tabs or other "
+                           "control characters."))
     name = " ".join(v.split())
     if len(name) > JOB_SHIFT_MAX:
-        raise ValueError(f"Shift names can be at most {JOB_SHIFT_MAX} characters.")
+        raise ValueError(_("Shift names can be at most {max} characters.", max=JOB_SHIFT_MAX))
     return name
 
 
@@ -1539,13 +1542,13 @@ def clean_note(v) -> str:
     if v is None:
         return ""
     if not isinstance(v, str):
-        raise ValueError("The note must be text.")
+        raise ValueError(_("The note must be text."))
     note = " ".join(v.split())
     if any(unicodedata.category(c) in _BAD_NAME_CATEGORIES or c in _BIDI_CONTROLS
            for c in note):
-        raise ValueError("Notes can't contain control characters.")
+        raise ValueError(_("Notes can't contain control characters."))
     if len(note) > NOTE_MAX:
-        raise ValueError(f"Notes can be at most {NOTE_MAX} characters.")
+        raise ValueError(_("Notes can be at most {max} characters.", max=NOTE_MAX))
     return note
 
 
@@ -1581,6 +1584,8 @@ def _clean_ui_prefs(raw) -> dict:
             prefs["pet_skin"] = raw["pet_skin"]
         if _valid_zoom(raw.get("zoom")):
             prefs["zoom"] = int(raw["zoom"])
+        if raw.get("language") in LANGUAGES:
+            prefs["language"] = raw["language"]
     return prefs
 
 
@@ -1616,6 +1621,10 @@ def merge_ui_prefs(base, changes: dict) -> dict:
             if not _valid_zoom(value):
                 raise ValueError("zoom must be 80 to 150 in steps of 10")
             prefs[key] = int(value)
+        elif key == "language":
+            if value not in LANGUAGES:
+                raise ValueError("language must be en or fi")
+            prefs[key] = value
         else:
             raise ValueError(f"unknown ui pref: {key}")
     return prefs
@@ -1623,8 +1632,8 @@ def merge_ui_prefs(base, changes: dict) -> dict:
 
 def get_ui_prefs() -> dict:
     """{lulz, reduce_effects, lulz_sound, liquid_glass, target_hours, pet, pet_name,
-    pet_hint_seen, pet_skin, zoom, tray_icon, close_to_tray}, defaults for
-    anything unset."""
+    pet_hint_seen, pet_skin, zoom, tray_icon, close_to_tray, language},
+    defaults for anything unset."""
     return _clean_ui_prefs(_read_raw().get("ui_prefs"))
 
 

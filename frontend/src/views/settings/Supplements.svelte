@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { rangeText } from '../../lib/absences';
   import type { Supplement } from '../../lib/api/types';
-  import { WEEKDAYS } from '../../lib/reminders';
+  import { t } from '../../lib/i18n';
   import {
     PUBLIC_HOLIDAYS,
     SUPPLEMENTS_MAX,
@@ -17,7 +17,7 @@
     supplementProblem,
     type SupplementField,
   } from '../../lib/supplements';
-  import { parseDateInput, parseTimeInput, toIsoDate } from '../../lib/time';
+  import { parseDateInput, parseTimeInput, toIsoDate, WEEKDAYS, WEEKDAYS_SHORT } from '../../lib/time';
   import Button from '../../lib/ui/Button.svelte';
   import CalendarPopover from '../../lib/ui/CalendarPopover.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
@@ -51,7 +51,7 @@
   const dateText = (iso: string) => rangeText({ from: iso, to: iso });
   const unitOptions: { value: Supplement['unit']; label: string }[] = [
     { value: 'eur', label: '€/h' },
-    { value: 'percent', label: '% of pay' },
+    { value: 'percent', label: t('% of pay') },
   ];
   const starterItems = SUPPLEMENT_STARTERS.map((s) => ({ id: s.id, label: s.label }));
 
@@ -69,9 +69,9 @@
 
   const focusField = (field: SupplementField) => document.getElementById(`set-supp-${field}`)?.focus();
 
-  function open(at: number | 'new', t: Typed, field: SupplementField) {
-    typed = t;
-    opened = JSON.stringify(t);
+  function open(at: number | 'new', rule: Typed, field: SupplementField) {
+    typed = rule;
+    opened = JSON.stringify(rule);
     fault = null;
     editing = at;
     void tick().then(() => focusField(field));
@@ -81,8 +81,8 @@
     const s = SUPPLEMENT_STARTERS.find((x) => x.id === id);
     if (!s) return;
     // from today, so a new rule never changes what past shifts earned unasked
-    const t: Typed = { ...s, days: [...s.days], unit: 'eur', amount: '', since: dateText(today), until: '' };
-    open('new', t, s.name ? 'amount' : 'name');
+    const rule: Typed = { ...s, days: [...s.days], unit: 'eur', amount: '', since: dateText(today), until: '' };
+    open('new', rule, s.name ? 'amount' : 'name');
   }
 
   function edit(i: number) {
@@ -110,15 +110,15 @@
     (btn ?? addBtn)?.focus();
   }
 
-  const read = (t: Typed): Supplement => ({
-    name: t.name,
-    days: [...t.days],
-    from: parseTimeInput(t.from) ?? '',
-    to: parseTimeInput(t.to) ?? '',
-    unit: t.unit,
-    amount: parseAmount(t.amount) ?? NaN,
-    since: parseDateInput(t.since) ?? '',
-    until: t.until.trim() ? (parseDateInput(t.until) ?? '') : null,
+  const read = (from: Typed): Supplement => ({
+    name: from.name,
+    days: [...from.days],
+    from: parseTimeInput(from.from) ?? '',
+    to: parseTimeInput(from.to) ?? '',
+    unit: from.unit,
+    amount: parseAmount(from.amount) ?? NaN,
+    since: parseDateInput(from.since) ?? '',
+    until: from.until.trim() ? (parseDateInput(from.until) ?? '') : null,
   });
 
   function done(): boolean {
@@ -180,7 +180,7 @@
   }
 </script>
 
-{#snippet dateField(which: 'since' | 'until', label: string)}
+{#snippet dateField(which: 'since' | 'until', label: string, choose: string)}
   <label for="set-supp-{which}">{label}</label>
   <div class="date">
     <TextInput
@@ -188,7 +188,7 @@
       bind:value={typed[which]}
       size="sm"
       mono
-      placeholder={which === 'since' ? '1.1.2027' : 'Optional'}
+      placeholder={which === 'since' ? '1.1.2027' : t('Optional')}
       invalid={fault?.field === which}
       aria-describedby={describe(which)}
       oninput={() => touch('since', 'until')}
@@ -198,7 +198,7 @@
           bind:this={calBtns[which]}
           type="button"
           class="cal"
-          aria-label="Choose the {label.toLowerCase()}"
+          aria-label={choose}
           aria-haspopup="dialog"
           aria-expanded={calFor === which}
           onclick={() => (calFor = calFor === which ? null : which)}
@@ -230,10 +230,10 @@
   <div
     class="editor"
     role="group"
-    aria-label={editing === 'new' ? 'Add a supplement' : 'Change the supplement'}
+    aria-label={t(editing === 'new' ? 'Add a supplement' : 'Change the supplement')}
     onkeydown={onKey}
   >
-    <label for="set-supp-name">Name</label>
+    <label for="set-supp-name">{t('Name')}</label>
     <TextInput
       id="set-supp-name"
       bind:value={typed.name}
@@ -244,18 +244,18 @@
       oninput={() => touch('name')}
     />
 
-    <span class="top">Days</span>
-    <div class="days" role="group" aria-label="Days" aria-describedby={describe('days')}>
-      {#each WEEKDAYS as day, i (day)}{@render dayChip(i, day, day.slice(0, 3))}{/each}
-      {@render dayChip(PUBLIC_HOLIDAYS, 'Public holidays', 'Public holidays')}
+    <span class="top">{t('Days')}</span>
+    <div class="days" role="group" aria-label={t('Days')} aria-describedby={describe('days')}>
+      {#each WEEKDAYS as day, i (day)}{@render dayChip(i, day, WEEKDAYS_SHORT[i])}{/each}
+      {@render dayChip(PUBLIC_HOLIDAYS, t('Public holidays'), t('Public holidays'))}
     </div>
 
-    <span>Hours</span>
+    <span>{t('Hours##times')}</span>
     <div class="line hours">
       <div class="time">
         <TimeInput
           id="set-supp-from"
-          label="From"
+          label={t('From##time')}
           size="sm"
           bind:value={typed.from}
           invalid={fault?.field === 'from'}
@@ -267,7 +267,7 @@
       <div class="time">
         <TimeInput
           id="set-supp-to"
-          label="To"
+          label={t('To##time')}
           size="sm"
           bind:value={typed.to}
           invalid={fault?.field === 'to'}
@@ -276,9 +276,9 @@
         />
       </div>
     </div>
-    <p id="set-supp-hours" class="muted under">Can run past midnight. 00:00–00:00 is the whole day.</p>
+    <p id="set-supp-hours" class="muted under">{t('Can run past midnight. 00:00–00:00 is the whole day.')}</p>
 
-    <label for="set-supp-amount">Amount</label>
+    <label for="set-supp-amount">{t('Amount')}</label>
     <div class="line">
       <div class="amount">
         <TextInput
@@ -292,31 +292,31 @@
           oninput={() => touch('amount')}
         />
       </div>
-      <Segmented label="Unit" size="sm" bind:value={typed.unit} options={unitOptions} onchange={() => touch('amount')} />
+      <Segmented label={t('Unit')} size="sm" bind:value={typed.unit} options={unitOptions} onchange={() => touch('amount')} />
     </div>
 
-    {@render dateField('since', 'First day')}
-    {@render dateField('until', 'Last day')}
+    {@render dateField('since', t('First day'), t('Choose the first day'))}
+    {@render dateField('until', t('Last day'), t('Choose the last day'))}
 
     {#if fault}
       <p id="set-supp-error" class="error wide" role="alert"><Icon name="warning" size={13} /> {fault.message}</p>
     {/if}
     {#if editing !== 'new'}
       <p class="muted wide">
-        Past shifts are counted again too. For a new amount from some day on, give this one a last day and add another.
+        {t('Past shifts are counted again too. For a new amount from some day on, give this one a last day and add another.')}
       </p>
     {/if}
     <div class="line wide">
-      <Button variant="secondary" size="sm" onclick={done}>{editing === 'new' ? 'Add' : 'Done'}</Button>
-      <Button variant="ghost" size="sm" onclick={() => void close()}>Cancel</Button>
+      <Button variant="secondary" size="sm" onclick={done}>{t(editing === 'new' ? 'Add' : 'Done')}</Button>
+      <Button variant="ghost" size="sm" onclick={() => void close()}>{t('Cancel')}</Button>
     </div>
   </div>
 {/snippet}
 
 <div class="supplements" bind:this={root}>
   <div>
-    <div class="title">Supplements</div>
-    <p class="muted">Extra pay for evenings, weekends or holidays, on top of the pay rate. Ones that overlap add up.</p>
+    <div class="title">{t('Supplements')}</div>
+    <p class="muted">{t('Extra pay for evenings, weekends or holidays, on top of the pay rate. Ones that overlap add up.')}</p>
   </div>
 
   {#if error}
@@ -324,7 +324,7 @@
   {/if}
 
   {#if form.supplements.length}
-    <ul class="rows" aria-label="Supplements">
+    <ul class="rows" aria-label={t('Supplements')}>
       {#each form.supplements as r, i (i)}
         <li data-rule={i}>
           {#if editing === i}
@@ -333,16 +333,16 @@
             <div class="what">
               <div class="name">
                 <span>{r.name}</span>
-                {#if r.since > today}<span class="tag">Later</span>{:else if r.until !== null && r.until < today}<span class="tag"
-                    >Ended</span
+                {#if r.since > today}<span class="tag">{t('Later##tag')}</span>{:else if r.until !== null && r.until < today}<span class="tag"
+                    >{t('Ended')}</span
                   >{/if}
               </div>
               <div class="muted">{daysText(r.days)}, {hoursText(r)}</div>
               <div class="muted">{spanText(r)}</div>
             </div>
             <span class="sum">{amountText(r)}</span>
-            <Button variant="ghost" size="sm" icon="edit" label="Change {r.name}" disabled={editing !== null} onclick={() => edit(i)} />
-            <Button variant="ghost" size="sm" icon="trash" label="Remove {r.name}" disabled={editing !== null} onclick={() => remove(i)} />
+            <Button variant="ghost" size="sm" icon="edit" label={t('Change {name}', { name: r.name })} disabled={editing !== null} onclick={() => edit(i)} />
+            <Button variant="ghost" size="sm" icon="trash" label={t('Remove {name}', { name: r.name })} disabled={editing !== null} onclick={() => remove(i)} />
           {/if}
         </li>
       {/each}
@@ -360,21 +360,22 @@
         icon="plus"
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        onclick={() => (menuOpen = !menuOpen)}>Add a supplement</Button
+        onclick={() => (menuOpen = !menuOpen)}>{t('Add a supplement')}</Button
       >
     </div>
   {/if}
 
   {#if editing !== null || form.supplements.length}
     <p class="muted">
-      Check the days, hours and amounts in your own collective agreement. Public holidays here also cover Christmas Eve and
-      Midsummer Eve.
+      {t(
+        'Check the days, hours and amounts in your own collective agreement. Public holidays here also cover Christmas Eve and Midsummer Eve.',
+      )}
     </p>
   {/if}
 </div>
 
 {#if menuOpen}
-  <Menu anchor={addBtn} items={starterItems} label="Add a supplement" onselect={start} onclose={() => (menuOpen = false)} />
+  <Menu anchor={addBtn} items={starterItems} label={t('Add a supplement')} onselect={start} onclose={() => (menuOpen = false)} />
 {/if}
 
 {#if calFor}

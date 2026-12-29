@@ -1,6 +1,7 @@
 import { derived, get, writable, type Readable } from 'svelte/store';
+import { t } from '../../lib/i18n';
 import type { PetKind, PetStats } from '../../lib/api/types';
-import { toIsoDate } from '../../lib/time';
+import { formatNumber, toIsoDate } from '../../lib/time';
 import { loadView } from '../../lib/lazyView';
 import { openSheet } from '../../lib/stores/confirm';
 import { saveUiPrefs, settings } from '../../lib/stores/settings';
@@ -216,12 +217,12 @@ export function petSpot(card: Box, ring: Box, controls: Box, size: { w: number; 
 }
 
 export async function openPetSheet(): Promise<void> {
-  const sheet = await loadView('Pet', "the pet's details", () => import('./PetSheet.svelte'));
+  const sheet = await loadView('Pet', t("the pet's details##view"), () => import('./PetSheet.svelte'));
   if (sheet) await openSheet<Record<string, never>, void>(sheet, {});
 }
 
-/** "7.5" under 10 h, whole hours above. */
-export const fmtHours = (h: number) => (h < 10 ? (Math.round(h * 10) / 10).toString() : Math.round(h).toString());
+/** "7.5" ("7,5") under 10 h, whole hours above. */
+export const fmtHours = (h: number) => formatNumber(h < 10 ? Math.round(h * 10) / 10 : Math.round(h));
 
 /** Save a typed pet name (whitespace tidied, as Python does) unless it's
  *  unchanged; returns what the field should show afterwards. */

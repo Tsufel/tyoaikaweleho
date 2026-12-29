@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n';
   import { SHORTCUT_GROUPS } from '../../lib/shortcutList';
   import Button from '../../lib/ui/Button.svelte';
   import Kbd from '../../lib/ui/Kbd.svelte';
@@ -8,7 +9,7 @@
   let { onclose }: { onclose: () => void } = $props();
 </script>
 
-<Modal title="Keyboard shortcuts" icon="info" size="lg" {onclose} closeButton initialFocus="[data-autofocus]">
+<Modal title={t('Keyboard shortcuts')} icon="info" size="lg" {onclose} closeButton initialFocus="[data-autofocus]">
   <div class="groups">
     {#each SHORTCUT_GROUPS as g (g.title)}
       <section aria-labelledby="keys-{g.title}">
@@ -19,8 +20,8 @@
               <tr>
                 <td class="k">
                   {#each r.keys as k, i (k)}
-                    {#if i}<span class="or"> or </span>{/if}
-                    {#if k.startsWith('Click')}<span class="hint">{k}</span>{:else}<Kbd keys={k} />{/if}
+                    {#if i}<span class="or"> {t('or')} </span>{/if}
+                    {#if !r.cmd}<span class="hint">{k}</span>{:else}<Kbd keys={k} />{/if}
                   {/each}
                 </td>
                 <td>{r.what}</td>
@@ -32,7 +33,7 @@
     {/each}
   </div>
   {#snippet footer()}
-    <Button variant="primary" data-autofocus onclick={onclose}>Close</Button>
+    <Button variant="primary" data-autofocus onclick={onclose}>{t('Close')}</Button>
   {/snippet}
 </Modal>
 
@@ -68,5 +69,8 @@
   .hint {
     color: var(--text-muted);
     font-size: var(--fs-xs);
+  }
+  .or {
+    margin: 0 4px;
   }
 </style>

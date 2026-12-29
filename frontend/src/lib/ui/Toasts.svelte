@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { t } from '../i18n';
   import { dismiss, runToastAction, toasts, type Toast } from '../stores/toasts';
   import { pageVisible, windowFocused } from '../stores/app';
   import { fly, flip } from '../motion';
@@ -40,31 +41,31 @@
   use:portal
   bind:this={stackEl}
   class="toasts"
-  aria-label="Notifications"
+  aria-label={t('Notifications')}
   onpointerenter={() => timers.hold('hover', true)}
   onpointerleave={() => timers.hold('hover', false)}
   onfocusin={() => timers.hold('focus', true)}
   onfocusout={focusOut}
 >
   <div aria-live="polite" aria-atomic="false" class="stack">
-    {#each $toasts as t (t.id)}
+    {#each $toasts as item (item.id)}
       <div
-        class="toast glass glass-strong lg-float {t.tone}"
-        role={t.tone === 'error' ? 'alert' : 'status'}
+        class="toast glass glass-strong lg-float {item.tone}"
+        role={item.tone === 'error' ? 'alert' : 'status'}
         in:fly={{ y: 16 }}
         out:fly={{ y: 8, duration: 160 }}
         animate:flip
         use:liquidGlass={'toast'}
       >
-        <span class="ic"><Icon name={ICONS[t.tone]} size={18} /></span>
-        <span class="msg">{t.message}</span>
-        {#if t.count > 1}
-          <span class="count"><span aria-hidden="true">×{t.count}</span><span class="sr-only">({t.count} times)</span></span>
+        <span class="ic"><Icon name={ICONS[item.tone]} size={18} /></span>
+        <span class="msg">{item.message}</span>
+        {#if item.count > 1}
+          <span class="count"><span aria-hidden="true">×{item.count}</span><span class="sr-only">{t('({n} times)', { n: item.count })}</span></span>
         {/if}
-        {#if t.action}
-          <button type="button" class="action" onclick={() => runToastAction(t.id)}>{t.label}</button>
+        {#if item.action}
+          <button type="button" class="action" onclick={() => runToastAction(item.id)}>{item.label}</button>
         {/if}
-        <button type="button" class="close" aria-label="Dismiss" onclick={() => dismiss(t.id)}>
+        <button type="button" class="close" aria-label={t('Dismiss')} onclick={() => dismiss(item.id)}>
           <Icon name="x" size={15} />
         </button>
       </div>

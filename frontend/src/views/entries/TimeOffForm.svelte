@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { ABSENCE_KINDS, datesError, overlapping, rangeText, readDates, takenText, workdaysOf, workdaysText } from '../../lib/absences';
   import type { AbsenceKind, AbsenceRow } from '../../lib/api/types';
+  import { t } from '../../lib/i18n';
   import { fade } from '../../lib/motion';
   import { settings } from '../../lib/stores/settings';
   import CalendarPopover from '../../lib/ui/CalendarPopover.svelte';
@@ -110,7 +111,7 @@
   }
 </script>
 
-{#snippet dayField(f: 'from' | 'to', label: string, value: string, set: (v: string) => void, placeholder: string)}
+{#snippet dayField(f: 'from' | 'to', label: string, value: string, set: (v: string) => void, placeholder: string, calendar: string)}
   <Field {label} forId="{id}-{f}" error={errors[f]}>
     <TextInput
       id="{id}-{f}"
@@ -127,7 +128,7 @@
           bind:this={calBtns[f]}
           type="button"
           class="cal"
-          aria-label="Choose the {label.replace(' (optional)', '').toLowerCase()}"
+          aria-label={calendar}
           aria-haspopup="dialog"
           aria-expanded={cal === f}
           onclick={() => (cal = cal === f ? null : f)}
@@ -141,31 +142,31 @@
 
 <form {id} class="form" onsubmit={submit} novalidate>
   <div class="dates">
-    {@render dayField('from', 'First day', from, (v) => (from = v), 'e.g. 5.7.')}
-    {@render dayField('to', 'Last day (optional)', to, (v) => (to = v), 'e.g. 16.7.')}
+    {@render dayField('from', t('First day'), from, (v) => (from = v), t('e.g. 5.7.'), t('Choose the first day'))}
+    {@render dayField('to', t('Last day (optional)'), to, (v) => (to = v), t('e.g. 16.7.'), t('Choose the last day'))}
   </div>
   <p id="{id}-preview" class="preview" class:warn={preview?.warn} aria-live="polite">
     {#if preview}
       <Icon name={preview.warn ? 'warning' : 'calendar'} size={15} /><span>{preview.text}</span>
     {:else}
-      <span>Leave the last day empty for one day off.</span>
+      <span>{t('Leave the last day empty for one day off.')}</span>
     {/if}
   </p>
 
   <div class="kind">
-    <Segmented bind:value={kind} size="sm" label="Kind of time off" options={ABSENCE_KINDS.map((k) => ({ value: k.kind, label: k.label }))} />
+    <Segmented bind:value={kind} size="sm" label={t('Kind of time off')} options={ABSENCE_KINDS.map((k) => ({ value: k.kind, label: k.label }))} />
   </div>
   {#if kind === 'flex' && $settings.balance.enabled}
-    <p class="preview">A flex day uses up your time balance.</p>
+    <p class="preview">{t('A flex day uses up your time balance.')}</p>
   {/if}
 
-  <Field label="Note (optional)" forId="{id}-note" error={errors.note}>
+  <Field label={t('Note (optional)')} forId="{id}-note" error={errors.note}>
     <TextInput
       id="{id}-note"
       bind:value={note}
       bind:el={els.note}
       maxlength={200}
-      placeholder="e.g. Lapland"
+      placeholder={t('e.g. Lapland')}
       invalid={!!errors.note}
       aria-describedby={errors.note ? `${id}-note-note` : undefined}
       oninput={() => clear('note')}

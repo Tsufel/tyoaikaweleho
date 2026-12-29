@@ -10,6 +10,7 @@ from datetime import datetime
 
 import storage
 import timer as timer_module
+from i18n import _
 from utils import format_duration
 from webapp import win32
 
@@ -56,9 +57,10 @@ def state_line(clock: dict | None, now: datetime) -> str:
     """'3:12 · since 09:00', the menu's first line."""
     state = state_of(clock)
     if state == IDLE:
-        return "No shift running"
-    line = f"{h_mm(worked_seconds(clock, now))} · since {clock['start']:%H:%M}"
-    return f"Paused · {line}" if state == PAUSED else line
+        return _("No shift running")
+    line = _("{worked} · since {time}", worked=h_mm(worked_seconds(clock, now)),
+             time=f"{clock['start']:%H:%M}")
+    return _("Paused · {what}", what=line) if state == PAUSED else line
 
 
 def tooltip(clock: dict | None, now: datetime) -> str:
@@ -72,15 +74,15 @@ def menu_items(clock: dict | None, now: datetime) -> dict[str, str]:
     state = state_of(clock)
     items = {"state": state_line(clock, now)}
     if state == IDLE:
-        items["start"] = "Start shift"
+        items["start"] = _("Start shift")
     else:
         if state == PAUSED:
-            items["resume"] = "Resume"
+            items["resume"] = _("Resume")
         else:
-            items["pause"] = "Pause"
-        items["stop"] = "Stop and save"
-    items["open"] = f"Open {APP_NAME}"
-    items["quit"] = "Quit"
+            items["pause"] = _("Pause")
+        items["stop"] = _("Stop and save")
+    items["open"] = _("Open {app}", app=APP_NAME)
+    items["quit"] = _("Quit")
     return items
 
 
@@ -97,19 +99,19 @@ def result_note(name: str, result: dict) -> tuple[str, str] | None:
         if entry.get("job_shift"):
             text += f" · {entry['job_shift']}"
         if result.get("ended_at_pause"):
-            text += "\nIt ended when the pause began."
+            text += "\n" + _("It ended when the pause began.")
         if result.get("overlap_warning"):
-            text += "\nIt overlaps another entry."
-        return "Shift saved", text
+            text += "\n" + _("It overlaps another entry.")
+        return _("Shift saved"), text
     if name == "stop" and status == "discarded":
-        return "Nothing saved", result.get("message") or "The shift was discarded."
+        return _("Nothing saved"), result.get("message") or _("The shift was discarded.")
     if status == "error":
         error = result.get("error") or {}
         if error.get("code") in ("already_running", "not_running"):
             return None   # the menu was behind; the icon is right again by now
         # a balloon has no room for blank lines
-        text = " ".join((error.get("message") or "Something went wrong.").split())
-        return ("Shift not saved" if name == "stop" else "That didn't work"), text
+        text = " ".join((error.get("message") or _("Something went wrong.")).split())
+        return (_("Shift not saved") if name == "stop" else _("That didn't work")), text
     return None
 
 
@@ -156,9 +158,9 @@ class TrayIcon:
         self._notify = WinForms.NotifyIcon()
         clicked = self._keep(self._mouse_click)
         # the clock moves between the shell's ticks: right again on hover
-        moved = self._keep(lambda *_: self.update())
+        moved = self._keep(lambda *_args: self.update())
         balloon = self._keep(self._balloon_click)
-        closed = self._keep(lambda *_: self._on_balloon_closed())
+        closed = self._keep(lambda *_args: self._on_balloon_closed())
         self._left = WinForms.MouseButtons.Left
         # a double click starts with a click, so this one covers both
         self._notify.MouseClick += clicked
@@ -243,10 +245,10 @@ class TrayIcon:
             if item_id == "state":
                 item.Enabled = False
             else:
-                item.Click += self._keep(lambda *_, i=item_id: self._on_click(i))
+                item.Click += self._keep(lambda *_args, i=item_id: self._on_click(i))
             menu.Items.Add(item)
             self._items[item_id] = item
-        menu.Opening += self._keep(lambda *_: self._fill_menu())
+        menu.Opening += self._keep(lambda *_args: self._fill_menu())
         return menu
 
     def _fill_menu(self):

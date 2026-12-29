@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { t } from '../../lib/i18n';
   import type { ConfirmChoices, ConfirmDetails, ConfirmRequest } from '../../lib/api/types';
   import { timer } from '../../lib/stores/timer';
   import { formatDuration, fromIsoDateTime, hhmm } from '../../lib/time';
@@ -39,7 +40,7 @@
   const isDiscard = $derived(request.kind === 'discard_shift');
   const tone: 'danger' | 'warning' | 'accent' = $derived(isDiscard ? 'danger' : request.icon === 'warning' ? 'warning' : 'accent');
 
-  const LABELS: Record<string, string> = { stop: 'Stop & save', keep: 'Keep running', discard: 'Discard shift', cancel: 'Go back' };
+  const LABELS: Record<string, string> = { stop: t('Stop & save'), keep: t('Keep running'), discard: t('Discard shift'), cancel: t('Go back') };
 
   function variantOf(o: { id: string; variant?: string }): ButtonVariant {
     if (o.variant === 'danger') return 'danger';
@@ -56,13 +57,16 @@
     if (o.id === 'save')
       return {
         title: o.label,
-        description: `Saves ${startHHMM || 'the shift'}–${d.capped_end ?? '8 h'} (8 hours). Fix the end time in the table afterwards.`,
+        description: t('Saves {start}–{end} (8 hours). Fix the end time in the table afterwards.', {
+          start: startHHMM || t('the shift##start'),
+          end: d.capped_end ?? t('8 h'),
+        }),
         icon: 'check',
         tone: 'primary',
       };
     if (o.id === 'discard')
-      return { title: 'Discard shift', description: 'Throws this shift away. You will be asked once more.', icon: 'trash', tone: 'danger' };
-    return { title: o.label, description: 'Leave the timer running; nothing is saved yet.', icon: 'play', tone: 'neutral' };
+      return { title: t('Discard shift'), description: t('Throws this shift away. You will be asked once more.'), icon: 'trash', tone: 'danger' };
+    return { title: o.label, description: t('Leave the timer running; nothing is saved yet.'), icon: 'play', tone: 'neutral' };
   }
 </script>
 
@@ -105,7 +109,7 @@
         {/each}
       </div>
     {:else if d.elapsed_minutes}
-      <p class="foot-note">Running for {formatDuration(d.elapsed_minutes)}: one entry can hold at most 24 hours.</p>
+      <p class="foot-note">{t('Running for {duration}: one entry can hold at most 24 hours.', { duration: formatDuration(d.elapsed_minutes) })}</p>
     {/if}
   {/snippet}
 </Modal>

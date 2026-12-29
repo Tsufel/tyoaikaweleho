@@ -75,7 +75,7 @@ def test_ui_prefs_defaults_and_lenient_read(tmp_storage):
                                       "target_hours": 8.0, "pet": "off", "pet_name": "",
                                       "pet_hint_seen": False, "pet_skin": "classic",
                                       "zoom": 100, "tray_icon": True,
-                                      "close_to_tray": False}
+                                      "close_to_tray": False, "language": "en"}
 
 
 def test_set_ui_prefs_partial(tmp_storage):
@@ -85,7 +85,8 @@ def test_set_ui_prefs_partial(tmp_storage):
                                                          "target_hours": 6.0, "pet": "off",
                                                          "pet_name": "", "pet_hint_seen": False,
                                                          "pet_skin": "classic", "zoom": 100,
-                                                         "tray_icon": True, "close_to_tray": False}
+                                                         "tray_icon": True, "close_to_tray": False,
+                                                         "language": "en"}
 
 
 def test_set_ui_prefs_lulz_sound_round_trips(tmp_storage):

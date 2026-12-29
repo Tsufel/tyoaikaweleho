@@ -6,6 +6,7 @@
 // The bazooka isn't a look: a saved shift now and then brings it out for a
 // while (petState.rollBazooka), in the colours of the look being worn.
 
+import { t } from '../../lib/i18n';
 import type { PetKind, PetSkinId } from '../../lib/api/types';
 import type { PetPose } from './petLogic';
 
@@ -27,30 +28,30 @@ export interface SkinInfo {
 export const PET_SKINS: readonly SkinInfo[] = [
   {
     id: 'classic',
-    label: 'Classic',
+    label: t('Classic'),
     level: 1,
-    blurb: { familiar: 'Hat, staff and wings.', wizard: 'Robe, staff and broom.' },
+    blurb: { familiar: t('Hat, staff and wings.'), wizard: t('Robe, staff and broom.') },
     art: { familiar: {}, wizard: {} },
   },
   {
     id: 'cosmic',
-    label: 'Cosmic',
+    label: t('Cosmic'),
     level: 5,
-    blurb: { familiar: 'Sunset wings for the flight to work.', wizard: 'A sunset robe for late shifts.' },
+    blurb: { familiar: t('Sunset wings for the flight to work.'), wizard: t('A sunset robe for late shifts.') },
     art: { familiar: { fly: 'familiar_fly_cosmic' }, wizard: { drowsy: 'wizard_drowsy_cosmic' } },
   },
   {
     id: 'neon',
-    label: 'Neon',
+    label: t('Neon'),
     level: 10,
-    blurb: { familiar: 'A bazooka in highlighter colours.', wizard: 'A bazooka in highlighter colours.' },
+    blurb: { familiar: t('A bazooka in highlighter colours.'), wizard: t('A bazooka in highlighter colours.') },
     art: { familiar: { idle: 'familiar_idle_neon' }, wizard: { idle: 'wizard_idle_neon' } },
   },
   {
     id: 'gilded',
-    label: 'Gilded',
+    label: t('Gilded'),
     level: 20,
-    blurb: { familiar: 'Naps in solid gold.', wizard: 'Solid gold, fit for an Archmage.' },
+    blurb: { familiar: t('Naps in solid gold.'), wizard: t('Solid gold, fit for an Archmage.') },
     art: {
       familiar: { sleep: 'familiar_sleep_gilded' },
       wizard: { idle: 'wizard_idle_gilded', drowsy: 'wizard_drowsy_gilded', sleep: 'wizard_sleep_gilded' },
@@ -58,9 +59,9 @@ export const PET_SKINS: readonly SkinInfo[] = [
   },
   {
     id: 'legend',
-    label: 'Legend',
+    label: t('Legend'),
     level: 25,
-    blurb: { familiar: 'Sleeps as a golden dragon.', wizard: 'Gold from hat to bazooka.' },
+    blurb: { familiar: t('Sleeps as a golden dragon.'), wizard: t('Gold from hat to bazooka.') },
     art: {
       familiar: { sleep: 'familiar_sleep_legend' },
       wizard: { idle: 'wizard_idle_legend', drowsy: 'wizard_drowsy_gilded', sleep: 'wizard_sleep_gilded' },
@@ -112,14 +113,15 @@ export function previewPose(kind: Kind, skin: PetSkin): PetPose {
 
 /** "idle and asleep": the moments a look redraws, for the picker. */
 export const MOMENT: Record<PetPose, string> = {
-  idle: 'awake',
-  fly: 'on a shift',
-  drowsy: 'tired',
-  sleep: 'asleep',
+  idle: t('awake'),
+  fly: t('on a shift'),
+  drowsy: t('tired'),
+  sleep: t('asleep'),
 };
 export function skinMoments(kind: Kind, skin: PetSkin): string {
   const poses = ORDER.filter((p) => skinInfo(skin).art[kind][p]).map((p) => MOMENT[p]);
-  return poses.length < 2 ? (poses[0] ?? '') : `${poses.slice(0, -1).join(', ')} and ${poses.at(-1)}`;
+  const last = poses.pop() ?? '';
+  return poses.length ? t('{list} and {last}', { list: poses.join(', '), last }) : last;
 }
 
 /** Looks that a level gain from `from` to `to` unlocked, cheapest first. */

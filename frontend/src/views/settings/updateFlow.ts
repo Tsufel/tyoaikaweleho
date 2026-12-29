@@ -1,6 +1,7 @@
 import { get, writable } from 'svelte/store';
 import { api, runFlow } from '../../lib/api';
 import type { DlcStatus } from '../../lib/api/types';
+import { t } from '../../lib/i18n';
 import { bootstrap } from '../../lib/stores/app';
 import { alert, askYesNo, openSheet, reportError } from '../../lib/stores/confirm';
 import { modalOpen } from '../../lib/stores/modals';
@@ -65,9 +66,9 @@ export async function promptUpdate(version: string, current = installedVersion()
 function showInstalling(version: string) {
   overlay.set({
     kind: 'update',
-    title: `Updating to v${version}`,
-    message: 'Downloading update…',
-    note: 'The app will close and relaunch automatically. Your running shift is kept.',
+    title: t('Updating to v{version}', { version }),
+    message: t('Downloading update…'),
+    note: t('The app will close and relaunch automatically. Your running shift is kept.'),
   });
 }
 
@@ -75,10 +76,10 @@ async function updateFailed(message: string) {
   if (failureShown) return;
   failureShown = true;
   overlay.set(null);
-  const manual = await askYesNo('Update failed', `${message}\n\nYou can download the installer from GitHub instead.`, {
+  const manual = await askYesNo(t('Update failed'), `${message}\n\n${t('You can download the installer from GitHub instead.')}`, {
     icon: 'error',
-    yes: 'Open download page',
-    no: 'Close',
+    yes: t('Open download page'),
+    no: t('Close'),
   });
   if (manual) await openDownloadPage();
 }
@@ -87,7 +88,7 @@ async function updateFailed(message: string) {
  *  connect. If even that fails the error carries the URL to copy. */
 export async function openDownloadPage(): Promise<void> {
   const r = await api.open_download_page();
-  if (!r.ok) await alert('Could not open the download page', dlcError(r, 'The browser could not be opened.'), 'error');
+  if (!r.ok) await alert(t('Could not open the download page'), dlcError(r, t('The browser could not be opened.')), 'error');
 }
 
 export async function installUpdate(version: string): Promise<void> {
@@ -97,7 +98,7 @@ export async function installUpdate(version: string): Promise<void> {
   if (r.ok) return; // the installer closes the app
   if (r.status === 'error' && r.error.code === 'not_frozen') {
     overlay.set(null);
-    await alert('Update', r.error.message || 'Updates can only be installed from the installed app, not when running from source.');
+    await alert(t('Update##title'), r.error.message || t('Updates can only be installed from the installed app, not when running from source.'));
     return;
   }
   if (r.status === 'error' && r.error.code === 'update_failed') {
@@ -106,7 +107,7 @@ export async function installUpdate(version: string): Promise<void> {
   }
   overlay.set(null);
   failureShown = true;
-  await reportError(r, 'Update failed');
+  await reportError(r, t('Update failed'));
 }
 
 /** Event handlers (UpdateFlow wires them). */
@@ -132,20 +133,20 @@ export async function installDlc(action: 'install' | 'update' = 'install'): Prom
   dlcBusy.set(action);
   overlay.set({
     kind: 'dlc',
-    title: action === 'update' ? 'Updating DLC' : 'Installing DLC',
-    message: 'Downloading image_ocr.py…',
-    note: 'This usually takes a few seconds.',
+    title: t(action === 'update' ? 'Updating DLC' : 'Installing DLC'),
+    message: t('Downloading image_ocr.py…'),
+    note: t('This usually takes a few seconds.'),
   });
   try {
     const r = await api.dlc_install();
     overlay.set(null);
     if (r.ok) {
       dlc.set(r.dlc);
-      await alert(action === 'update' ? 'DLC updated' : 'DLC installed', dlcInstalledMessage(r.verified, r.dlc), r.dlc.state === 'incompatible' ? 'warning' : 'success');
+      await alert(t(action === 'update' ? 'DLC updated' : 'DLC installed'), dlcInstalledMessage(r.verified, r.dlc), r.dlc.state === 'incompatible' ? 'warning' : 'success');
       return r.dlc;
     }
     if (r.status === 'error' && r.error.code === 'internal') await reportError(r);
-    else await alert('Install failed', dlcError(r, 'The DLC could not be installed.'), 'error');
+    else await alert(t('Install failed'), dlcError(r, t('The DLC could not be installed.')), 'error');
     if (r.dlc) dlc.set(r.dlc);
     return null;
   } finally {
@@ -162,11 +163,11 @@ export async function removeDlc(): Promise<DlcStatus | null> {
     if (r.status === 'cancelled') return null;
     if (r.ok) {
       dlc.set(r.dlc);
-      toast('Image OCR DLC removed. Your saved entries are not affected.', { tone: 'success', ms: 5000 });
+      toast(t('Image OCR DLC removed. Your saved entries are not affected.'), { tone: 'success', ms: 5000 });
       return r.dlc;
     }
     if (r.status === 'error' && r.error.code === 'internal') await reportError(r);
-    else await alert('Remove failed', dlcError(r, 'The DLC could not be removed.'), 'error');
+    else await alert(t('Remove failed'), dlcError(r, t('The DLC could not be removed.')), 'error');
     if (r.dlc) dlc.set(r.dlc);
     return null;
   } finally {

@@ -14,7 +14,9 @@ datas = [('frontend/dist', 'webui'), ('icon.ico', '.')]
 binaries = []
 hiddenimports = ['winrt.windows.media.ocr', 'winrt.windows.graphics.imaging',
                  'winrt.windows.storage.streams', 'winrt.windows.foundation',
-                 'winrt.runtime']
+                 'winrt.runtime',
+                 # named in case an import moves into a function
+                 'i18n', 'i18n_fi']
 # certifi: cacert.pem for services/net.py's root list
 for pkg in ('webview', 'winocr', 'PIL', 'certifi'):
     tmp_ret = collect_all(pkg)

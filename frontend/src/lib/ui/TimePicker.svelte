@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { t } from '../i18n';
   import { SLOTS, nearestSlot } from '../time';
 
   /** 48 half-hour slots (v1.3 ui/time_picker_popup): the slot nearest to
@@ -8,8 +9,8 @@
   let {
     value = null,
     onpick,
-    label = 'Pick a time',
-  }: { value?: string | null; onpick: (t: string) => void; label?: string } = $props();
+    label = t('Pick a time'),
+  }: { value?: string | null; onpick: (time: string) => void; label?: string } = $props();
 
   const listId = `tp-${Math.random().toString(36).slice(2, 8)}`;
   const initial = () => nearestSlot(value) ?? 18;

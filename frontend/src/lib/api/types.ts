@@ -508,8 +508,12 @@ export interface UiPrefs {
   tray_icon: boolean;
   /** The window's X leaves the app by the clock; needs tray_icon. Default false. */
   close_to_tray: boolean;
+  /** The app's language. Read by the page at load, from its address
+   *  (lib/i18n), so a change reloads it. Default 'en'. */
+  language: Language;
 }
 
+export type Language = 'en' | 'fi';
 export type PetKind = 'off' | 'familiar' | 'wizard';
 export type PetSkinId = 'classic' | 'cosmic' | 'neon' | 'gilded' | 'legend';
 

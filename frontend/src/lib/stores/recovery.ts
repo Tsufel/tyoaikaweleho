@@ -2,6 +2,7 @@ import { get, writable } from 'svelte/store';
 import { api } from '../api/bridge';
 import type { DataRecovery, Recovery, RecoveryResult } from '../api/types';
 import { minutesText } from '../breaks';
+import { t } from '../i18n';
 import { reportError } from './confirm';
 import { showEntry, refreshMonth, setViewMonth } from './entries';
 import { savedShiftToast } from './keepExact';
@@ -28,11 +29,10 @@ export async function offerRecovery(rec?: Recovery | null): Promise<void> {
 
 /** The sticky note shown after a backup stood in for data.json. */
 export function dataRecoveryText(dr: DataRecovery): string {
-  const what = dr.reason === 'missing' ? 'was missing' : 'was damaged';
-  return (
-    `Your hours file ${what} and has been restored from a backup (${dr.source.split(/[\\/]/).pop()}). ` +
-    'Check your latest shifts.'
-  );
+  const file = dr.source.split(/[\\/]/).pop() ?? '';
+  return dr.reason === 'missing'
+    ? t('Your hours file was missing and has been restored from a backup ({file}). Check your latest shifts.', { file })
+    : t('Your hours file was damaged and has been restored from a backup ({file}). Check your latest shifts.', { file });
 }
 
 /** Tell the user a damaged or missing data.json was replaced by a backup (sticky toast). */
@@ -48,12 +48,12 @@ export async function applyRecoveryResult(r: RecoveryResult): Promise<void> {
   else if (r.ok) pendingRecovery.set(null);
 
   if (!r.ok) {
-    if (r.status === 'error') await reportError(r, 'Could not save the shift');
+    if (r.status === 'error') await reportError(r, t('Could not save the shift'));
     return;
   }
   if (get(pendingRecovery)) return;
   const brk = r.entry?.break_minutes ?? 0;
-  const head = brk ? `Shift saved with a ${minutesText(brk)} break` : 'Shift saved';
+  const head = brk ? t('Shift saved with a {break} break', { break: minutesText(brk) }) : t('Shift saved');
   if (r.status === 'saved' && r.overlap_warning) savedShiftToast(head, r.rounded, r.entry, 'warning', 12000, r.overlap_warning);
   else if (r.status === 'saved' && (r.rounded || brk)) savedShiftToast(head, r.rounded, r.entry, 'success', 4000);
   if (r.status === 'saved' && r.entry) await showEntry(r.entry);

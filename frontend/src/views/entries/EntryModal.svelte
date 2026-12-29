@@ -4,6 +4,7 @@
   import { autoBreak, minutesText, parseBreak, untypedBreak } from '../../lib/breaks';
   import type { EntryDraft, EntryRow } from '../../lib/api/types';
   import { withCurrent } from '../../lib/jobShifts';
+  import { t } from '../../lib/i18n';
   import { fade } from '../../lib/motion';
   import { askYesNo, reportError } from '../../lib/stores/confirm';
   import { viewMonth } from '../../lib/stores/entries';
@@ -116,10 +117,10 @@
     if (changed()) {
       asking = true;
       try {
-        const discard = await askYesNo('Discard changes?', 'What you typed in this shift will be lost.', {
+        const discard = await askYesNo(t('Discard changes?'), t('What you typed in this shift will be lost.'), {
           icon: 'warning',
-          yes: 'Discard',
-          no: 'Keep editing',
+          yes: t('Discard'),
+          no: t('Keep editing'),
           default: 'no',
           danger: true,
         });
@@ -157,7 +158,7 @@
       return;
     }
     if (Number.isNaN(breakMinutes)) {
-      showError('break_minutes', 'Break must be whole minutes (e.g. 30).');
+      showError('break_minutes', t('Break must be whole minutes (e.g. 30).'));
       return;
     }
     saving = true;
@@ -173,10 +174,10 @@
       if (r.status === 'invalid') {
         const f = (['date', 'job_shift', 'time_in', 'time_out', 'break_minutes', 'note'] as const).find((x) => x === r.field);
         if (f) showError(f, r.message);
-        else await reportError(r, 'Invalid input');
+        else await reportError(r, t('Invalid input'));
       } else if (r.status === 'error') {
         if (r.error.code === 'internal') await reportError(r);
-        else saveError = `${r.error.message}\n\nNothing you typed was lost — press Save again.`;
+        else saveError = t('{reason}\n\nNothing you typed was lost — press Save again.', { reason: r.error.message });
       }
     } finally {
       saving = false;
@@ -184,9 +185,9 @@
   }
 </script>
 
-<Modal title={entry ? 'Edit shift' : template ? 'Duplicate shift' : 'Add shift'} icon={entry ? 'info' : 'success'} onclose={dismiss} closeButton initialFocus="#em-date">
+<Modal title={t(entry ? 'Edit shift' : template ? 'Duplicate shift' : 'Add shift')} icon={entry ? 'info' : 'success'} onclose={dismiss} closeButton initialFocus="#em-date">
   <form id="entry-form" class="form" onsubmit={save} novalidate>
-    <Field label="Date" forId="em-date" error={errors.date} hint="e.g. 2026-09-23 or 23.9.">
+    <Field label={t('Date')} forId="em-date" error={errors.date} hint={t('e.g. 2026-09-23 or 23.9.')}>
       <TextInput
         id="em-date"
         bind:value={date}
@@ -201,7 +202,7 @@
             bind:this={calBtn}
             type="button"
             class="cal"
-            aria-label="Choose date"
+            aria-label={t('Choose date')}
             aria-haspopup="dialog"
             aria-expanded={calOpen}
             onclick={() => (calOpen = !calOpen)}
@@ -215,14 +216,14 @@
       {/if}
     </Field>
 
-    <Field label="Job / Shift" forId="em-job" error={errors.job_shift}>
+    <Field label={t('Job / Shift')} forId="em-job" error={errors.job_shift}>
       <Combobox
         id="em-job"
         bind:value={job}
         bind:el={els.job_shift}
         options={withCurrent($shifts, init.job_shift)}
         allowCustom
-        label="Job / Shift"
+        label={t('Job / Shift')}
         invalid={!!errors.job_shift}
         describedby={errors.job_shift ? 'em-job-note' : undefined}
         onchange={() => clear('job_shift')}
@@ -230,23 +231,23 @@
     </Field>
 
     <div class="times">
-      <Field label="Time In (HH:MM)" forId="em-in" error={errors.time_in}>
+      <Field label={t('Time In (HH:MM)')} forId="em-in" error={errors.time_in}>
         <TimeInput
           id="em-in"
           bind:value={timeIn}
           bind:el={els.time_in}
-          label="Time In"
+          label={t('Time In')}
           invalid={!!errors.time_in}
           describedby={errors.time_in ? 'em-in-note' : 'em-duration'}
           onchange={() => clear('time_in')}
         />
       </Field>
-      <Field label="Time Out (HH:MM)" forId="em-out" error={errors.time_out}>
+      <Field label={t('Time Out (HH:MM)')} forId="em-out" error={errors.time_out}>
         <TimeInput
           id="em-out"
           bind:value={timeOut}
           bind:el={els.time_out}
-          label="Time Out"
+          label={t('Time Out')}
           invalid={!!errors.time_out}
           describedby={errors.time_out ? 'em-out-note' : 'em-duration'}
           onchange={() => clear('time_out')}
@@ -259,7 +260,7 @@
       <span>{note.text}</span>
     </p>
 
-    <Field label="Unpaid break (minutes)" forId="em-break" error={errors.break_minutes}>
+    <Field label={t('Unpaid break (minutes)')} forId="em-break" error={errors.break_minutes}>
       <div class="break-row">
         <div class="break-field">
           <TextInput
@@ -275,18 +276,20 @@
           />
         </div>
         {#if $settings.break_rule.enabled && gross > 0 && breakMinutes !== ruleBreak}
-          <Button variant="ghost" size="sm" onclick={useRule}>Use the automatic break ({ruleBreak ? minutesText(ruleBreak) : 'none'})</Button>
+          <Button variant="ghost" size="sm" onclick={useRule}>
+            {ruleBreak ? t('Use the automatic break ({break})', { break: minutesText(ruleBreak) }) : t('Use the automatic break (none)')}
+          </Button>
         {/if}
       </div>
     </Field>
 
-    <Field label="Note (optional)" forId="em-note" error={errors.note}>
+    <Field label={t('Note (optional)')} forId="em-note" error={errors.note}>
       <TextInput
         id="em-note"
         bind:value={noteText}
         bind:el={els.note}
         maxlength={200}
-        placeholder="e.g. Covered for Sam"
+        placeholder={t('e.g. Covered for Sam')}
         invalid={!!errors.note}
         aria-describedby={errors.note ? 'em-note-note' : undefined}
         oninput={() => clear('note')}
@@ -302,8 +305,8 @@
   </form>
 
   {#snippet footer()}
-    <Button variant="secondary" disabled={saving} onclick={dismiss}>Cancel</Button>
-    <Button variant="primary" glow icon="check" type="submit" form="entry-form" loading={saving}>Save</Button>
+    <Button variant="secondary" disabled={saving} onclick={dismiss}>{t('Cancel')}</Button>
+    <Button variant="primary" glow icon="check" type="submit" form="entry-form" loading={saving}>{t('Save')}</Button>
   {/snippet}
 </Modal>
 

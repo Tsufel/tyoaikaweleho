@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, type Snippet } from 'svelte';
+  import { t } from '../i18n';
   import { pushModal, topModal } from '../stores/modals';
   import type { DialogIcon } from '../stores/confirm';
   import { fade, scale } from '../motion';
@@ -102,8 +103,8 @@
 
   function onFocusIn(e: FocusEvent) {
     if (!isTop || !panel) return;
-    const t = e.target as HTMLElement;
-    if (panel.contains(t) || t.closest?.('[data-popover], .ui-tooltip, .toasts')) return;
+    const target = e.target as HTMLElement;
+    if (panel.contains(target) || target.closest?.('[data-popover], .ui-tooltip, .toasts')) return;
     focusFirst();
   }
 
@@ -166,7 +167,7 @@
           {/if}
           <h2 id={titleId}>{title}</h2>
           {#if closeButton && onclose}
-            <button class="modal-close" type="button" aria-label="Close" onclick={() => onclose?.()}>
+            <button class="modal-close" type="button" aria-label={t('Close')} onclick={() => onclose?.()}>
               <Icon name="x" size={18} />
             </button>
           {/if}

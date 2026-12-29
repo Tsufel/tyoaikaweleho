@@ -1,5 +1,6 @@
 import { get, writable } from 'svelte/store';
 import { api } from '../api/bridge';
+import { t, tn } from '../i18n';
 import { loadView } from '../lazyView';
 import type { Achievement, AchievementTier, AchievementsData, TimerState } from '../api/types';
 import { openSheet } from './confirm';
@@ -64,7 +65,7 @@ export const unlockedCount = (d: AchievementsData | null) => d?.items.filter((i)
 /** Open the sheet. A sheet that can't load (a broken install) says so and logs
  *  why, instead of the click doing nothing. */
 export async function openAchievements(): Promise<void> {
-  const sheet = await loadView('Achievements', 'achievements', () => import('../../views/achievements/AchievementsSheet.svelte'));
+  const sheet = await loadView('Achievements', t('achievements##view'), () => import('../../views/achievements/AchievementsSheet.svelte'));
   if (sheet) await openSheet<Record<string, never>, void>(sheet, {});
 }
 
@@ -106,7 +107,7 @@ async function checkOnce(): Promise<void> {
     r = null;
   }
   if (!r?.ok) {
-    achievementsError.set("Couldn't load achievements.");
+    achievementsError.set(t("Couldn't load achievements."));
     return;
   }
   achievementsError.set(null);
@@ -152,9 +153,9 @@ async function checkOnce(): Promise<void> {
   const summed = fresh.filter((a) => !parade.includes(a));
   const rest = summed.length;
   if (rest) {
-    toast(`🏆 …and ${rest} more achievement${rest === 1 ? '' : 's'} unlocked`, {
+    toast(tn(rest, '🏆 …and {n} more achievement unlocked', '🏆 …and {n} more achievements unlocked'), {
       tone: 'success',
-      label: 'View',
+      label: t('View'),
       action: () => void openAchievements(),
       undo: false,
       ms: 10000,
@@ -168,9 +169,9 @@ function showBackfillToast() {
   const n = backfillToast;
   if (!n || onShift(get(timer))) return;
   backfillToast = 0;
-  toast(`🏆 You've already earned ${n} achievement${n === 1 ? '' : 's'}`, {
+  toast(tn(n, "🏆 You've already earned {n} achievement", "🏆 You've already earned {n} achievements"), {
     tone: 'success',
-    label: 'View',
+    label: t('View'),
     action: () => void openAchievements(),
     undo: false,
     ms: 10000,
@@ -197,8 +198,8 @@ export function startAchievements(): void {
   let was = onShift(get(timer));
   unsubs = [
     month.subscribe(() => schedule()),
-    timer.subscribe((t) => {
-      const now = onShift(t);
+    timer.subscribe((state) => {
+      const now = onShift(state);
       if (was && !now) schedule();
       was = now;
     }),

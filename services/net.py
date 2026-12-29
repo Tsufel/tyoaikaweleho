@@ -15,6 +15,8 @@ import ssl
 import urllib.error
 import urllib.request
 
+from i18n import _
+
 
 @functools.cache
 def ssl_context() -> ssl.SSLContext:
@@ -49,9 +51,9 @@ def is_cert_error(exc: BaseException) -> bool:
 def describe_error(exc: BaseException) -> str:
     """Error text for the user; certificate failures get a plain explanation."""
     if is_cert_error(exc):
-        return ("GitHub's security certificate could not be verified, so the "
-                "connection was stopped.\n\nAntivirus HTTPS scanning, a network "
-                "proxy or a wrong date and time on this PC can cause this.")
+        return _("GitHub's security certificate could not be verified, so the "
+                 "connection was stopped.\n\nAntivirus HTTPS scanning, a network "
+                 "proxy or a wrong date and time on this PC can cause this.")
     return str(exc)
 
 
@@ -81,18 +83,18 @@ def describe_check_failure(exc: BaseException) -> str:
     if kind == "certificate":
         return describe_error(exc)
     if kind == "timeout":
-        return ("GitHub took too long to answer. The connection may be slow "
-                "or busy — try again in a moment.")
+        return _("GitHub took too long to answer. The connection may be slow "
+                 "or busy — try again in a moment.")
     if kind == "offline":
-        return ("GitHub could not be reached. Check that this PC is connected "
-                "to the internet, then try again.")
+        return _("GitHub could not be reached. Check that this PC is connected "
+                 "to the internet, then try again.")
     if kind == "http":
         code = getattr(exc, "code", None)
         if code in (403, 429):
-            return ("GitHub is limiting requests right now (too many checks). "
-                    "Try again in an hour.")
+            return _("GitHub is limiting requests right now (too many checks). "
+                     "Try again in an hour.")
         if isinstance(code, int) and code >= 500:
-            return (f"GitHub had a problem answering (error {code}). "
-                    "Try again later.")
-        return f"GitHub turned the request down (error {code}). Try again later."
-    return "Something went wrong while talking to GitHub. Try again later."
+            return _("GitHub had a problem answering (error {code}). "
+                     "Try again later.", code=code)
+        return _("GitHub turned the request down (error {code}). Try again later.", code=code)
+    return _("Something went wrong while talking to GitHub. Try again later.")

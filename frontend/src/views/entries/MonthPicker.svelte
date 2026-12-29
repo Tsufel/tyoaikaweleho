@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, upperFirst } from '../../lib/i18n';
   import { MONTHS, MONTHS_SHORT } from '../../lib/time';
   import Button from '../../lib/ui/Button.svelte';
   import Field from '../../lib/ui/Field.svelte';
@@ -33,7 +34,7 @@
 
   function go() {
     if (y === null) {
-      yearError = 'Enter a year between 1900 and 9999.';
+      yearError = t('Enter a year between 1900 and 9999.');
       return;
     }
     onpick(y, m);
@@ -47,8 +48,7 @@
       e.stopPropagation();
       step(d);
     } else if (e.key === 'Enter') {
-      const t = e.target as HTMLElement;
-      if (t.tagName === 'BUTTON') return;
+      if ((e.target as HTMLElement).tagName === 'BUTTON') return;
       e.preventDefault();
       e.stopPropagation();
       go();
@@ -56,27 +56,27 @@
   }
 </script>
 
-<Modal title="Go to month" icon="info" size="sm" onclose={oncancel} closeButton initialFocus="#mp-year">
+<Modal title={t('Go to month')} icon="info" size="sm" onclose={oncancel} closeButton initialFocus="#mp-year">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="picker" onkeydown={onKeydown}>
     <div class="current" aria-live="polite">
-      <button type="button" class="step lg-gel" aria-label="Previous month" onclick={() => step(-1)}>
+      <button type="button" class="step lg-gel" aria-label={t('Previous month')} onclick={() => step(-1)}>
         <Icon name="chevron-left" size={18} />
       </button>
-      <span class="label">{MONTHS[m - 1]} <span class="num">{y ?? yearText}</span></span>
-      <button type="button" class="step lg-gel" aria-label="Next month" onclick={() => step(1)}>
+      <span class="label">{upperFirst(MONTHS[m - 1])} <span class="num">{y ?? yearText}</span></span>
+      <button type="button" class="step lg-gel" aria-label={t('Next month')} onclick={() => step(1)}>
         <Icon name="chevron-right" size={18} />
       </button>
     </div>
 
-    <div class="grid" role="radiogroup" aria-label="Month">
+    <div class="grid" role="radiogroup" aria-label={t('Month')}>
       {#each MONTHS_SHORT as name, i (name)}
         {@const n = i + 1}
         <button
           type="button"
           role="radio"
           aria-checked={n === m}
-          aria-label={MONTHS[i]}
+          aria-label={upperFirst(MONTHS[i])}
           class:selected={n === m}
           class:today={y === now.getFullYear() && n === now.getMonth() + 1}
           tabindex={n === m ? 0 : -1}
@@ -88,7 +88,7 @@
       {/each}
     </div>
 
-    <Field label="Year" forId="mp-year" error={yearError} hint="↑/↓ month · PgUp/PgDn year · Enter to go">
+    <Field label={t('Year')} forId="mp-year" error={yearError} hint={t('↑/↓ month · PgUp/PgDn year · Enter to go')}>
       <TextInput
         id="mp-year"
         bind:value={yearText}
@@ -103,8 +103,8 @@
   </div>
 
   {#snippet footer()}
-    <Button variant="secondary" onclick={oncancel}>Cancel</Button>
-    <Button variant="primary" glow icon="calendar" onclick={go}>Go</Button>
+    <Button variant="secondary" onclick={oncancel}>{t('Cancel')}</Button>
+    <Button variant="primary" glow icon="calendar" onclick={go}>{t('Go')}</Button>
   {/snippet}
 </Modal>
 

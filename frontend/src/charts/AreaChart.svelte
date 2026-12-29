@@ -5,6 +5,7 @@
   import { Tween } from 'svelte/motion';
   import { cubicOut } from 'svelte/easing';
   import type { Granularity, StatsBucket } from '../lib/api/types';
+  import { t } from '../lib/i18n';
   import { reduced } from '../lib/motion';
   import { formatDuration, formatMoney } from '../lib/time';
   import { layoutPoint } from '../lib/zoom';
@@ -19,7 +20,7 @@
   let {
     buckets,
     model,
-    previousName = 'Before',
+    previousName = t('Before'),
     label,
     granularity,
     height = 220,
@@ -131,9 +132,9 @@
   const announce = $derived.by(() => {
     if (!act || active === null) return '';
     const parts = ahead
-      ? [`${act.label}: not yet`]
-      : [`${act.label}: ${formatMoney(act.earnings)}`, `running total ${formatMoney(totals[active])}`];
-    if (paceHere !== null) parts.push(`at this pace ${formatMoney(paceHere)}`);
+      ? [t('{label}: not yet', { label: act.label })]
+      : [`${act.label}: ${formatMoney(act.earnings)}`, t('running total {money}', { money: formatMoney(totals[active]) })];
+    if (paceHere !== null) parts.push(t('at this pace {money}', { money: formatMoney(paceHere) }));
     if (prevHere !== null) parts.push(`${previousName} ${formatMoney(prevHere)}`);
     return parts.join(', ');
   });
@@ -145,8 +146,8 @@
     class="focus-box"
     role="group"
     tabindex="0"
-    aria-label="{label}. Use the arrow keys to read each point."
-    aria-roledescription="area chart"
+    aria-label={t('{label}. Use the arrow keys to read each point.', { label })}
+    aria-roledescription={t('area chart')}
     {onkeydown}
     onpointermove={pick}
     onpointerleave={() => {
@@ -174,9 +175,9 @@
           </linearGradient>
         </defs>
         <g transform="translate({M.left},{M.top})">
-          {#each scale.ticks as t (t)}
-            <line class="grid" x1="0" x2={plotW} y1={scale.y(t)} y2={scale.y(t)} />
-            <text class="axis" x="-10" y={scale.y(t)} dy="0.32em" text-anchor="end">{axisMoney(t)}</text>
+          {#each scale.ticks as v (v)}
+            <line class="grid" x1="0" x2={plotW} y1={scale.y(v)} y2={scale.y(v)} />
+            <text class="axis" x="-10" y={scale.y(v)} dy="0.32em" text-anchor="end">{axisMoney(v)}</text>
           {/each}
           <line class="baseline" x1="0" x2={plotW} y1={plotH} y2={plotH} />
 
@@ -228,12 +229,12 @@
         <ChartTooltip x={M.left + p[0]} y={M.top + p[1]} {width}>
           <div class="t-title">{act.label}</div>
           {#if ahead}
-            <div class="t-row t-muted">Not worked yet</div>
-            {#if paceHere !== null}<div class="t-row">At this pace <b>{formatMoney(paceHere)}</b></div>{/if}
+            <div class="t-row t-muted">{t('Not worked yet')}</div>
+            {#if paceHere !== null}<div class="t-row">{t('At this pace')} <b>{formatMoney(paceHere)}</b></div>{/if}
           {:else}
-            <div class="t-row">Earned <b>{formatMoney(act.earnings)}</b></div>
-            <div class="t-row">Running total <b>{formatMoney(totals[active])}</b></div>
-            <div class="t-row">Hours <b>{formatDuration(act.minutes)}</b></div>
+            <div class="t-row">{t('Earned')} <b>{formatMoney(act.earnings)}</b></div>
+            <div class="t-row">{t('Running total')} <b>{formatMoney(totals[active])}</b></div>
+            <div class="t-row">{t('Hours')} <b>{formatDuration(act.minutes)}</b></div>
           {/if}
           {#if prevHere !== null}
             <div class="t-row t-prev">{previousName} <b>{formatMoney(prevHere)}</b></div>

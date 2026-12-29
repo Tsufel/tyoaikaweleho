@@ -16,10 +16,11 @@ import type {
 } from '../../lib/api/types';
 import { balanceDefault, balanceProblem, parseSigned, signedClock, type BalanceField } from '../../lib/balance';
 import { BREAK_RULE_DEFAULT, breakRuleError } from '../../lib/breaks';
+import { t } from '../../lib/i18n';
 import { PAY_RATES_START, rateOn, withoutRepeats, withRateFrom } from '../../lib/pay';
 import { REMINDERS_DEFAULT, remindersError } from '../../lib/reminders';
-import { SHORTCUT_GROUPS } from '../../lib/shortcutList';
-import { parseDateInput, parsePayRate, parseTimeInput, toIsoDate } from '../../lib/time';
+import { SHORTCUT_GROUPS, type ShortcutRow } from '../../lib/shortcutList';
+import { formatMoney, parseDateInput, parsePayRate, parseTimeInput, toIsoDate } from '../../lib/time';
 
 /** Which shifts a changed pay rate counts for. */
 export type PayFrom = 'today' | 'date' | 'all';
@@ -139,7 +140,7 @@ export function withPayRows(f: SettingsForm, rows: readonly PayRateRow[], today:
 /** Why the new rate's date can't be saved, or null. */
 export function payDateError(f: SettingsForm): string | null {
   if (!payChanged(f) || f.pay_from !== 'date' || parseDateInput(f.pay_from_date)) return null;
-  return 'Enter the date the new rate starts (e.g. 1.2.2027).';
+  return t('Enter the date the new rate starts (e.g. 1.2.2027).');
 }
 
 // ── Automatic break ──────────────────────────────────────────────
@@ -346,7 +347,7 @@ export function fieldOf(name: string | undefined): FormField | null {
 /** Preview of the hourly rate for the hint line, or null when unparsable. */
 export function payPreview(rate: number | null, targetHours: number): string | null {
   if (rate === null) return null;
-  return `€${(rate * targetHours).toFixed(2)} for a ${formatTarget(targetHours)} day`;
+  return t('{money} for a {hours} day', { money: formatMoney(rate * targetHours), hours: formatTarget(targetHours) });
 }
 
 /** Rates above this get a "check the decimal point" nudge. */
@@ -355,7 +356,7 @@ export const HIGH_PAY_RATE = 200;
 /** Non-blocking warning for a suspiciously high hourly rate, else null. */
 export function payRateWarning(rate: number | null): string | null {
   if (rate === null || !(rate > HIGH_PAY_RATE)) return null;
-  return "That's a high hourly rate. Check the decimal point.";
+  return t("That's a high hourly rate. Check the decimal point.");
 }
 
 // ── Updates ──────────────────────────────────────────────────────
@@ -369,7 +370,7 @@ export type CheckState =
 
 export function dlcNewerNote(dlc: VersionCheck | null | undefined): string | null {
   if (!dlc?.available || !dlc.latest) return null;
-  return `A newer Image OCR DLC (v${dlc.latest}) is available — see the DLC Store below.`;
+  return t('A newer Image OCR DLC (v{version}) is available — see the DLC Store below.', { version: dlc.latest });
 }
 
 export function checkOutcome(
@@ -384,14 +385,15 @@ export function checkOutcome(
 
 /** v1.3 manual-check text. */
 export function upToDateMessage(version: string, dlcNote: string | null): string {
-  return `You're up to date (v${version}).` + (dlcNote ? `\n\n${dlcNote}` : '');
+  return t("You're up to date (v{version}).", { version }) + (dlcNote ? `\n\n${dlcNote}` : '');
 }
 
 export function updatePromptMessage(version: string, current: string): string {
-  return (
-    `Version ${version} is available (you have ${current}).\n\n` +
-    'Download and install now?\n\n(The app will close and relaunch automatically.)'
-  );
+  return [
+    t('Version {version} is available (you have {current}).', { version, current }),
+    t('Download and install now?'),
+    t('(The app will close and relaunch automatically.)'),
+  ].join('\n\n');
 }
 
 // ── DLC ──────────────────────────────────────────────────────────
@@ -412,22 +414,22 @@ export function dlcView(d: DlcStatus): DlcView {
   if (d.state === 'missing') {
     return {
       tone: 'idle',
-      badge: 'Not installed',
-      headline: 'Image OCR',
+      badge: t('Not installed'),
+      headline: t('Image OCR'),
       detail: null,
-      primary: { action: 'install', label: 'Install Image OCR' },
+      primary: { action: 'install', label: t('Install Image OCR') },
       canRemove: false,
     };
   }
   if (d.state === 'incompatible') {
     return {
       tone: 'warning',
-      badge: d.version ? `v${d.version} · needs update` : 'Needs update',
-      headline: 'Image OCR — not compatible with this app version',
-      detail: d.message ?? 'Update the DLC to use Import from image again.',
+      badge: d.version ? t('v{version} · needs update', { version: d.version }) : t('Needs update'),
+      headline: t('Image OCR — not compatible with this app version'),
+      detail: d.message ?? t('Update the DLC to use Import from image again.'),
       primary: {
         action: 'update',
-        label: d.update_version ? `Update to v${d.update_version}` : 'Update Image OCR',
+        label: d.update_version ? t('Update to v{version}', { version: d.update_version }) : t('Update Image OCR'),
       },
       canRemove: true,
     };
@@ -436,16 +438,16 @@ export function dlcView(d: DlcStatus): DlcView {
     return {
       tone: 'update',
       badge: `v${d.version ?? '?'} → v${d.update_version}`,
-      headline: 'Image OCR — installed, update available',
+      headline: t('Image OCR — installed, update available'),
       detail: d.message,
-      primary: { action: 'update', label: `Update to v${d.update_version}` },
+      primary: { action: 'update', label: t('Update to v{version}', { version: d.update_version }) },
       canRemove: true,
     };
   }
   return {
     tone: 'ok',
-    badge: d.version ? `v${d.version}` : 'Installed',
-    headline: `Image OCR — installed${d.version ? ` (v${d.version})` : ''}`,
+    badge: d.version ? `v${d.version}` : t('Installed'),
+    headline: d.version ? t('Image OCR — installed (v{version})', { version: d.version }) : t('Image OCR — installed'),
     detail: d.message,
     primary: null,
     canRemove: true,
@@ -453,26 +455,23 @@ export function dlcView(d: DlcStatus): DlcView {
 }
 
 export function dlcInstalledMessage(verified: boolean, d: DlcStatus): string {
-  let msg: string;
+  let parts: (string | null)[];
   if (d.state === 'incompatible') {
-    msg = `The Image OCR DLC was downloaded, but it can't be used with this app version.${d.message ? `\n\n${d.message}` : ''}`;
+    parts = [t("The Image OCR DLC was downloaded, but it can't be used with this app version."), d.message];
   } else {
-    msg =
-      'Image OCR DLC installed! ✅\n\n' +
-      (d.ocr_available ? 'Import ▸ From image (OCR) is ready to use.\n\n' : 'Restart the app to activate Import ▸ From image.\n\n') +
-      'Uses Windows built-in OCR — no extra software needed.\n' +
-      'For best results with Finnish timesheets, ensure Finnish\n' +
-      'is added in Windows Settings → Language.';
+    parts = [
+      t('Image OCR DLC installed! ✅'),
+      t(d.ocr_available ? 'Import ▸ From image (OCR) is ready to use.' : 'Restart the app to activate Import ▸ From image.'),
+      t('Uses Windows built-in OCR — no extra software needed.\nFor best results with Finnish timesheets, ensure Finnish\nis added in Windows Settings → Language.'),
+    ];
   }
   if (!verified) {
-    msg +=
-      "\n\n⚠ Note: the publisher hasn't published a checksum for this DLC version, " +
-      'so the download could not be integrity-verified.';
+    parts.push(t("⚠ Note: the publisher hasn't published a checksum for this DLC version, so the download could not be integrity-verified."));
   }
-  return msg;
+  return parts.filter(Boolean).join('\n\n');
 }
 
 // ── Shortcuts table (v1.3 _SHORTCUTS) ────────────────────────────
 // Kept in lib/shortcutList.ts so the cheat sheet and this page can't drift.
 
-export const SHORTCUTS: { keys: string[]; what: string }[] = SHORTCUT_GROUPS.flatMap((g) => g.rows);
+export const SHORTCUTS: ShortcutRow[] = SHORTCUT_GROUPS.flatMap((g) => g.rows);

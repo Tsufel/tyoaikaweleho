@@ -1,7 +1,10 @@
 import {
   entryMinutes,
   formatDuration,
+  formatHours,
   formatMoney,
+  formatPercent,
+  formatSpan,
   fromIsoDateTime,
   hhmm,
   isLongShift,
@@ -14,15 +17,16 @@ import {
 import type { AbsenceKind, BreakRule, MonthData, WorkEntry } from '../../lib/api/types';
 import { BREAK_RULE_DEFAULT, minutesText, timerBreak } from '../../lib/breaks';
 import { holidayName } from '../../lib/holidays';
+import { finnish, lowerFirst, t, tn } from '../../lib/i18n';
 
-export const IDLE_TEXT = 'Press START (F5) to begin tracking';
+export const IDLE_TEXT = t('Press START (F5) to begin tracking');
 
 /** Asks no one on sick leave to work. */
 const DAY_OFF_LINE: Record<AbsenceKind, string> = {
-  holiday: 'Holiday today. Working anyway?',
-  sick: 'Sick leave today. Get well soon.',
-  flex: 'Flex day today. Working anyway?',
-  other: 'Day off today. Working anyway?',
+  holiday: t('Holiday today. Working anyway?'),
+  sick: t('Sick leave today. Get well soon.'),
+  flex: t('Flex day today. Working anyway?'),
+  other: t('Day off today. Working anyway?'),
 };
 
 /** The idle line under the ring: a greeting for the day and time, F5 hint
@@ -30,18 +34,21 @@ const DAY_OFF_LINE: Record<AbsenceKind, string> = {
  *  the rest. */
 export function idleGreeting(now: Date = new Date(), dayOff: AbsenceKind | null = null): string {
   const holiday = holidayName(now);
-  if (holiday) return `${holiday} today. Working anyway? ${IDLE_TEXT}`;
+  if (holiday) {
+    const name = finnish ? lowerFirst(holiday) : holiday; // the names are Finnish in both languages
+    return `${t('{holiday} today. Working anyway?', { holiday: name })} ${IDLE_TEXT}`;
+  }
   if (dayOff) return `${DAY_OFF_LINE[dayOff]} ${IDLE_TEXT}`;
   const day = now.getDay();
-  if (day === 0 || day === 6) return `Weekend shift? ${IDLE_TEXT}`;
+  if (day === 0 || day === 6) return `${t('Weekend shift?')} ${IDLE_TEXT}`;
   const h = now.getHours();
-  if (h < 5) return `Up late? ${IDLE_TEXT}`;
+  if (h < 5) return `${t('Up late?')} ${IDLE_TEXT}`;
   // New Year's Eve is a working day in Finland, so it isn't a holiday here
-  if (now.getMonth() === 11 && now.getDate() === 31) return `Last shift of the year? ${IDLE_TEXT}`;
-  if (day === 5 && h >= 12 && h < 18) return `Friday afternoon. Almost there. ${IDLE_TEXT}`;
-  if (h < 12) return `Good morning. ${IDLE_TEXT}`;
-  if (h < 18) return `Good afternoon. ${IDLE_TEXT}`;
-  return `Good evening. ${IDLE_TEXT}`;
+  if (now.getMonth() === 11 && now.getDate() === 31) return `${t('Last shift of the year?')} ${IDLE_TEXT}`;
+  if (day === 5 && h >= 12 && h < 18) return `${t('Friday afternoon. Almost there.')} ${IDLE_TEXT}`;
+  if (h < 12) return `${t('Good morning.')} ${IDLE_TEXT}`;
+  if (h < 18) return `${t('Good afternoon.')} ${IDLE_TEXT}`;
+  return `${t('Good evening.')} ${IDLE_TEXT}`;
 }
 
 /** SVG ring geometry (viewBox units), shared with the fire layer. */
@@ -84,7 +91,8 @@ export function weekMinutesSaved(month: MonthData | null | undefined, today: Dat
 /** "This week 31h 20m of 40h" (the daily target × 5 days). */
 export function weekText(minutes: number, targetHours: number): string {
   const week = Math.max(1, targetHours || 8) * 5;
-  return `This week ${formatDuration(Math.max(0, Math.floor(minutes)))} of ${week}h`;
+  const done = formatDuration(Math.max(0, Math.floor(minutes)));
+  return t('This week {done} of {target}', { done, target: formatHours(week) });
 }
 
 /** localStorage key: "1" when the start / job / week lines under the ring are
@@ -122,7 +130,11 @@ export function stillWorkingDue(elapsedSeconds: number, targetHours: number): bo
 export function stillWorkingText(elapsedSeconds: number, targetHours: number): string {
   const hours = Math.max(1, targetHours || 8);
   const mins = Math.floor(Math.max(0, elapsedSeconds) / 60);
-  return `${formatDuration(mins)} on the clock, ${formatDuration(Math.max(0, mins - hours * 60))} past your ${hours}h target.`;
+  return t('{clock} on the clock, {over} past your {target} target.', {
+    clock: formatDuration(mins),
+    over: formatDuration(Math.max(0, mins - hours * 60)),
+    target: formatHours(hours),
+  });
 }
 
 /** Line under the running clock: "62% of 8h · done 16:30" while short of the
@@ -131,12 +143,14 @@ export function stillWorkingText(elapsedSeconds: number, targetHours: number): s
 export function targetText(elapsedSeconds: number, targetHours: number, now: number = Date.now(), paused = false): string {
   const hours = Math.max(1, targetHours || 8);
   const left = hours * 3600 - Math.max(0, elapsedSeconds);
+  const target = formatHours(hours);
   if (left > 0) {
-    const pct = Math.floor(ringProgress(elapsedSeconds, hours) * 100);
-    return `${pct}% of ${hours}h${paused ? '' : ` · done ${hhmm(new Date(now + left * 1000))}`}`;
+    const pct = formatPercent(Math.floor(ringProgress(elapsedSeconds, hours) * 100));
+    if (paused) return t('{pct} of {target}', { pct, target });
+    return t('{pct} of {target} · done {time}', { pct, target, time: hhmm(new Date(now + left * 1000)) });
   }
   const over = Math.floor(-left / 60);
-  return over < 1 ? `${hours}h reached` : `${formatDuration(over)} over ${hours}h`;
+  return over < 1 ? t('{target} reached', { target }) : t('{over} over {target}', { over: formatDuration(over), target });
 }
 
 // violet → cyan → teal (target reached) → lime → amber (double target)
@@ -180,34 +194,35 @@ export type FireBadge = { emoji: string; text: string } | null;
 export function fireBadge(running: boolean, elapsedSeconds: number, targetHours: number): FireBadge {
   if (!running) return null;
   const p = ringProgress(elapsedSeconds, targetHours);
-  if (elapsedSeconds < 15 * 60) return { emoji: '🔥', text: 'warming up' };
-  if (p < 1) return { emoji: '🔥', text: 'on fire' };
-  if (p < 1.25) return { emoji: '🔥🔥', text: 'unstoppable' };
-  return { emoji: '☄️', text: 'inferno' };
+  if (elapsedSeconds < 15 * 60) return { emoji: '🔥', text: t('warming up') };
+  if (p < 1) return { emoji: '🔥', text: t('on fire') };
+  if (p < 1.25) return { emoji: '🔥🔥', text: t('unstoppable') };
+  return { emoji: '☄️', text: t('inferno') };
 }
 
 /** "Started 09:12 (yesterday)" — v1.3 TimerPanel._running_text, without the job. */
 export function startedText(startIso: string | null, now: Date = new Date()): string {
   const start = startIso ? fromIsoDateTime(startIso) : null;
-  if (!start) return 'Started —';
-  let text = `Started ${hhmm(start)}`;
+  if (!start) return t('Started —');
+  const time = hhmm(start);
   const a = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
   const b = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const days = Math.round((b - a) / 86_400_000);
-  if (days === 1) text += ' (yesterday)';
-  else if (days) text += ` (${strftime(start, '%a %d %b')})`;
-  return text;
+  if (days === 1) return t('Started {time} (yesterday)', { time });
+  if (days) return t('Started {time} ({day})', { time, day: strftime(start, '%a %d %b') });
+  return t('Started {time}', { time });
 }
 
 /** Full v1.3 status line: "Started 09:12 (yesterday)  ·  Support  ·  running…". */
 export function runningText(startIso: string | null, job: string, now: Date = new Date()): string {
-  return `${startedText(startIso, now)}  ·  ${job || '—'}  ·  running…`;
+  return `${startedText(startIso, now)}  ·  ${job || '—'}  ·  ${t('running…')}`;
 }
 
 /** "Paused since 11:30", with the weekday when that wasn't today. */
 export function pausedText(sinceMs: number, now: Date = new Date()): string {
   const d = new Date(sinceMs);
-  return `Paused since ${toIsoDate(d) === toIsoDate(now) ? '' : `${strftime(d, '%a')} `}${hhmm(d)}`;
+  const time = toIsoDate(d) === toIsoDate(now) ? hhmm(d) : `${strftime(d, '%a')} ${hhmm(d)}`;
+  return t('Paused since {time}', { time });
 }
 
 /** Elapsed seconds → 'HH:MM:SS' split into glyphs for the rolling clock. */
@@ -224,8 +239,8 @@ export function spokenDuration(seconds: number): string {
   const h = Math.floor(m / 60);
   const mm = m % 60;
   const parts: string[] = [];
-  if (h) parts.push(`${h} hour${h === 1 ? '' : 's'}`);
-  parts.push(`${mm} minute${mm === 1 ? '' : 's'}`);
+  if (h) parts.push(tn(h, '{n} hour', '{n} hours'));
+  parts.push(tn(mm, '{n} minute', '{n} minutes'));
   return parts.join(' ');
 }
 
@@ -244,13 +259,13 @@ export function ringPoint(progress: number, r: number = RING.r, size: number = R
 /** Recovery dialog date line: 'Tue 2026-09-23'. */
 export function recoveryDate(startIso: string): string {
   const d = fromIsoDateTime(startIso);
-  return d ? `${strftime(d, '%a')} ${toIsoDate(d)}` : startIso;
+  if (!d) return startIso;
+  return finnish ? strftime(d, '%a %d %b %Y') : `${strftime(d, '%a')} ${toIsoDate(d)}`;
 }
 
 /** '3h 07m' like the v1.3 recovery dialog (hours uncapped). */
 export function elapsedHM(fromMs: number, nowMs: number = Date.now()): string {
-  const m = Math.max(0, Math.floor((nowMs - fromMs) / 60_000));
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  return formatDuration((nowMs - fromMs) / 60_000);
 }
 
 /** Toast after a saved shift: 'Shift saved — 8h 00m · €160.00 earned' (pay
@@ -264,20 +279,24 @@ export function savedToastText(
   breakMinutes = 0,
   supplement = 0,
 ): string {
-  if (minutes == null) return 'Shift saved';
+  if (minutes == null) return t('Shift saved');
   const eur = (minutes / 60) * payRate + supplement;
-  const pay = payRate > 0 ? ` · ${formatMoney(eur)} earned` : '';
+  const time = formatDuration(minutes);
+  const saved =
+    breakMinutes > 0
+      ? t('Shift saved — {time} after a {break} break', { time, break: minutesText(breakMinutes) })
+      : t('Shift saved — {time}', { time });
+  const pay = payRate > 0 ? ` · ${t('{pay} earned', { pay: formatMoney(eur) })}` : '';
   const extra = fun && payRate > 0 ? earningsEquivalent(eur) : null;
-  const less = breakMinutes > 0 ? ` after a ${minutesText(breakMinutes)} break` : '';
-  return `Shift saved — ${formatDuration(minutes)}${less}${pay}${extra ? `. ${extra}` : ''}`;
+  return `${saved}${pay}${extra ? `. ${extra}` : ''}`;
 }
 
 /** "5 hours ago" / "2 days ago" for how long an unfinished shift has sat. */
 export function sinceText(minutes: number): string {
   const h = Math.floor(Math.max(0, minutes) / 60);
-  if (h < 1) return 'less than an hour ago';
-  if (h < 48) return `${h} hour${h === 1 ? '' : 's'} ago`;
-  return `${Math.floor(h / 24)} days ago`;
+  if (h < 1) return t('less than an hour ago');
+  if (h < 48) return tn(h, '1 hour ago', '{n} hours ago');
+  return t('{n} days ago', { n: Math.floor(h / 24) });
 }
 
 /** Hint beside the recovery end time: length and pay, '(+1 day)' past
@@ -292,16 +311,18 @@ export function recoveryEndNote(
   pausedOf: (minutes: number) => number = () => 0,
   supplementOf: (end: string, breakMinutes: number) => number = () => 0,
 ): { text: string; tone: 'muted' | 'warning' } | null {
-  const t = parseTimeInput(end);
-  if (!t) return null;
-  const minutes = entryMinutes(timeIn, t);
-  if (minutes === 0) return { text: `Must be after the start (${timeIn})`, tone: 'warning' };
+  const timeOut = parseTimeInput(end);
+  if (!timeOut) return null;
+  const minutes = entryMinutes(timeIn, timeOut);
+  if (minutes === 0) return { text: t('Must be after the start ({time})', { time: timeIn }), tone: 'warning' };
   const brk = timerBreak(minutes, pausedOf(minutes), rule).break_minutes;
   const paid = minutes - brk;
-  const eur = (paid / 60) * (payRate || 0) + supplementOf(t, brk);
-  let text = `${formatDuration(paid)}${brk ? ` after a ${minutesText(brk)} break` : ''} · ${formatMoney(eur)}`;
-  if (isOvernight(timeIn, t)) text += ' (+1 day)';
-  if (isLongShift(minutes)) return { text: `${text} — unusually long`, tone: 'warning' };
+  const eur = (paid / 60) * (payRate || 0) + supplementOf(timeOut, brk);
+  const time = formatDuration(paid);
+  const length = brk ? t('{time} after a {break} break', { time, break: minutesText(brk) }) : time;
+  let text = `${length} · ${formatMoney(eur)}`;
+  if (isOvernight(timeIn, timeOut)) text += ` (${t('+1 day')})`;
+  if (isLongShift(minutes)) return { text: `${text} — ${t('unusually long')}`, tone: 'warning' };
   return { text, tone: 'muted' };
 }
 
@@ -395,24 +416,20 @@ export function dialDay(pickedMs: number, nowMs: number): '' | 'yesterday' {
 
 /** "1h 15m ago" / "25m ago" for a picked start. */
 export function agoText(pickedMs: number, nowMs: number): string {
-  const m = Math.max(0, Math.floor((nowMs - pickedMs) / MIN_MS));
-  const h = Math.floor(m / 60);
-  return h ? `${h}h ${String(m % 60).padStart(2, '0')}m ago` : `${m}m ago`;
+  return t('{time} ago', { time: formatSpan((nowMs - pickedMs) / MIN_MS) });
 }
 
 /** #124: what the money earned so far would buy, biggest thing that fits once:
  *  'That's about 3 coffees'. null below one coffee (or a NaN/negative amount). */
 const EQUIVALENTS = [
-  { price: 250, one: 'weekend at a mökki', many: 'weekends at a mökki' },
-  { price: 60, one: 'concert ticket', many: 'concert tickets' },
-  { price: 13, one: 'lunch buffet', many: 'lunch buffets' },
-  { price: 3.5, one: 'coffee', many: 'coffees' },
-] as const;
+  { price: 250, text: (n: number) => tn(n, "That's about 1 weekend at a mökki", "That's about {n} weekends at a mökki") },
+  { price: 60, text: (n: number) => tn(n, "That's about 1 concert ticket", "That's about {n} concert tickets") },
+  { price: 13, text: (n: number) => tn(n, "That's about 1 lunch buffet", "That's about {n} lunch buffets") },
+  { price: 3.5, text: (n: number) => tn(n, "That's about 1 coffee", "That's about {n} coffees") },
+];
 
 export function earningsEquivalent(eur: number): string | null {
   if (!Number.isFinite(eur)) return null;
   const item = EQUIVALENTS.find((e) => eur >= e.price);
-  if (!item) return null;
-  const n = Math.floor(eur / item.price);
-  return `That's about ${n} ${n === 1 ? item.one : item.many}`;
+  return item ? item.text(Math.floor(eur / item.price)) : null;
 }

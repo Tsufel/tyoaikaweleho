@@ -8,6 +8,7 @@
   import { rangeText } from '../../lib/absences';
   import { signedText } from '../../lib/balance';
   import { minutesText } from '../../lib/breaks';
+  import { t, upperFirst } from '../../lib/i18n';
   import { fly } from '../../lib/motion';
   import { settings } from '../../lib/stores/settings';
   import { timer } from '../../lib/stores/timer';
@@ -53,8 +54,8 @@
   const parts = $derived(
     data
       ? [
-          { label: 'This week', part: data.week },
-          { label: 'This month', part: data.month },
+          { label: t('This week'), part: data.week },
+          { label: t('This month'), part: data.month },
         ]
       : [],
   );
@@ -65,9 +66,13 @@
   <div in:fly={{ y: 16 }}>
     <GlassCard tag="section" padding="18px 20px" aria-labelledby="stats-balance">
       <div class="head">
-        <h3 id="stats-balance">Time balance</h3>
+        <h3 id="stats-balance">{t('Time balance')}</h3>
         <span class="sub">
-          {#if ahead}Counting starts {day(data.from)}{:else}{day(data.from)} to {data.as_of === today ? 'today' : 'yesterday'}{/if}
+          {#if ahead}
+            {t('Counting starts {day}', { day: day(data.from) })}
+          {:else}
+            {t(data.as_of === today ? '{day} to today' : '{day} to yesterday', { day: day(data.from) })}
+          {/if}
         </span>
       </div>
       <div class="figures">
@@ -78,7 +83,7 @@
               <div>
                 <dt>{p.label}</dt>
                 <dd class="tn"><b>{diff(p.part)}</b></dd>
-                <dd class="sub tn">{minutesText(p.part.worked)} of {minutesText(p.part.target)}</dd>
+                <dd class="sub tn">{t('{worked} of {target}', { worked: minutesText(p.part.worked), target: minutesText(p.part.target) })}</dd>
               </div>
             {/each}
           </dl>
@@ -88,12 +93,14 @@
       {#if months.length}
         <table class="tn">
           <thead>
-            <tr><th scope="col">Month</th><th scope="col">Worked</th><th scope="col">Target</th><th scope="col">Change</th><th scope="col">Balance</th></tr>
+            <tr>
+              <th scope="col">{t('Month')}</th><th scope="col">{t('Worked')}</th><th scope="col">{t('Target')}</th><th scope="col">{t('Change')}</th><th scope="col">{t('Balance')}</th>
+            </tr>
           </thead>
           <tbody>
             {#each all ? months : months.slice(0, SHOWN) as m (m.key)}
               <tr>
-                <th scope="row">{m.label}</th>
+                <th scope="row">{upperFirst(m.label)}</th>
                 <td>{minutesText(m.worked)}</td>
                 <td>{minutesText(m.target)}</td>
                 <td>{diff(m)}</td>
@@ -105,7 +112,7 @@
         {#if months.length > SHOWN}
           <div class="more">
             <Button variant="ghost" size="sm" icon={all ? 'chevron-up' : 'chevron-down'} aria-expanded={all} onclick={() => (all = !all)}>
-              {all ? 'Show fewer months' : `Show all ${months.length} months`}
+              {all ? t('Show fewer months') : t('Show all {n} months', { n: months.length })}
             </Button>
           </div>
         {/if}

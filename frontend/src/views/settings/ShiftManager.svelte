@@ -2,6 +2,7 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { onEvent } from '../../lib/api/events';
   import type { JobShift } from '../../lib/api/types';
+  import { t, tn } from '../../lib/i18n';
   import { moved, sameShift } from '../../lib/jobShifts';
   import { flip } from '../../lib/motion';
   import { timer } from '../../lib/stores/timer';
@@ -61,7 +62,7 @@
     try {
       const r = await renameShift(name, draft, onchange);
       if (r.done) {
-        said = `Renamed to ${r.name}`;
+        said = t('Renamed to {name}', { name: r.name });
         await stopRename(r.name);
       } else {
         error = r.error ?? '';
@@ -101,7 +102,7 @@
     busy = true;
     try {
       if (!(await unhideShift(name))) return;
-      said = `${name} is back in the list`;
+      said = t('{name} is back in the list', { name });
       await tick();
       act(visible.findIndex((s) => s.name === name), 'hide')?.focus();
     } finally {
@@ -110,7 +111,7 @@
   }
 
   // ── Order ──
-  const place = (name: string) => (said = `${name}, ${names().indexOf(name) + 1} of ${visible.length}`);
+  const place = (name: string) => (said = t('{name}, {place} of {total}', { name, place: names().indexOf(name) + 1, total: visible.length }));
 
   async function move(i: number, dir: 1 | -1) {
     const { name } = visible[i];
@@ -175,11 +176,11 @@
 </script>
 
 <div class="shifts">
-  <div class="title">Your shifts</div>
+  <div class="title">{t('Your shifts')}</div>
   {#if $shiftsError !== null}
-    <p class="error" role="alert"><Icon name="warning" size={13} /> Could not read the list. {$shiftsError}</p>
+    <p class="error" role="alert"><Icon name="warning" size={13} /> {t('Could not read the list. {error}', { error: $shiftsError })}</p>
   {/if}
-  <ul bind:this={list} class="rows" class:dragging={dragging !== null} aria-label="Your shifts">
+  <ul bind:this={list} class="rows" class:dragging={dragging !== null} aria-label={t('Your shifts')}>
     {#each visible as row, i (row.name)}
       <li class:held={dragging === row.name} animate:flip={{ duration: 160 }}>
         {#if editing === row.name}
@@ -191,13 +192,13 @@
               size="sm"
               autofocus
               invalid={!!error}
-              aria-label="New name for {row.name}"
+              aria-label={t('New name for {name}', { name: row.name })}
               aria-describedby={error ? 'set-shift-name-error' : undefined}
               oninput={() => (error = '')}
               onkeydown={(e: KeyboardEvent) => onRenameKey(e, row.name)}
             />
-            <Button variant="secondary" size="sm" onclick={() => rename(row.name)}>Rename</Button>
-            <Button variant="ghost" size="sm" onclick={() => stopRename(row.name)}>Cancel</Button>
+            <Button variant="secondary" size="sm" onclick={() => rename(row.name)}>{t('Rename')}</Button>
+            <Button variant="ghost" size="sm" onclick={() => stopRename(row.name)}>{t('Cancel')}</Button>
           </div>
           {#if error}
             <p id="set-shift-name-error" class="error" role="alert"><Icon name="warning" size={13} /> {error}</p>
@@ -206,14 +207,14 @@
           <!-- the up and down buttons do the same from the keyboard -->
           <span class="grip" aria-hidden="true" onpointerdown={(e) => startDrag(e, row.name)}><Icon name="grip" size={16} /></span>
           <span class="name" title={row.name}>{row.name}</span>
-          {#if sameShift(row.name, current)}<span class="tag">Default</span>{/if}
+          {#if sameShift(row.name, current)}<span class="tag">{t('Default')}</span>{/if}
           <span class="acts">
             <Button
               variant="ghost"
               size="sm"
               square
               icon="chevron-up"
-              label="Move {row.name} up"
+              label={t('Move {name} up', { name: row.name })}
               data-act="up"
               disabled={i === 0}
               onclick={() => move(i, -1)}
@@ -223,7 +224,7 @@
               size="sm"
               square
               icon="chevron-down"
-              label="Move {row.name} down"
+              label={t('Move {name} down', { name: row.name })}
               data-act="down"
               disabled={i === visible.length - 1}
               onclick={() => move(i, 1)}
@@ -233,8 +234,8 @@
               size="sm"
               square
               icon="edit"
-              label="Rename {row.name}"
-              tooltip="Rename"
+              label={t('Rename {name}', { name: row.name })}
+              tooltip={t('Rename')}
               data-act="rename"
               onclick={() => startRename(row.name)}
             />
@@ -243,8 +244,8 @@
               size="sm"
               square
               icon={inUse(row) ? 'eye-off' : 'trash'}
-              label="{inUse(row) ? 'Hide' : 'Remove'} {row.name}"
-              tooltip={inUse(row) ? 'Hide. Past entries keep it.' : 'Remove'}
+              label={t(inUse(row) ? 'Hide {name}' : 'Remove {name}', { name: row.name })}
+              tooltip={t(inUse(row) ? 'Hide. Past entries keep it.' : 'Remove')}
               data-act="hide"
               disabled={visible.length === 1}
               onclick={() => hide(row, i)}
@@ -262,16 +263,16 @@
         size="sm"
         icon={showHidden ? 'chevron-up' : 'chevron-down'}
         aria-expanded={showHidden}
-        onclick={() => (showHidden = !showHidden)}>{showHidden ? 'Hidden' : 'Show hidden'} ({hidden.length})</Button
+        onclick={() => (showHidden = !showHidden)}>{t(showHidden ? 'Hidden ({n})' : 'Show hidden ({n})', { n: hidden.length })}</Button
       >
     </div>
     {#if showHidden}
-      <ul class="rows" aria-label="Hidden shifts">
+      <ul class="rows" aria-label={t('Hidden shifts')}>
         {#each hidden as row (row.name)}
           <li class="off">
             <span class="name" title={row.name}>{row.name}</span>
-            <span class="uses">{row.uses} {row.uses === 1 ? 'entry' : 'entries'}</span>
-            <Button variant="ghost" size="sm" icon="eye" label="Show {row.name} in the list" onclick={() => unhide(row.name)}>Show</Button>
+            <span class="uses">{tn(row.uses, '1 entry', '{n} entries')}</span>
+            <Button variant="ghost" size="sm" icon="eye" label={t('Show {name} in the list', { name: row.name })} onclick={() => unhide(row.name)}>{t('Show')}</Button>
           </li>
         {/each}
       </ul>

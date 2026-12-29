@@ -3,6 +3,7 @@
   // and the offer hasn't been answered. Any answer sets `pet_hint_seen`, and a
   // toast says where the setting lives, so the offer never comes back.
   import { tick } from 'svelte';
+  import { t } from '../../lib/i18n';
   import type { PetKind } from '../../lib/api/types';
   import { fly } from '../../lib/motion';
   import { navigate } from '../../lib/stores/app';
@@ -12,7 +13,7 @@
   import { DEFAULT_PET_NAME } from './petLogic';
   import PetSprite from './PetSprite.svelte';
 
-  const WHERE = 'Settings ▸ Effects ▸ Pet';
+  const WHERE = t('Settings ▸ Effects ▸ Pet');
 
   let { card }: { card?: HTMLElement } = $props();
 
@@ -57,13 +58,13 @@
     if (kind && kind !== 'off') {
       const name = DEFAULT_PET_NAME[kind];
       if (await petPlaced(host)) {
-        toast(`Say hi to ${name}! Rename or switch your pet in ${WHERE}`, { tone: 'success' });
+        toast(t('Say hi to {name}! Rename or switch your pet in {where}', { name, where: WHERE }), { tone: 'success' });
       } else {
-        toast(`${name} is ready but needs more room: make the window a bit bigger to see it on the Timer card`);
+        toast(t('{name} is ready but needs more room: make the window a bit bigger to see it on the Timer card', { name }));
       }
     } else {
-      toast(`You can get a work pet any time in ${WHERE}`, {
-        label: 'Open Settings',
+      toast(t('You can get a work pet any time in {where}', { where: WHERE }), {
+        label: t('Open Settings'),
         action: () => void navigate('settings'),
         undo: false,
       });
@@ -77,7 +78,7 @@
     e.preventDefault();
     if (explained) return;
     explained = true;
-    toast('Pick Familiar or Wizard to get your pet. Then click it to pet it, or right-click it for its details', {
+    toast(t('Pick Familiar or Wizard to get your pet. Then click it to pet it, or right-click it for its details'), {
       undo: false,
     });
   }
@@ -89,19 +90,19 @@
     ><PetSprite kind="familiar" pose="idle" animate={false} scale={0.3} smooth /></span
   >
   <p class="text">
-    <strong id="pet-hint-title">Want a work pet?</strong>
-    <span class="sub">It keeps you company and charges up as you log hours.</span>
+    <strong id="pet-hint-title">{t('Want a work pet?')}</strong>
+    <span class="sub">{t('It keeps you company and charges up as you log hours.')}</span>
   </p>
   <div class="actions">
-    <Button size="sm" variant="primary" disabled={busy} onclick={(e) => answer('familiar', e)}>Familiar</Button>
-    <Button size="sm" disabled={busy} onclick={(e) => answer('wizard', e)}>Wizard</Button>
+    <Button size="sm" variant="primary" disabled={busy} onclick={(e) => answer('familiar', e)}>{t('Familiar')}</Button>
+    <Button size="sm" disabled={busy} onclick={(e) => answer('wizard', e)}>{t('Wizard')}</Button>
     <Button
       size="sm"
       variant="ghost"
       square
       icon="x"
-      label="No thanks"
-      tooltip="No thanks"
+      label={t('No thanks')}
+      tooltip={t('No thanks')}
       disabled={busy}
       onclick={(e) => answer(null, e)}
     />

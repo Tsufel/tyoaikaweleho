@@ -1,4 +1,5 @@
 import type { BreakRule } from './api/types';
+import { t } from './i18n';
 import { formatDuration } from './time';
 
 // Settings → Automatic break. The rule runs in Python (utils.apply_break_rule)
@@ -77,14 +78,17 @@ export function breakRuleError(r: BreakRule): string | null {
     whole(r.min_shift_minutes) &&
     r.min_shift_minutes > r.deduct_minutes &&
     r.min_shift_minutes <= BREAK_SHIFT_MAX;
-  return ok ? null : `The break must be 1 to ${BREAK_MAX} minutes and shorter than the shift it's for.`;
+  return ok ? null : t("The break must be 1 to {max} minutes and shorter than the shift it's for.", { max: BREAK_MAX });
 }
 
 /** Settings' worked example: "8h 00m on the clock is paid as 7h 30m." */
 export function breakExample(r: BreakRule): string {
   if (breakRuleError(r)) return '';
   const gross = Math.min(BREAK_SHIFT_MAX, r.min_shift_minutes + 120);
-  return `${formatDuration(gross)} on the clock is paid as ${formatDuration(gross - r.deduct_minutes)}.`;
+  return t('{clock} on the clock is paid as {paid}.', {
+    clock: formatDuration(gross),
+    paid: formatDuration(gross - r.deduct_minutes),
+  });
 }
 
 /** "30 min", "1 h 15 min" */

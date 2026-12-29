@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../../lib/api/bridge';
+  import { t } from '../../lib/i18n';
   import { fade, fly } from '../../lib/motion';
   import { unlockQueue } from '../../lib/stores/achievements';
   import { animationsActive, navigate, todayIso } from '../../lib/stores/app';
@@ -110,7 +111,7 @@
     out:fade|global={{ duration: 220 }}
   >
     <div class="body">
-      <span class="kicker">Last week</span>
+      <span class="kicker">{t('Last week')}</span>
       <h2 id="recap-title" class="title">{recap.title}</h2>
       <span class="range">{recap.range}</span>
       <dl class="stats">
@@ -119,9 +120,9 @@
         {/each}
       </dl>
       <p class="note">{recap.note}</p>
-      <button type="button" class="link" onclick={openStats}>See stats</button>
+      <button type="button" class="link" onclick={openStats}>{t('See stats')}</button>
     </div>
-    <button type="button" class="close" aria-label="Dismiss" onclick={close}>×</button>
+    <button type="button" class="close" aria-label={t('Dismiss')} onclick={close}>×</button>
   </div>
 {/if}
 
@@ -172,6 +173,10 @@
     grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
     gap: 8px;
     margin: 10px 0 6px;
+  }
+  /* '35 h 30 min' needs more than an equal share */
+  :global(:root[lang='fi']) .stats {
+    grid-template-columns: repeat(auto-fit, minmax(72px, auto));
   }
   .stats div {
     display: flex;

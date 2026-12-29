@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { t } from '../../lib/i18n';
+  import Rich from '../../lib/i18n/Rich.svelte';
   import { fly, stagger } from '../../lib/motion';
   import { bootstrap } from '../../lib/stores/app';
   import Button from '../../lib/ui/Button.svelte';
@@ -56,25 +58,31 @@
 
 <GlassCard tag="section" class="card" aria-labelledby="s-data" padding="20px" radius="lg">
   <div class="card-in" in:fly={{ y: 12, delay: stagger(index, 50) }}>
-    <h3 id="s-data"><Icon name="file" size={16} /> Your data</h3>
+    <h3 id="s-data"><Icon name="file" size={16} /> {t('Your data')}</h3>
     <p class="muted small">
-      Shifts and settings are saved on this PC{#if dataDir}&nbsp;in <span class="mono path">{dataDir}</span>{/if}.
+      {#if dataDir}
+        <Rich text={t('Shifts and settings are saved on this PC\u00a0in {dir}.')}>
+          {#snippet dir()}<span class="mono path">{dataDir}</span>{/snippet}
+        </Rich>
+      {:else}
+        {t('Shifts and settings are saved on this PC.')}
+      {/if}
     </p>
     <p class="status small" aria-live="polite">
       {#if $backupsError}<span class="bad">{$backupsError}</span>{:else}{status}{/if}
     </p>
     <div class="actions">
       <Button variant="secondary" icon="download" loading={$dataBusy === 'backup'} disabled={busy} onclick={() => void backupNow()}>
-        Back up now
+        {t('Back up now')}
       </Button>
-      <Button variant="ghost" icon="external" onclick={() => void openDataFolder()}>Open data folder</Button>
+      <Button variant="ghost" icon="external" onclick={() => void openDataFolder()}>{t('Open data folder')}</Button>
     </div>
     {#if $backups.length}
       <button type="button" class="link small" aria-expanded={showList} aria-controls="backup-list" onclick={() => (showList = !showList)}>
-        {showList ? 'Hide backups' : 'Restore a backup…'}
+        {t(showList ? 'Hide backups' : 'Restore a backup…')}
       </button>
       {#if showList}
-        <ul id="backup-list" class="list" aria-label="Backups, newest first" in:fly={{ y: 6 }}>
+        <ul id="backup-list" class="list" aria-label={t('Backups, newest first')} in:fly={{ y: 6 }}>
           {#each $backups as b (b.name)}
             <li class:bad-row={!b.ok}>
               <div class="b-main">
@@ -88,28 +96,28 @@
                 variant="ghost"
                 size="sm"
                 icon="undo"
-                label={`Restore the backup from ${formatSavedAt(b.saved_at)}`}
+                label={t('Restore the backup from {date}', { date: formatSavedAt(b.saved_at) })}
                 loading={restoring === b.name}
                 disabled={!b.ok || busy}
                 onclick={() => void restore(b.name)}
               >
-                Restore
+                {t('Restore')}
               </Button>
             </li>
           {/each}
         </ul>
-        <p class="muted small">Restoring asks first and copies your current data to the backups folder before anything is replaced.</p>
+        <p class="muted small">{t('Restoring asks first and copies your current data to the backups folder before anything is replaced.')}</p>
       {/if}
     {/if}
     <div class="log" role="group" aria-labelledby="s-errlog">
-      <h4 id="s-errlog">Error log</h4>
-      <p class="muted small">Something not working? Save a copy of the error log and send it along with a few words on what happened.</p>
+      <h4 id="s-errlog">{t('Error log')}</h4>
+      <p class="muted small">{t('Something not working? Save a copy of the error log and send it along with a few words on what happened.')}</p>
       {#if logStatus}<p class="status small" aria-live="polite">{logStatus}</p>{/if}
       <div class="actions">
         <Button variant="secondary" icon="file" loading={$dataBusy === 'log'} disabled={busy} onclick={() => void saveErrorLog()}>
-          Save a copy…
+          {t('Save a copy…')}
         </Button>
-        <Button variant="ghost" icon="external" onclick={() => void revealErrorLog()}>Show in folder</Button>
+        <Button variant="ghost" icon="external" onclick={() => void revealErrorLog()}>{t('Show in folder')}</Button>
       </div>
     </div>
   </div>

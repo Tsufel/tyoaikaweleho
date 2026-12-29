@@ -3,6 +3,7 @@
   import { absenceText, groupAbsences, kindLabel, rangeText, workdaysText, yearText, yearWorkdays } from '../../lib/absences';
   import { onEvent } from '../../lib/api/events';
   import type { AbsenceRow } from '../../lib/api/types';
+  import { t } from '../../lib/i18n';
   import { flip } from '../../lib/motion';
   import { askYesNo, openSheet } from '../../lib/stores/confirm';
   import { settings } from '../../lib/stores/settings';
@@ -45,10 +46,10 @@
     if (form?.changed()) {
       asking = true;
       try {
-        const discard = await askYesNo('Discard this time off?', 'It has not been added yet.', {
+        const discard = await askYesNo(t('Discard this time off?'), t('It has not been added yet.'), {
           icon: 'warning',
-          yes: 'Discard',
-          no: 'Keep editing',
+          yes: t('Discard'),
+          no: t('Keep editing'),
           default: 'no',
           danger: true,
         });
@@ -108,47 +109,47 @@
       <li data-id={a.id} animate:flip={{ duration: 160 }}>
         <div class="what">
           <span class="when">{rangeText(a)}</span>
-          {#if a.from <= today && a.to >= today}<span class="tag">Now</span>{/if}
+          {#if a.from <= today && a.to >= today}<span class="tag">{t('Now')}</span>{/if}
           <span class="more" title={a.note || undefined}>{kindLabel(a.kind)} · {workdaysText(a.workdays)}{a.note ? ` · ${a.note}` : ''}</span>
         </div>
-        <Button variant="ghost" size="sm" square icon="edit" label="Edit {absenceText(a)}" tooltip="Edit" onclick={() => edit(a)} />
-        <Button variant="ghost" size="sm" square icon="trash" label="Delete {absenceText(a)}" tooltip="Delete" data-act="delete" onclick={() => remove(a)} />
+        <Button variant="ghost" size="sm" square icon="edit" label={t('Edit {absence}', { absence: absenceText(a) })} tooltip={t('Edit')} onclick={() => edit(a)} />
+        <Button variant="ghost" size="sm" square icon="trash" label={t('Delete {absence}', { absence: absenceText(a) })} tooltip={t('Delete')} data-act="delete" onclick={() => remove(a)} />
       </li>
     {/each}
   </ul>
 {/snippet}
 
-<Modal title="Time off" onclose={dismiss} closeButton initialFocus="#time-off-from">
+<Modal title={t('Time off')} onclose={dismiss} closeButton initialFocus="#time-off-from">
   <div class="sheet">
     <div class="add">
       <TimeOffForm bind:this={form} id="time-off" {firstDay} bind:saving onsaved={added} />
-      <div class="add-button"><Button variant="primary" glow icon="plus" type="submit" form="time-off" loading={saving}>Add time off</Button></div>
+      <div class="add-button"><Button variant="primary" glow icon="plus" type="submit" form="time-off" loading={saving}>{t('Add time off')}</Button></div>
     </div>
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="list" bind:this={list} onkeydown={onListKey}>
       {#if $absencesError !== null}
-        <p class="error" role="alert"><Icon name="warning" size={13} /> Could not read the list. {$absencesError}</p>
+        <p class="error" role="alert"><Icon name="warning" size={13} /> {t('Could not read the list. {reason}', { reason: $absencesError })}</p>
       {/if}
       {#if $absences}
-        <h3>Upcoming</h3>
+        <h3>{t('Upcoming')}</h3>
         {#if groups.upcoming.length}
-          {@render rows(groups.upcoming, 'Upcoming time off')}
+          {@render rows(groups.upcoming, t('Upcoming time off'))}
         {:else}
-          <p class="muted">No time off planned.</p>
+          <p class="muted">{t('No time off planned.')}</p>
         {/if}
         {#each totals as line (line)}<p class="muted">{line}</p>{/each}
 
         {#if pastCount}
           <div>
             <Button variant="ghost" size="sm" icon={showPast ? 'chevron-up' : 'chevron-down'} aria-expanded={showPast} onclick={() => (showPast = !showPast)}>
-              {showPast ? 'Past' : 'Show past'} ({pastCount})
+              {t(showPast ? 'Past ({n})' : 'Show past ({n})', { n: pastCount })}
             </Button>
           </div>
           {#if showPast}
             {#each groups.past as g (g.year)}
               <h3>{g.year}</h3>
-              {@render rows(g.rows, `Time off in ${g.year}`)}
+              {@render rows(g.rows, t('Time off in {year}', { year: g.year }))}
               {#if g.year < thisYear}
                 {@const line = sums(g.year)}
                 {#if line}<p class="muted">{line}</p>{/if}
@@ -161,7 +162,7 @@
   </div>
 
   {#snippet footer()}
-    <Button variant="secondary" disabled={saving} onclick={dismiss}>Close</Button>
+    <Button variant="secondary" disabled={saving} onclick={dismiss}>{t('Close')}</Button>
   {/snippet}
 </Modal>
 

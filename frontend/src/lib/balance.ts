@@ -2,6 +2,7 @@ import type { Absence, AbsenceKind, BalanceData, BalanceMonth, BalanceRule, Work
 import { daysOff } from './absences';
 import { minutesText } from './breaks';
 import { holidayName } from './holidays';
+import { t } from './i18n';
 import { entryMinutes, fromIsoDate, monthLabel, toIsoDate } from './time';
 
 // Settings → Time balance and the Stats card. balance.py does the counting;
@@ -30,13 +31,13 @@ export type BalanceField = 'from' | 'day_minutes' | 'days' | 'opening_minutes';
  *  controller, or null. */
 export function balanceProblem(r: BalanceRule): { field: BalanceField; message: string } | null {
   const whole = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
-  if (!fromIsoDate(r.from)) return { field: 'from', message: 'The balance needs a date to count from (e.g. 1.1.2027).' };
+  if (!fromIsoDate(r.from)) return { field: 'from', message: t('The balance needs a date to count from (e.g. 1.1.2027).') };
   if (!whole(r.day_minutes) || r.day_minutes < 1 || r.day_minutes > 24 * 60)
-    return { field: 'day_minutes', message: 'Hours per day must be more than 0 and at most 24.' };
+    return { field: 'day_minutes', message: t('Hours per day must be more than 0 and at most 24.') };
   const inOrder = r.days.every((d, i) => whole(d) && d >= 0 && d <= 6 && (i === 0 || d > r.days[i - 1]));
-  if (!r.days.length || !inOrder) return { field: 'days', message: 'Choose at least one workday.' };
+  if (!r.days.length || !inOrder) return { field: 'days', message: t('Choose at least one workday.') };
   if (!whole(r.opening_minutes) || Math.abs(r.opening_minutes) > BALANCE_OPENING_MAX)
-    return { field: 'opening_minutes', message: 'The starting balance can be at most 1000 hours either way.' };
+    return { field: 'opening_minutes', message: t('The starting balance can be at most 1000 hours either way.') };
   return null;
 }
 
@@ -101,15 +102,15 @@ export function summarizeBalance(
   };
   for (let d = fromIsoDate(rule.from); d && d <= asOf; d = addDays(d, 1)) {
     const w = worked.get(toIsoDate(d)) ?? 0;
-    const t = target(d);
-    balance += w - t;
+    const due = target(d);
+    balance += w - due;
     const m = row(d);
     m.worked += w;
-    m.target += t;
+    m.target += due;
     m.balance = balance;
     if (d >= monday) {
       week.worked += w;
-      week.target += t;
+      week.target += due;
     }
   }
   if (rule.from <= todayIso) row(day0); // the 1st, before today counts

@@ -1,6 +1,7 @@
 import type { Component } from 'svelte';
 import { get, writable } from 'svelte/store';
 import type { ConfirmChoices, ConfirmDetails, ConfirmKind, ConfirmOption, ConfirmRequest, Result } from '../api/types';
+import { t } from '../i18n';
 import { errorLogPath } from './app';
 
 export type DialogIcon = 'info' | 'question' | 'warning' | 'error' | 'success';
@@ -102,7 +103,7 @@ export function openSheet<P extends Record<string, unknown>, T>(
 export function alert(title: string, message: string, icon: DialogIcon = 'info'): Promise<void> {
   return choose({
     title, message, icon,
-    options: [{ id: 'ok', label: 'OK', variant: 'primary' }],
+    options: [{ id: 'ok', label: t('OK'), variant: 'primary' }],
     default: 'ok', cancel: 'ok',
   }).then(() => undefined);
 }
@@ -115,8 +116,8 @@ export async function askYesNo(
   const c = await choose({
     title, message, icon: opts.icon ?? 'question',
     options: [
-      { id: 'yes', label: opts.yes ?? 'Yes', variant: opts.danger ? 'danger' : 'primary' },
-      { id: 'no', label: opts.no ?? 'No', variant: 'neutral' },
+      { id: 'yes', label: opts.yes ?? t('Yes'), variant: opts.danger ? 'danger' : 'primary' },
+      { id: 'no', label: opts.no ?? t('No'), variant: 'neutral' },
     ],
     default: opts.default ?? 'yes', cancel: 'no',
   });
@@ -128,9 +129,9 @@ export async function askYesNoCancel(title: string, message: string, icon: Dialo
   const c = await choose({
     title, message, icon,
     options: [
-      { id: 'yes', label: 'Yes', variant: 'primary' },
-      { id: 'no', label: 'No', variant: 'neutral' },
-      { id: 'cancel', label: 'Cancel', variant: 'neutral' },
+      { id: 'yes', label: t('Yes'), variant: 'primary' },
+      { id: 'no', label: t('No'), variant: 'neutral' },
+      { id: 'cancel', label: t('Cancel'), variant: 'neutral' },
     ],
     default: 'yes', cancel: 'cancel',
   });
@@ -145,9 +146,9 @@ export const internalErrors = writable(0);
 
 /** Show a failed result: `internal` gets the generic box (one at a time),
  *  others their message under `title`. No-op for ok/needs_confirm. */
-export async function reportError(r: Result<any>, title = 'Something went wrong'): Promise<void> {
+export async function reportError(r: Result<any>, title = t('Something went wrong')): Promise<void> {
   if (r.status === 'invalid') {
-    await alert(title === 'Something went wrong' ? 'Invalid input' : title, r.message, 'error');
+    await alert(title === t('Something went wrong') ? t('Invalid input') : title, r.message, 'error');
     return;
   }
   if (r.status !== 'error') return;
@@ -157,8 +158,11 @@ export async function reportError(r: Result<any>, title = 'Something went wrong'
     internalShowing = true;
     try {
       await alert(
-        'Something went wrong',
-        `Something went wrong: ${r.error.message}\n\nYour saved shifts are not affected. The details were written to:\n${get(errorLogPath)}\n\nTo send them, use Settings → Your data → Error log → Save a copy.`,
+        t('Something went wrong'),
+        t(
+          'Something went wrong: {error}\n\nYour saved shifts are not affected. The details were written to:\n{path}\n\nTo send them, use Settings → Your data → Error log → Save a copy.',
+          { error: r.error.message, path: get(errorLogPath) },
+        ),
         'error',
       );
     } finally {
@@ -166,5 +170,5 @@ export async function reportError(r: Result<any>, title = 'Something went wrong'
     }
     return;
   }
-  await alert(title, r.error.message || r.message || 'The action could not be completed.', 'error');
+  await alert(title, r.error.message || r.message || t('The action could not be completed.'), 'error');
 }

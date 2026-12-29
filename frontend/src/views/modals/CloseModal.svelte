@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n';
   import type { ConfirmRendererProps } from '../../lib/stores/confirm';
   import { isPaused, timer } from '../../lib/stores/timer';
   import Modal from '../../lib/ui/Modal.svelte';
@@ -21,19 +22,19 @@
   }
 
   const CARDS: Record<Choice, { title: string; description: string; icon: 'stop' | 'x' | 'play'; tone: 'success' | 'neutral' | 'primary' }> = {
-    stop_close: { title: 'Stop, save & close', description: 'Saves the shift ending now, then closes.', icon: 'stop', tone: 'success' },
+    stop_close: { title: t('Stop, save & close'), description: t('Saves the shift ending now, then closes.'), icon: 'stop', tone: 'success' },
     close: {
-      title: 'Close anyway',
-      description: 'The shift keeps its start time and is offered for recovery next time.',
+      title: t('Close anyway'),
+      description: t('The shift keeps its start time and is offered for recovery next time.'),
       icon: 'x',
       tone: 'neutral',
     },
-    cancel: { title: 'Stay open', description: 'Keep working; nothing changes.', icon: 'play', tone: 'primary' },
+    cancel: { title: t('Stay open'), description: t('Keep working; nothing changes.'), icon: 'play', tone: 'primary' },
   };
 
   // a paused shift is saved ending when it was paused
   const describe = (id: Choice) =>
-    id === 'stop_close' && $isPaused ? 'Saves the shift ending when you paused, then closes.' : CARDS[id].description;
+    id === 'stop_close' && $isPaused ? t('Saves the shift ending when you paused, then closes.') : CARDS[id].description;
   const startIso = $derived(request.details?.start_iso ?? $timer.start_iso ?? '');
   const options = $derived(request.options.filter((o): o is typeof o & { id: Choice } => o.id in CARDS));
 </script>
@@ -50,7 +51,7 @@
   {#if startIso}
     <ShiftSummary {startIso} elapsedMinutes={request.details?.elapsed_minutes ?? 0} job={$timer.job_shift} />
   {/if}
-  <p class="msg" aria-hidden="true">A shift is {$isPaused ? 'paused' : 'still running'}. Save it before closing?</p>
+  <p class="msg" aria-hidden="true">{$isPaused ? t('A shift is paused. Save it before closing?') : t('A shift is still running. Save it before closing?')}</p>
   <p id={msgId} class="sr-only">{request.message}</p>
   <div class="cards" use:arrowNav>
     {#each options as o (o.id)}
@@ -61,7 +62,7 @@
         description={describe(o.id)}
         icon={c.icon}
         tone={c.tone}
-        hint={o.id === request.default ? 'Enter' : o.id === request.cancel ? 'Esc' : ''}
+        hint={o.id === request.default ? t('Enter') : o.id === request.cancel ? t('Esc') : ''}
         onpick={pick}
       />
     {/each}

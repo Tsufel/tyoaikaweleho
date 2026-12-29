@@ -53,6 +53,16 @@ def _no_network(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _english():
+    """The Python language is process-wide: a test that sets it leaves the
+    next one in English."""
+    import i18n
+    i18n.set_language("en")
+    yield
+    i18n.set_language("en")
+
+
+@pytest.fixture(autouse=True)
 def _dlc_in_tmp(tmp_path_factory, monkeypatch):
     """Point the DLC file at a temp dir, so no test can overwrite or delete
     the tracked image_ocr.py at the repo root. Tests may patch it again."""

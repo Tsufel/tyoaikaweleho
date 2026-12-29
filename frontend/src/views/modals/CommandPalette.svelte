@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { t } from '../../lib/i18n';
   import type { CommandName } from '../../lib/api/types';
   import { availableItems, filterItems, itemKeys } from '../../lib/commandPalette';
   import { runCommand } from '../../lib/shortcuts';
@@ -51,24 +52,24 @@
   }
 </script>
 
-<Modal title="Commands" size="sm" {onclose} initialFocus="[data-palette-input]" class="palette">
+<Modal title={t('Commands')} size="sm" {onclose} initialFocus="[data-palette-input]" class="palette">
   <input
     data-palette-input
     class="search"
     type="text"
     role="combobox"
-    aria-label="Find a command"
+    aria-label={t('Find a command')}
     aria-autocomplete="list"
     aria-expanded={shown.length > 0}
     aria-controls={listId}
     aria-activedescendant={shown.length ? optId(active) : undefined}
-    placeholder="Type a command…"
+    placeholder={t('Type a command…')}
     autocomplete="off"
     spellcheck="false"
     bind:value={query}
     onkeydown={onKeydown}
   />
-  <ul id={listId} class="list" role="listbox" aria-label="Commands" bind:this={listEl}>
+  <ul id={listId} class="list" role="listbox" aria-label={t('Commands')} bind:this={listEl}>
     {#each shown as it, i (it.cmd)}
       {@const keys = itemKeys(it)}
       <!-- the combobox owns focus and keys; a click runs the option -->
@@ -87,7 +88,7 @@
     {/each}
   </ul>
   {#if !shown.length}
-    <p class="empty" role="status">No command matches “{query.trim()}”.</p>
+    <p class="empty" role="status">{t('No command matches “{query}”.', { query: query.trim() })}</p>
   {/if}
 </Modal>
 

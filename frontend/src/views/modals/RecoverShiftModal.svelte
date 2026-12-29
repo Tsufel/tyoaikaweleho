@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { t } from '../../lib/i18n';
   import { api, runFlow } from '../../lib/api';
   import type { Recovery, RecoveryResult } from '../../lib/api/types';
   import { rateOn } from '../../lib/pay';
@@ -73,7 +74,7 @@
   function save(e?: SubmitEvent) {
     e?.preventDefault();
     if (!parseTimeInput(end)) {
-      endError = 'End time must be a valid time (e.g. 17:00).';
+      endError = t('End time must be a valid time (e.g. 17:00).');
       return;
     }
     endError = '';
@@ -83,34 +84,35 @@
   const putAside = () => pendingRecovery.set(null);
 </script>
 
-<Modal title="An unfinished shift was found" icon="warning" size="md" onclose={stale ? putAside : () => void resume()}>
+<Modal title={t('An unfinished shift was found')} icon="warning" size="md" onclose={stale ? putAside : () => void resume()}>
   <p class="lead">
     {#if stale}
-      The app was closed while a shift was running, started {sinceText((now - startMs) / 60_000)}. Check the end
-      time and save it, or discard it.
+      {t('The app was closed while a shift was running, started {since}. Check the end time and save it, or discard it.', {
+        since: sinceText((now - startMs) / 60_000),
+      })}
     {:else}
-      The app was closed while a shift was running. Resume it, save it with an end time, or discard it.
+      {t('The app was closed while a shift was running. Resume it, save it with an end time, or discard it.')}
     {/if}
   </p>
 
   <div class="ticket">
     <div class="stripe" aria-hidden="true"></div>
     <dl class="grid">
-      <div><dt>Date</dt><dd>{recoveryDate(recovery.start_iso)}</dd></div>
-      <div><dt>Job / Shift</dt><dd>{recovery.job_shift || '—'}</dd></div>
-      <div><dt>Started</dt><dd class="num">{start ? hhmm(start) : '—'}</dd></div>
-      <div><dt>Elapsed</dt><dd class="num">{elapsed}</dd></div>
+      <div><dt>{t('Date')}</dt><dd>{recoveryDate(recovery.start_iso)}</dd></div>
+      <div><dt>{t('Job / Shift')}</dt><dd>{recovery.job_shift || '—'}</dd></div>
+      <div><dt>{t('Started')}</dt><dd class="num">{start ? hhmm(start) : '—'}</dd></div>
+      <div><dt>{t('Elapsed')}</dt><dd class="num">{elapsed}</dd></div>
     </dl>
   </div>
 
   {#if recovery.over_limit}
-    <p class="note" role="note"><Icon name="warning" size={15} /> Over 8 hours — end time set to the 8-hour mark.</p>
+    <p class="note" role="note"><Icon name="warning" size={15} /> {t('Over 8 hours — end time set to the 8-hour mark.')}</p>
   {:else if pausedAt !== null}
-    <p class="note" role="note"><Icon name="pause" size={15} /> {pausedText(pausedAt)}. The end time is set to then.</p>
+    <p class="note" role="note"><Icon name="pause" size={15} /> {t('{paused}. The end time is set to then.', { paused: pausedText(pausedAt) })}</p>
   {/if}
 
   <form id={formId} class="end" onsubmit={save} novalidate>
-    <label class="end-label" for="{formId}-end">End time (for Save):</label>
+    <label class="end-label" for="{formId}-end">{t('End time (for Save):')}</label>
     <div class="end-row">
       <TimeInput
         id="{formId}-end"
@@ -132,7 +134,7 @@
   {#snippet footer()}
     <div class="row">
       <Button variant="danger" icon="trash" loading={busy === 'discard'} disabled={!!busy && busy !== 'discard'} onclick={() => void discard()}>
-        Discard
+        {t('Discard')}
       </Button>
       <span class="grow"></span>
       <Button
@@ -144,7 +146,7 @@
         loading={busy === 'save'}
         disabled={!!busy && busy !== 'save'}
       >
-        Save
+        {t('Save')}
       </Button>
       <Button
         variant={stale ? 'secondary' : 'success'}
@@ -155,7 +157,7 @@
         disabled={!!busy && busy !== 'resume'}
         onclick={() => void resume()}
       >
-        Resume
+        {t('Resume')}
       </Button>
     </div>
   {/snippet}

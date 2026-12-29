@@ -4,6 +4,7 @@ import { writable } from 'svelte/store';
 import { api } from '../../lib/api';
 import type { Absence, AbsenceDraft, AbsenceRow } from '../../lib/api/types';
 import { absenceText } from '../../lib/absences';
+import { t } from '../../lib/i18n';
 import { reportError } from '../../lib/stores/confirm';
 import { toast } from '../../lib/stores/toasts';
 
@@ -41,7 +42,7 @@ export async function saveAbsence(draft: AbsenceDraft): Promise<SaveOutcome> {
   const r = await api.save_absence(draft);
   if (r.ok) {
     take(r);
-    toast(`${draft.id ? 'Saved' : 'Added'} ${absenceText(r.absence)}.`, { tone: 'success', ms: 4000 });
+    toast(t(draft.id ? 'Saved {absence}.' : 'Added {absence}.', { absence: absenceText(r.absence) }), { tone: 'success', ms: 4000 });
     return { saved: r.absence };
   }
   if (r.status === 'invalid' && FIELDS.includes(r.field)) return { saved: null, field: r.field as AbsenceField, message: r.message };
@@ -50,7 +51,7 @@ export async function saveAbsence(draft: AbsenceDraft): Promise<SaveOutcome> {
     if (r.error.code === 'not_found') await loadAbsences();
     return { saved: null, message: r.error.message };
   }
-  await reportError(r, 'Could not save');
+  await reportError(r, t('Could not save'));
   return { saved: null };
 }
 
@@ -60,10 +61,10 @@ export async function deleteAbsence(row: Absence): Promise<boolean> {
   if (r.ok) {
     take(r);
     const { deleted } = r;
-    toast(`Deleted ${absenceText(deleted)}.`, { action: () => restoreAbsence(deleted), tone: 'info' });
+    toast(t('Deleted {absence}.', { absence: absenceText(deleted) }), { action: () => restoreAbsence(deleted), tone: 'info' });
     return true;
   }
-  await reportError(r, 'Could not delete');
+  await reportError(r, t('Could not delete'));
   await loadAbsences();
   return false;
 }
@@ -72,10 +73,14 @@ async function restoreAbsence(row: Absence): Promise<void> {
   const r = await api.restore_absence(row);
   if (r.ok) {
     take(r);
-    toast(`Restored ${absenceText(row)}.`, { tone: 'success', ms: 4000 });
+    toast(t('Restored {absence}.', { absence: absenceText(row) }), { tone: 'success', ms: 4000 });
     return;
   }
-  await reportError(r, 'Could not restore');
+  await reportError(r, t('Could not restore'));
   if (r.status === 'error' && r.error.code === 'internal') return;
-  toast(`Could not restore ${absenceText(row)}.`, { action: () => restoreAbsence(row), label: 'Retry', tone: 'error' });
+  toast(t('Could not restore {absence}.', { absence: absenceText(row) }), {
+    action: () => restoreAbsence(row),
+    label: t('Retry'),
+    tone: 'error',
+  });
 }

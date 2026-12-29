@@ -1,4 +1,5 @@
 import type { HHMM, RoundMode, RoundStep, Rounding } from './api/types';
+import { t } from './i18n';
 
 // Settings → Round shift times. The rule itself runs in Python (utils.round_shift)
 // when a timer shift is saved; this copy only draws the example in Settings.
@@ -9,8 +10,8 @@ export const ROUND_STEPS: RoundStep[] = [15, 30, 60];
 
 const DAY = 24 * 60;
 
-function minutesOf(t: string): number | null {
-  const m = /^(\d{2}):(\d{2})$/.exec(t);
+function minutesOf(time: string): number | null {
+  const m = /^(\d{2}):(\d{2})$/.exec(time);
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
@@ -46,5 +47,8 @@ export function roundShift(timeIn: string, timeOut: string, mode: string, step: 
 /** Settings' worked example for the chosen rule: "09:07–16:41 is saved as 09:00–17:00". */
 export function roundingExample(r: Rounding, timeIn = '09:07', timeOut = '16:41'): string {
   const out = roundShift(timeIn, timeOut, r.mode, r.step);
-  return out ? `${timeIn}–${timeOut} is saved as ${out[0]}–${out[1]}` : `${timeIn}–${timeOut} is saved as is`;
+  const times = `${timeIn}–${timeOut}`;
+  return out
+    ? t('{times} is saved as {rounded}', { times, rounded: `${out[0]}–${out[1]}` })
+    : t('{times} is saved as is', { times });
 }

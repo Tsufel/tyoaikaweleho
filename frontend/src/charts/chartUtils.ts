@@ -1,11 +1,12 @@
 import { scaleLinear } from 'd3-scale';
 import type { Granularity, ShiftTotal, StatsBucket } from '../lib/api/types';
-import { fromIsoDate } from '../lib/time';
+import { finnish, t } from '../lib/i18n';
+import { formatHours, formatNumber, formatPercent, fromIsoDate, MONTHS_SHORT } from '../lib/time';
 
 /** Categorical slots (validated for CVD/contrast on both glass surfaces); defined in StatsView. */
 export const SERIES_SLOTS = 5;
-export const NO_SHIFT_LABEL = 'No job / shift';
-export const OTHER_LABEL = 'Other';
+export const NO_SHIFT_LABEL = t('No job / shift');
+export const OTHER_LABEL = t('Other');
 
 /** Y domain + gridline ticks for hours; always shows the target. */
 export function hourScale(maxHours: number, target: number, height: number) {
@@ -23,7 +24,6 @@ export function moneyScale(max: number, height: number) {
 export const AXIS_CHAR_PX = 6.8;
 /** Clear space between two neighbouring axis labels. */
 export const AXIS_LABEL_GAP = 10;
-const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** Two centred labels `dist` px apart do not touch. */
 function labelsFit(a: string, b: string, dist: number, charPx: number): boolean {
@@ -52,7 +52,7 @@ export function axisLabels(
         out[i] = buckets[i].label;
         continue;
       }
-      const m = MONTH_SHORT[d.getMonth()];
+      const m = MONTHS_SHORT[d.getMonth()];
       out[i] = d.getFullYear() === year ? m : `${m} ${d.getFullYear()}`;
       year = d.getFullYear();
     }
@@ -218,20 +218,22 @@ export function resize(values: number[], n: number): number[] {
 
 /** "7.5h", "40h", "0h" for axes. */
 export function axisHours(h: number): string {
-  return `${Math.round(h * 10) / 10}h`;
+  return formatHours(Math.round(h * 10) / 10);
 }
 
+/** "€800", "€1.5k", "€12k"; "800 €", "1,5 t€", "12 t€" */
 export function axisMoney(x: number): string {
-  if (x >= 10_000) return `€${Math.round(x / 1000)}k`;
-  if (x >= 1000) return `€${(Math.round(x / 100) / 10).toString()}k`;
-  return `€${Math.round(x)}`;
+  const show = (n: number, k = false) =>
+    finnish ? `${formatNumber(n)}\u00a0${k ? 't' : ''}€` : `€${n}${k ? 'k' : ''}`;
+  if (x >= 10_000) return show(Math.round(x / 1000), true);
+  if (x >= 1000) return show(Math.round(x / 100) / 10, true);
+  return show(Math.round(x));
 }
 
 /** "42%" with one decimal under 10 %. */
 export function percent(share: number): string {
   const p = share * 100;
-  if (p > 0 && p < 10) return `${(Math.round(p * 10) / 10).toString()}%`;
-  return `${Math.round(p)}%`;
+  return formatPercent(p > 0 && p < 10 ? Math.round(p * 10) / 10 : Math.round(p));
 }
 
 /** Arrow-key navigation over n items; null when the key is not a nav key. */
@@ -325,7 +327,7 @@ export function earningsModel(
 
   const first = dayNumber(start);
   const e = dayNumber(end);
-  const t = dayNumber(today);
+  const todayNo = dayNumber(today);
   const r2 = (v: number) => Math.round(v * 100) / 100;
 
   // "this point": today, or the latest shift dated ahead of it
@@ -333,14 +335,14 @@ export function earningsModel(
   let cut: number | null = null;
   let ahead = lastEarn > todayIdx;
   if (over) now = totals[n - 1] ?? 0;
-  else if (daily && first !== null && t !== null) {
+  else if (daily && first !== null && todayNo !== null) {
     let last: number | null = null;
     for (const b of daily.current) {
       const d = dayNumber(b.start);
       if (d !== null && b.earnings > 0 && (last === null || d > last)) last = d;
     }
-    ahead = last !== null && last > t;
-    cut = ahead && last !== null ? last : t;
+    ahead = last !== null && last > todayNo;
+    cut = ahead && last !== null ? last : todayNo;
     let sum = 0;
     for (const b of daily.current) {
       const d = dayNumber(b.start);
@@ -352,9 +354,9 @@ export function earningsModel(
   let projected: number | null = null;
   const from = since ? dayNumber(since) : null;
   const s = first !== null && from !== null && from > first ? from : first;
-  if (s !== null && e !== null && t !== null && !over && t >= s && !ahead && now > 0) {
-    const done = t - s + 1;
-    if (paceReady(done, e - s + 1)) projected = r2(now + (now * (e - t)) / done);
+  if (s !== null && e !== null && todayNo !== null && !over && todayNo >= s && !ahead && now > 0) {
+    const done = todayNo - s + 1;
+    if (paceReady(done, e - s + 1)) projected = r2(now + (now * (e - todayNo)) / done);
   }
 
   let previous: number[] | null = null;
@@ -412,9 +414,9 @@ export function previousTotalsAt(
   if (today > end) return previousTotals;
   if (today < start) return null;
   const first = dayNumber(start);
-  const t = dayNumber(today);
-  if (first === null || t === null || !daily?.previous?.length) return null;
-  let cut = t;
+  const day = dayNumber(today);
+  if (first === null || day === null || !daily?.previous?.length) return null;
+  let cut = day;
   for (const b of daily.current) {
     const d = dayNumber(b.start);
     if (d !== null && d > cut && (b.shifts > 0 || b.minutes > 0 || b.earnings > 0)) cut = d;
@@ -451,14 +453,15 @@ export interface KpiDelta {
   hint: string;
 }
 
-/** Change from `before` to `now`, written with `fmt`; `who` is "October", `when` " at this point" or "". */
+/** Change from `before` to `now`, written with `fmt`; `who` is "October", `when` " at this point" or "".
+ * Both in the app's language (ranges.ts: PreviousPeriod.phrase). */
 export function kpiDelta(now: number, before: number, fmt: (n: number) => string, who: string, when: string): KpiDelta {
   const diff = Math.round((now - before) * 100) / 100;
-  if (diff === 0) return { tone: 'even', text: 'Same', hint: `Same as ${who}${when}` };
+  if (diff === 0) return { tone: 'even', text: t('Same'), hint: t('Same as {who}{when}', { who, when }) };
   const text = fmt(Math.abs(diff));
   return {
     tone: diff > 0 ? 'up' : 'down',
     text,
-    hint: `${diff > 0 ? '+' : '−'}${text} vs ${who}${when}`,
+    hint: t(diff > 0 ? '+{amount} vs {who}{when}' : '−{amount} vs {who}{when}', { amount: text, who, when }),
   };
 }

@@ -192,7 +192,7 @@ The current shift must never be lost:
 | `rename_job_shift(name, new_name, confirm?)` | `string`, `string`, answers | needs `rename_shift` when entries have the old name; then `saved{all, shifts}` §6.9a. `ok` when nothing changes; `invalid(field:'new_name')` when blank, over 100 characters or with control characters; `error(not_found)` when `name` isn't in the list any more; `error(stale)` when the entries changed while asking; `error(save_failed)` |
 | `set_job_shift_hidden(name, hidden)` | `string`, `boolean` | `saved{all, shifts}` / `ok` (already so) / `invalid(field:'name')` for the last visible shift / `error(not_found\|save_failed)` §6.9a |
 | `reorder_job_shifts(names)` | `string[]`: every visible name, in the new order | `saved{all, shifts}` / `invalid(field:'names')` when they aren't exactly the visible ones / `error(save_failed)` |
-| `save_ui_prefs(prefs)` | `Partial<UiPrefs>` | `R<{settings: Settings}>` — instant toggles (Lulz/Lulz sound/Reduce effects/Liquid glass/UI zoom) that do not go through the Settings Save button |
+| `save_ui_prefs(prefs)` | `Partial<UiPrefs>` | `R<{settings: Settings}>` — instant toggles (Lulz/Lulz sound/Reduce effects/Liquid glass/UI zoom/language) that do not go through the Settings Save button |
 | `set_autostart(on)` | `boolean` | `saved{settings: Settings}` / `invalid(field:'autostart')` / `error(save_failed)` (only the installed app can be started with Windows). Written at once, not with the Settings Save button: Windows keeps it, data.json doesn't |
 
 ### Time off & time balance
@@ -691,7 +691,8 @@ Bootstrap = {
   supplements: Supplement[], autostart:{available, on},
   ui_prefs: {lulz:false, reduce_effects:false, lulz_sound:false,
   liquid_glass:false, target_hours:8, pet:'off', pet_name:'', pet_hint_seen:false,
-  pet_skin:'classic', zoom:100, tray_icon:true, close_to_tray:false}}`. `pet_skin` is `'classic'|'cosmic'|'neon'|'gilded'|'legend'`
+  pet_skin:'classic', zoom:100, tray_icon:true, close_to_tray:false,
+  language:'en'}}`. `pet_skin` is `'classic'|'cosmic'|'neon'|'gilded'|'legend'`
   (a look not yet unlocked by the pet's level is drawn as classic).
   `employee_name` / `manager_name` are printed after EMPLOYEE: / MANAGER: (B3 /
   B5) on the Full sheet only while `export_include_names` is on (default off;
@@ -755,7 +756,12 @@ Bootstrap = {
   Liquid glass appearance (see `stores/glass.ts`). `zoom` (default 100) is the
   in-app UI zoom in percent, 80 to 150 in steps of 10 (Ctrl+= / Ctrl+- / Ctrl+0,
   `lib/zoom.ts`); anything else is `invalid(field:'ui_prefs')`, and a bad stored
-  value reads as 100. Frontend and backend ship
+  value reads as 100. `language` (`'en'`, default, or `'fi'`) is the app's
+  language: `webapp/app.py` opens the page with `?lang=fi`, and the page reads
+  it once, at load, so after saving another one it opens itself again
+  (`lib/i18n/switchLanguage.ts`). Python's messages follow the saved one from
+  the next call. Anything else is `invalid(field:'ui_prefs')`, and a bad stored
+  value reads as `'en'`. Frontend and backend ship
   together: `merge_ui_prefs` rejects unknown keys. Bool prefs are read leniently (a non-bool stored
   value falls back to the default) but saved strictly (non-bool → `invalid`).
 - `DlcStatus {state:'missing'|'ok'|'incompatible', version, update_version,

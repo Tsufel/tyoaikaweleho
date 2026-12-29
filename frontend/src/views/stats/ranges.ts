@@ -1,5 +1,6 @@
 import type { Granularity } from '../../lib/api/types';
-import { MONTHS, MONTHS_SHORT, fromIsoDate, toIsoDate } from '../../lib/time';
+import { finnish, t, upperFirst } from '../../lib/i18n';
+import { MONTHS, dayMonth, fromIsoDate, monthLabel, monthLabelIn, toIsoDate } from '../../lib/time';
 
 export type Preset = 'week' | 'month' | 'quarter' | 'year' | 'all' | 'custom';
 
@@ -9,18 +10,18 @@ export interface DateRange {
 }
 
 export const PRESETS: { value: Preset; label: string }[] = [
-  { value: 'week', label: 'This week' },
-  { value: 'month', label: 'This month' },
-  { value: 'quarter', label: 'Last 3 months' },
-  { value: 'year', label: 'This year' },
-  { value: 'all', label: 'All time' },
-  { value: 'custom', label: 'Custom' },
+  { value: 'week', label: t('This week') },
+  { value: 'month', label: t('This month') },
+  { value: 'quarter', label: t('Last 3 months') },
+  { value: 'year', label: t('This year') },
+  { value: 'all', label: t('All time') },
+  { value: 'custom', label: t('Custom') },
 ];
 
 export const GRANULARITIES: { value: Granularity; label: string }[] = [
-  { value: 'day', label: 'Day' },
-  { value: 'week', label: 'Week' },
-  { value: 'month', label: 'Month' },
+  { value: 'day', label: t('Day') },
+  { value: 'week', label: t('Week') },
+  { value: 'month', label: t('Month') },
 ];
 
 /** get_stats rejects longer ranges (contract §5). */
@@ -113,52 +114,51 @@ export function fitGranularity(g: Granularity, preset: Preset, r: DateRange): Gr
 export function validateRange(r: DateRange): string | null {
   const a = fromIsoDate(r.start);
   const b = fromIsoDate(r.end);
-  if (!a || !b) return 'Pick a start and an end date.';
-  if (b < a) return 'Pick an end date on or after the start date.';
-  if (spanDays(r) > MAX_RANGE_DAYS) return 'Pick a range of ten years or less.';
+  if (!a || !b) return t('Pick a start and an end date.');
+  if (b < a) return t('Pick an end date on or after the start date.');
+  if (spanDays(r) > MAX_RANGE_DAYS) return t('Pick a range of ten years or less.');
   return null;
 }
 
-const dm = (d: Date) => `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
-
-/** "26 Oct – 1 Nov 2026", "1 Oct – 31 Dec 2026", "29 Dec 2025 – 4 Jan 2026", "29 Oct 2026". */
+/** "26 Oct – 1 Nov 2026", "1 Oct – 31 Dec 2026", "29 Dec 2025 – 4 Jan 2026", "29 Oct 2026";
+ *  "26.10.–1.11.2026" */
 export function formatRange(r: DateRange): string {
   const a = fromIsoDate(r.start);
   const b = fromIsoDate(r.end);
   if (!a || !b) return '';
-  if (r.start === r.end) return `${dm(a)} ${a.getFullYear()}`;
-  if (a.getFullYear() === b.getFullYear()) return `${dm(a)} – ${dm(b)} ${b.getFullYear()}`;
-  return `${dm(a)} ${a.getFullYear()} – ${dm(b)} ${b.getFullYear()}`;
+  if (r.start === r.end) return dayMonth(a, true);
+  return `${dayMonth(a, a.getFullYear() !== b.getFullYear())}${finnish ? '–' : ' – '}${dayMonth(b, true)}`;
 }
 
 /** Heading for the period: "This week", "Last month", "October 2026", … */
 export function periodTitle(preset: Preset, offset: number, r: DateRange): string {
   const a = fromIsoDate(r.start);
-  if (preset === 'all') return 'All time';
-  if (preset === 'custom' || !a) return 'Custom range';
+  if (preset === 'all') return t('All time');
+  if (preset === 'custom' || !a) return t('Custom range');
   if (offset === 0) return PRESETS.find((p) => p.value === preset)!.label;
   if (offset === -1) {
-    if (preset === 'week') return 'Last week';
-    if (preset === 'month') return 'Last month';
-    if (preset === 'year') return 'Last year';
+    if (preset === 'week') return t('Last week');
+    if (preset === 'month') return t('Last month');
+    if (preset === 'year') return t('Last year');
   }
-  if (preset === 'month') return `${MONTHS[a.getMonth()]} ${a.getFullYear()}`;
+  if (preset === 'month') return upperFirst(monthLabel(a.getFullYear(), a.getMonth() + 1));
   if (preset === 'year') return String(a.getFullYear());
-  return preset === 'week' ? 'Week' : '3 months';
+  return preset === 'week' ? t('Week') : t('3 months');
 }
 
 export interface PreviousPeriod {
   range: DateRange;
   /** Legend and tooltip: "Last week", "October", "2025". */
   name: string;
-  /** In a sentence: "ahead of last week", "ahead of October". */
+  /** In a sentence: "ahead of last week", "ahead of October". In Finnish the "when" form
+   *  that follows "kuin": "viime viikolla", "lokakuussa". */
   phrase: string;
 }
 
 /** The period just before `r`, to compare against; null for All time. */
 export function previousPeriod(preset: Preset, offset: number, r: DateRange): PreviousPeriod | null {
   if (preset === 'all') return null;
-  if (preset === 'custom') return { range: shiftRange(r, -1), name: 'Period before', phrase: 'the period before' };
+  if (preset === 'custom') return { range: shiftRange(r, -1), name: t('Period before'), phrase: t('the period before') };
   const end = fromIsoDate(r.end);
   if (!end) return null;
   // anchored on the end date: "Last 3 months" ends in the month it is named after
@@ -167,21 +167,25 @@ export function previousPeriod(preset: Preset, offset: number, r: DateRange): Pr
   switch (preset) {
     case 'week':
       return offset === 0
-        ? { range, name: 'Last week', phrase: 'last week' }
-        : { range, name: 'Week before', phrase: 'the week before' };
+        ? { range, name: t('Last week'), phrase: t('last week') }
+        : { range, name: t('Week before'), phrase: t('the week before') };
     case 'month': {
-      const name = a.getFullYear() === end.getFullYear() ? MONTHS[a.getMonth()] : `${MONTHS[a.getMonth()]} ${a.getFullYear()}`;
-      return { range, name, phrase: name };
+      const year = a.getFullYear();
+      const month = a.getMonth() + 1;
+      const name = year === end.getFullYear() ? MONTHS[month - 1] : monthLabel(year, month);
+      if (!finnish) return { range, name, phrase: name };
+      const inMonth = monthLabelIn(year, month);
+      return { range, name: upperFirst(name), phrase: year === end.getFullYear() ? inMonth.split(' ')[0] : inMonth };
     }
     case 'quarter':
-      return { range, name: '3 months before', phrase: 'the 3 months before' };
+      return { range, name: t('3 months before'), phrase: t('the 3 months before') };
     case 'year':
-      return { range, name: String(a.getFullYear()), phrase: String(a.getFullYear()) };
+      return { range, name: String(a.getFullYear()), phrase: t('{year}##when', { year: a.getFullYear() }) };
   }
 }
 
 /** "30 Nov" */
 export function shortDate(iso: string): string {
   const d = fromIsoDate(iso);
-  return d ? dm(d) : iso;
+  return d ? dayMonth(d) : iso;
 }

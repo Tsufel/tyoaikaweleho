@@ -1,4 +1,5 @@
 import { derived, get, writable } from 'svelte/store';
+import { t } from '../i18n';
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -38,7 +39,7 @@ export function trimToasts(all: Toast[], max = MAX_TOASTS): Toast[] {
   const out = [...all];
   while (out.length > max) {
     const older = out.slice(0, -1);
-    let i = older.findIndex((t) => t.ms > 0);
+    let i = older.findIndex((x) => x.ms > 0);
     if (i < 0) i = 0;
     out.splice(i, 1);
   }
@@ -56,22 +57,22 @@ export function toast(message: string, opts: ToastOptions = {}): number {
       return same.id;
     }
   }
-  const t: Toast = {
+  const item: Toast = {
     id: nextId++,
     message,
     tone,
     action: opts.action,
-    label: opts.action ? opts.label ?? 'Undo' : undefined,
+    label: opts.action ? opts.label ?? t('Undo') : undefined,
     undo: opts.undo ?? true,
     ms: opts.ms ?? 8000,
     count: 1,
   };
-  list.update((all) => trimToasts([...all, t]));
-  return t.id;
+  list.update((all) => trimToasts([...all, item]));
+  return item.id;
 }
 
 export function dismiss(id: number): void {
-  list.update((all) => all.filter((t) => t.id !== id));
+  list.update((all) => all.filter((x) => x.id !== id));
 }
 
 export function clearToasts(): void {
@@ -79,16 +80,16 @@ export function clearToasts(): void {
 }
 
 /** True while a toast with an action (Undo/Retry) is on screen. */
-export const undoAvailable = derived(list, (all) => all.some((t) => t.action && t.undo));
+export const undoAvailable = derived(list, (all) => all.some((x) => x.action && x.undo));
 
 /** Ctrl+Z: run the newest toast action. Returns false when none is visible. */
 export function runUndo(): boolean {
   const all = get(list);
   for (let i = all.length - 1; i >= 0; i--) {
-    const t = all[i];
-    if (t.action && t.undo) {
-      dismiss(t.id);
-      void t.action();
+    const item = all[i];
+    if (item.action && item.undo) {
+      dismiss(item.id);
+      void item.action();
       return true;
     }
   }
@@ -97,8 +98,8 @@ export function runUndo(): boolean {
 
 /** Run a toast's action from its button. */
 export function runToastAction(id: number): void {
-  const t = get(list).find((x) => x.id === id);
-  if (!t?.action) return;
+  const item = get(list).find((x) => x.id === id);
+  if (!item?.action) return;
   dismiss(id);
-  void t.action();
+  void item.action();
 }

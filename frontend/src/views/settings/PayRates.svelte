@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n';
   import { withRateFrom } from '../../lib/pay';
-  import { MONTHS_SHORT, formatMoney, fromIsoDate, parseDateInput, parsePayRate, toIsoDate } from '../../lib/time';
+  import { dayMonth, formatRate, fromIsoDate, parseDateInput, parsePayRate, toIsoDate } from '../../lib/time';
   import Button from '../../lib/ui/Button.svelte';
   import CalendarPopover from '../../lib/ui/CalendarPopover.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
@@ -18,9 +19,9 @@
 
   const today = toIsoDate(new Date());
   const fromOptions: { value: PayFrom; label: string }[] = [
-    { value: 'today', label: 'From today' },
-    { value: 'date', label: 'From a date' },
-    { value: 'all', label: 'All shifts' },
+    { value: 'today', label: t('From today') },
+    { value: 'date', label: t('From a date') },
+    { value: 'all', label: t('All shifts') },
   ];
 
   const changed = $derived(payChanged(form));
@@ -33,17 +34,25 @@
 
   const day = (iso: string) => {
     const d = fromIsoDate(iso);
-    return d ? `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}` : iso;
+    return d ? dayMonth(d, true) : iso;
   };
   /** The first rate also covers every date before its own. */
-  const span = (i: number) => (i === 0 ? `Before ${day(rows[1].from)}` : `From ${day(rows[i].from)}`);
+  const spanDay = (i: number) => day(rows[i === 0 ? 1 : i].from);
+  const span = (i: number) => t(i === 0 ? 'Before {day}' : 'From {day}', { day: spanDay(i) });
+  const removeLabel = (i: number) =>
+    t(i === 0 ? 'Remove {rate}, before {day}' : 'Remove {rate}, from {day}', {
+      rate: formatRate(rows[i].rate),
+      day: spanDay(i).toLowerCase(),
+    });
 
   const note = $derived.by(() => {
-    const money = `${formatMoney(rate)}/h`;
-    if (form.pay_from === 'all') return `Every shift counts at ${money}, the ones already saved too.`;
-    if (form.pay_from === 'today') return `Shifts from today on count at ${money}. Earlier ones keep their rate.`;
+    const money = formatRate(rate);
+    if (form.pay_from === 'all') return t('Every shift counts at {money}, the ones already saved too.', { money });
+    if (form.pay_from === 'today') return t('Shifts from today on count at {money}. Earlier ones keep their rate.', { money });
     const iso = parseDateInput(form.pay_from_date);
-    return iso ? `Shifts from ${day(iso)} on count at ${money}. Earlier ones keep their rate.` : 'Enter the first day of the new rate, e.g. 1.2.2027.';
+    return iso
+      ? t('Shifts from {day} on count at {money}. Earlier ones keep their rate.', { day: day(iso), money })
+      : t('Enter the first day of the new rate, e.g. 1.2.2027.');
   });
 
   // ── Add a change ──
@@ -61,7 +70,7 @@
     const from = parseDateInput(addDate);
     const r = parsePayRate(addRate);
     if (!from || r === null) {
-      addError = !from ? 'Enter a date (e.g. 1.2.2027).' : 'Enter the hourly rate (e.g. 20 or 20,50).';
+      addError = !from ? t('Enter a date (e.g. 1.2.2027).') : t('Enter the hourly rate (e.g. 20 or 20,50).');
       document.getElementById(from ? 'set-rate-add' : 'set-rate-add-date')?.focus();
       return false;
     }
@@ -111,7 +120,7 @@
     bind:this={calBtns[which]}
     type="button"
     class="cal"
-    aria-label="Choose date"
+    aria-label={t('Choose date')}
     aria-haspopup="dialog"
     aria-expanded={calFor === which}
     onclick={() => (calFor = calFor === which ? null : which)}
@@ -123,9 +132,9 @@
 <div class="pay">
   {#if changed}
     <div class="choice">
-      <div class="title">The new rate counts</div>
+      <div class="title">{t('The new rate counts')}</div>
       <div class="controls">
-        <Segmented label="The new rate counts" size="sm" bind:value={form.pay_from} options={fromOptions} onchange={onedit} />
+        <Segmented label={t('The new rate counts')} size="sm" bind:value={form.pay_from} options={fromOptions} onchange={onedit} />
         {#if form.pay_from === 'date'}
           <div class="date">
             <TextInput
@@ -135,7 +144,7 @@
               mono
               placeholder="1.2.2027"
               invalid={!!error}
-              aria-label="First day of the new rate"
+              aria-label={t('First day of the new rate')}
               aria-describedby="set-rate-from-note"
               oninput={onedit}
             >
@@ -152,18 +161,18 @@
   {/if}
 
   {#if rows.length > 1}
-    <ul class="rows" aria-label="Pay rate history">
+    <ul class="rows" aria-label={t('Pay rate history')}>
       {#each rows as r, i (r.from)}
         <li class:now={i === nowRow}>
           <span class="span">{span(i)}</span>
-          {#if i === nowRow}<span class="tag">Now</span>{:else if r.from > today}<span class="tag later">Later</span>{/if}
-          <span class="rate num">{formatMoney(r.rate)}/h</span>
+          {#if i === nowRow}<span class="tag">{t('Now##tag')}</span>{:else if r.from > today}<span class="tag later">{t('Later##tag')}</span>{/if}
+          <span class="rate num">{formatRate(r.rate)}</span>
           <Button
             variant="ghost"
             size="sm"
             disabled={!draft}
             icon="trash"
-            label="Remove {formatMoney(r.rate)}/h, {span(i).toLowerCase()}"
+            label={removeLabel(i)}
             onclick={() => remove(r.from)}
           />
         </li>
@@ -172,7 +181,7 @@
   {/if}
 
   {#if draft && adding}
-    <div class="add" role="group" aria-label="Add a rate change">
+    <div class="add" role="group" aria-label={t('Add a rate change')}>
       <div class="date">
         <!-- svelte-ignore a11y_autofocus -->
         <TextInput
@@ -182,7 +191,7 @@
           mono
           autofocus
           placeholder="1.2.2027"
-          aria-label="First day of the rate"
+          aria-label={t('First day of the rate')}
           oninput={() => (addError = '')}
           onkeydown={onAddKey}
         >
@@ -197,17 +206,17 @@
           mono
           inputmode="decimal"
           placeholder="€/h"
-          aria-label="Pay rate (€/hr)"
+          aria-label={t('Pay rate (€/hr)')}
           oninput={() => (addError = '')}
           onkeydown={onAddKey}
         />
       </div>
-      <Button variant="secondary" size="sm" onclick={add}>Add</Button>
-      <Button variant="ghost" size="sm" onclick={closeAdd}>Cancel</Button>
+      <Button variant="secondary" size="sm" onclick={add}>{t('Add')}</Button>
+      <Button variant="ghost" size="sm" onclick={closeAdd}>{t('Cancel')}</Button>
     </div>
     {#if addError}<p class="error" role="alert"><Icon name="warning" size={13} /> {addError}</p>{/if}
   {:else if draft}
-    <div><Button variant="ghost" size="sm" icon="plus" onclick={() => (adding = true)}>Add a rate change</Button></div>
+    <div><Button variant="ghost" size="sm" icon="plus" onclick={() => (adding = true)}>{t('Add a rate change')}</Button></div>
   {/if}
 </div>
 

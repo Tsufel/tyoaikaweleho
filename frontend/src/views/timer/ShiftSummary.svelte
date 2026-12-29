@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n';
   import { settings } from '../../lib/stores/settings';
   import { elapsedSeconds, liveSupplement, timer } from '../../lib/stores/timer';
   import { supplementSince } from '../../lib/supplements';
-  import { formatDuration, formatMoney, fromIsoDateTime, hhmm, strftime } from '../../lib/time';
+  import { formatDuration, formatMoney, formatRate, fromIsoDateTime, hhmm, strftime } from '../../lib/time';
 
   /** Started / elapsed / earned strip for stop and close confirms. Ticks live
    *  when `startIso` is the running shift, else uses `elapsedMinutes`. */
@@ -28,19 +29,19 @@
 
 <div class="summary tone-{tone}">
   <div class="cell">
-    <span class="k">Started</span>
+    <span class="k">{t('Started')}</span>
     <span class="v num">{start ? hhmm(start) : '—'}</span>
-    <span class="s">{start ? (sameDay ? 'today' : strftime(start, '%a %d %b')) : ''}</span>
+    <span class="s">{start ? (sameDay ? t('today') : strftime(start, '%a %d %b')) : ''}</span>
   </div>
   <div class="cell">
-    <span class="k">Elapsed</span>
+    <span class="k">{t('Elapsed')}</span>
     <span class="v num">{formatDuration(minutes)}</span>
     <span class="s">{job || ' '}</span>
   </div>
   <div class="cell">
-    <span class="k">Earned</span>
+    <span class="k">{t('Earned')}</span>
     <span class="v num">{formatMoney(earned)}</span>
-    <span class="s wrap">@ {formatMoney(rate)}/h{extra >= 0.005 ? ` +\u00a0${formatMoney(extra)}` : ''}</span>
+    <span class="s wrap">@ {formatRate(rate)}{extra >= 0.005 ? ` +\u00a0${formatMoney(extra)}` : ''}</span>
   </div>
 </div>
 
@@ -55,6 +56,10 @@
     border: 1px solid color-mix(in srgb, var(--tone) 28%, var(--glass-border));
     background: color-mix(in srgb, var(--tone) 22%, var(--glass-border));
     margin-bottom: 14px;
+  }
+  /* '10 h 30 min' needs more room than '10h 30m' */
+  :global(html[lang='fi']) .summary {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr) minmax(0, 1fr);
   }
   .tone-warning {
     --tone: var(--amber);

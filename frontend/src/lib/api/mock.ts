@@ -19,6 +19,7 @@
 // &certfail makes update checks and installs fail as on a PC missing GitHub's root.
 // window.__welehoMock exposes the same switches at runtime.
 
+import { finnish } from '../i18n';
 import { emitEvent } from './events';
 import type {
   Absence,
@@ -422,6 +423,8 @@ export function createMockApi(): Api {
       zoom: ZOOM_LEVELS.includes(Number(q.get('zoom'))) ? Number(q.get('zoom')) : 100,
       tray_icon: true,
       close_to_tray: false,
+      // &lang=fi: the page's own language, as webapp/app.py opens it
+      language: q.get('lang') === 'fi' ? 'fi' : 'en',
     },
   };
   let dlc: DlcStatus = q.has('dlc')
@@ -874,11 +877,11 @@ export function createMockApi(): Api {
       let key: string, label: string, bStart: Date;
       if (g === 'day') {
         key = toIsoDate(d);
-        label = strftime(d, '%a %d').replace(/ 0(\d)$/, ' $1');
+        label = strftime(d, '%a %d').replace(/ 0(\d)$/, ' $1') + (finnish ? '.' : '');
         bStart = d;
       } else if (g === 'week') {
         key = weekKey(d);
-        label = `W${isoWeek(d)[1]}`;
+        label = `${finnish ? 'vk ' : 'W'}${isoWeek(d)[1]}`;
         bStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
       } else {
         key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
@@ -1481,7 +1484,7 @@ ${saveFailMsg()}`, { timer: timerState() });
         autostart: settings.autostart,
         balance: draft.balance ? structuredClone(draft.balance) : settings.balance,
         supplements: draft.supplements ? draft.supplements.map(cleanSupplement) : settings.supplements,
-        ui_prefs: { ...draft.ui_prefs },
+        ui_prefs: { ...settings.ui_prefs, ...draft.ui_prefs },
       };
       return okR('saved', { settings: structuredClone(settings), shifts: shiftList() });
     },
@@ -1504,6 +1507,9 @@ ${saveFailMsg()}`, { timer: timerState() });
       }
       if (prefs.zoom !== undefined && !ZOOM_LEVELS.includes(prefs.zoom)) {
         return invalid('ui_prefs', 'zoom must be 80 to 150 in steps of 10');
+      }
+      if (prefs.language !== undefined && !['en', 'fi'].includes(prefs.language)) {
+        return invalid('ui_prefs', 'language must be en or fi');
       }
       settings = { ...settings, ui_prefs: { ...settings.ui_prefs, ...prefs } };
       return okR('saved', { settings: structuredClone(settings) });

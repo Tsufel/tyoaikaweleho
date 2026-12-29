@@ -3,6 +3,7 @@ from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
+from i18n import _n
 from storage import WorkEntry
 from utils import (Pay, PayRates, as_rates, gross_minutes, is_overnight, net_minutes,
                    week_key)
@@ -76,14 +77,16 @@ def _unread_note(entries: list[WorkEntry]) -> str:
                 times.append(day)
     notes = []
     if times:
-        notes.append(f"Could not read the times on {', '.join(times)}. "
-                     + ("That shift is" if shifts == 1 else "Those shifts are")
-                     + " in the file as text and "
-                     + ("counts" if shifts == 1 else "count") + " as 0 hours.")
+        notes.append(_n(shifts,
+                        "Could not read the times on {dates}. That shift is in the file "
+                        "as text and counts as 0 hours.",
+                        "Could not read the times on {dates}. Those shifts are in the file "
+                        "as text and count as 0 hours.", dates=", ".join(times)))
     if dates:
-        notes.append(f"Could not read the date {', '.join(dates)}. It is in the file as text."
-                     if len(dates) == 1 else
-                     f"Could not read the dates {', '.join(dates)}. They are in the file as text.")
+        notes.append(_n(len(dates),
+                        "Could not read the date {dates}. It is in the file as text.",
+                        "Could not read the dates {dates}. They are in the file as text.",
+                        dates=", ".join(dates)))
     return "\n".join(notes)
 
 

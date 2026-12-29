@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { t } from '../i18n';
   import { MONTHS_SHORT } from '../time';
   import Icon from './Icon.svelte';
 
@@ -54,15 +55,15 @@
 
 <div class="mg">
   <div class="head">
-    <button type="button" class="nav" aria-label="Previous year" onclick={() => (y -= 1)}>
+    <button type="button" class="nav" aria-label={t('Previous year')} onclick={() => (y -= 1)}>
       <Icon name="chevron-left" size={16} />
     </button>
     <span class="title" aria-live="polite">{y}</span>
-    <button type="button" class="nav" aria-label="Next year" onclick={() => (y += 1)}>
+    <button type="button" class="nav" aria-label={t('Next year')} onclick={() => (y += 1)}>
       <Icon name="chevron-right" size={16} />
     </button>
   </div>
-  <div bind:this={grid} class="grid" role="grid" aria-label="Months of {y}" tabindex="-1" onkeydown={onKeydown}>
+  <div bind:this={grid} class="grid" role="grid" aria-label={t('Months of {year}', { year: y })} tabindex="-1" onkeydown={onKeydown}>
     {#each [0, 1, 2, 3] as r (r)}
       <div class="row" role="row">
         {#each [1, 2, 3] as c (c)}

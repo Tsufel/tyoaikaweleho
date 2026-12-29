@@ -2,6 +2,7 @@ import { get, writable } from 'svelte/store';
 import { api } from '../api/bridge';
 import { onEvent } from '../api/events';
 import type { MonthData } from '../api/types';
+import { t } from '../i18n';
 import { addMonths, fromIsoDate } from '../time';
 import { viewMonth } from './app';
 import { commitEdits } from './editGuard';
@@ -28,7 +29,7 @@ export async function refreshMonth(opts: { select?: string | null; commit?: bool
   if (mySeq !== seq) return;
   monthLoading.set(false);
   if (!r.ok || !r.data) {
-    monthError.set(r.status === 'error' ? r.error.message : r.message ?? 'Could not load shifts');
+    monthError.set(r.status === 'error' ? r.error.message : r.message ?? t('Could not load shifts'));
     return;
   }
   monthError.set(null);

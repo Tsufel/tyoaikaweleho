@@ -10,6 +10,7 @@
   // the ring, and hides when neither fits, so it never covers the ring, the
   // dial or the buttons.
   import { onDestroy, onMount } from 'svelte';
+  import { t } from '../../lib/i18n';
   import { get } from 'svelte/store';
   import { onFx } from '../../fx/fire/fxBus';
   import { unlockQueue } from '../../lib/stores/achievements';
@@ -88,7 +89,16 @@
   });
   const full = $derived($motion === 'full');
   const label = $derived(
-    `${v.name}, ${POSE_LABEL[v.pose]}${v.bazooka ? ', holding a bazooka' : ''}${v.energy ? `, energy ${v.energy.pct}%` : ''}. Open pet`,
+    t('{state}. Open pet', {
+      state: [
+        v.name,
+        POSE_LABEL[v.pose],
+        v.bazooka && t('holding a bazooka'),
+        v.energy && t('energy {n}%', { n: v.energy.pct }),
+      ]
+        .filter(Boolean)
+        .join(', '),
+    }),
   );
   const fxOn = () => get(motion) === 'full' && get(animationsActive);
 
@@ -100,14 +110,14 @@
   let heartSeq = 0;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const later = (fn: () => void, ms: number) => {
-    const t = setTimeout(() => {
-      timers.delete(t);
+    const timer = setTimeout(() => {
+      timers.delete(timer);
       fn();
     }, ms);
-    timers.add(t);
+    timers.add(timer);
   };
   onDestroy(() => {
-    for (const t of timers) clearTimeout(t);
+    for (const timer of timers) clearTimeout(timer);
     clearTimeout(press);
   });
 
@@ -148,9 +158,9 @@
   // discarded never announces a look it didn't unlock.
   $effect(() => {
     for (const s of newlyUnlockedSkins($petStats ? level($petStats.lifetime_minutes).level : null)) {
-      toast(`${v.name} unlocked the ${s.label} look at level ${s.level}`, {
+      toast(t('{name} unlocked the {look} look at level {n}', { name: v.name, look: s.label, n: s.level }), {
         tone: 'success',
-        label: 'Wear it',
+        label: t('Wear it'),
         action: () => void saveUiPrefs({ pet_skin: s.id }),
         undo: false,
       });
@@ -204,15 +214,15 @@
       bubble = null;
       return;
     }
-    let t: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout>;
     const next = (ms: number) => {
-      t = setTimeout(() => {
+      timer = setTimeout(() => {
         if (document.visibilityState !== 'hidden') sigh();
         next(SIGH_EVERY_MS);
       }, ms);
     };
     next(SIGH_FIRST_MS);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   });
 
   // Away on the Friday fly-by; puffs back in when it lands.
@@ -230,9 +240,9 @@
   let spin = $state(false);
   let petTimes: number[] = [];
   function pet() {
-    const t = tickle(petTimes, Date.now());
-    petTimes = t.times;
-    if (t.tickled) {
+    const pets = tickle(petTimes, Date.now());
+    petTimes = pets.times;
+    if (pets.tickled) {
       // reduced motion: the protest without the spin
       say(TICKLE_LINE);
       if (fxOn()) replay((on) => (spin = on), 700);
@@ -253,7 +263,7 @@
     try {
       await openPetSheet();
     } catch {
-      toast("Couldn't open the pet's details. Restart Weleho and try again.", { tone: 'error', undo: false });
+      toast(t("Couldn't open the pet's details. Restart Weleho and try again."), { tone: 'error', undo: false });
     } finally {
       sheetOpen = false;
     }
@@ -319,7 +329,7 @@
     type="button"
     class="body"
     aria-label={label}
-    use:tooltip={'Click to pet · right-click for details'}
+    use:tooltip={t('Click to pet · right-click for details')}
     onclick={click}
     oncontextmenu={menu}
     onpointerdown={down}

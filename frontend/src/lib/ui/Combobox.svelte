@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n';
   import Icon from './Icon.svelte';
   import Popover from './Popover.svelte';
   import TextInput from './TextInput.svelte';
@@ -123,7 +124,7 @@
         type="button"
         class="chev"
         tabindex="-1"
-        aria-label="Show options"
+        aria-label={t('Show options')}
         {disabled}
         onclick={() => (open ? (open = false) : (openList(false), el?.focus()))}
       >

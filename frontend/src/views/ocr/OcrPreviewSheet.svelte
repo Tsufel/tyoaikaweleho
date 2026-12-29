@@ -3,6 +3,7 @@
   import { api } from '../../lib/api';
   import type { OcrCandidate, OcrSaveResult } from '../../lib/api/types';
   import { withCurrent } from '../../lib/jobShifts';
+  import { t, tn } from '../../lib/i18n';
   import { fly, stagger } from '../../lib/motion';
   import { minutesText } from '../../lib/breaks';
   import { reportError } from '../../lib/stores/confirm';
@@ -39,7 +40,7 @@
   const count = $derived(selectedCount(rows));
   const all = $derived(allState(rows));
   const uncertain = $derived(rows.filter((r) => r.uncertain).length);
-  const title = $derived(`OCR Preview — ${candidates.length} entr${candidates.length === 1 ? 'y' : 'ies'} detected`);
+  const title = $derived(tn(candidates.length, 'OCR Preview — 1 entry detected', 'OCR Preview — {n} entries detected'));
 
   let headBox = $state<HTMLInputElement>();
   $effect(() => {
@@ -57,7 +58,7 @@
     try {
       const r = await api.ocr_save(rowsToSave(rows));
       if (!r.ok) {
-        await reportError(r, 'Import failed');
+        await reportError(r, t('Import failed'));
         return;
       }
       onclose(r);
@@ -74,13 +75,16 @@
 <Modal {title} size="xl" onclose={close} closeButton class="ocr-sheet">
   <div class="intro-line">
     <p class="muted">
-      Review detected entries. Uncheck rows to skip; edit fields as needed.
+      {t('Review detected entries. Uncheck rows to skip; edit fields as needed.')}
       {#if $settings.break_rule.enabled}
-        New shifts of {formatDuration($settings.break_rule.min_shift_minutes)} or more get the automatic {minutesText($settings.break_rule.deduct_minutes)} break.
+        {t('New shifts of {time} or more get the automatic {break} break.', {
+          time: formatDuration($settings.break_rule.min_shift_minutes),
+          break: minutesText($settings.break_rule.deduct_minutes),
+        })}
       {/if}
     </p>
     {#if uncertain}
-      <span class="pill amber"><Icon name="warning" size={13} /> {uncertain} uncertain</span>
+      <span class="pill amber"><Icon name="warning" size={13} /> {t('{n} uncertain', { n: uncertain })}</span>
     {/if}
   </div>
 
@@ -94,14 +98,14 @@
               type="checkbox"
               checked={all === 'all'}
               onchange={toggleAll}
-              aria-label={all === 'all' ? 'Deselect all rows' : 'Select all rows'}
+              aria-label={t(all === 'all' ? 'Deselect all rows' : 'Select all rows')}
             />
           </th>
-          <th>Date</th>
-          <th>Job shift</th>
-          <th>Time in</th>
-          <th>Time out</th>
-          <th>OCR text</th>
+          <th>{t('Date')}</th>
+          <th>{t('Job shift')}</th>
+          <th>{t('Time in')}</th>
+          <th>{t('Time out')}</th>
+          <th>{t('OCR text')}</th>
         </tr>
       </thead>
       <tbody>
@@ -114,7 +118,7 @@
             in:fly={{ y: 6, delay: stagger(i, 22, 16) }}
           >
             <td class="c-check">
-              <input type="checkbox" bind:checked={row.checked} aria-label="Import row {i + 1}" />
+              <input type="checkbox" bind:checked={row.checked} aria-label={t('Import row {n}', { n: i + 1 })} />
             </td>
             <td class="c-date">
               <TextInput
@@ -122,8 +126,8 @@
                 size="sm"
                 mono
                 invalid={issue === 'date'}
-                placeholder="YYYY-MM-DD"
-                aria-label="Date, row {i + 1}"
+                placeholder={t('YYYY-MM-DD')}
+                aria-label={t('Date, row {n}', { n: i + 1 })}
                 disabled={!row.checked}
               />
             </td>
@@ -132,7 +136,7 @@
                 bind:value={row.job_shift}
                 options={withCurrent(shifts, candidates[i].job_shift)}
                 size="sm"
-                label="Job shift, row {i + 1}"
+                label={t('Job shift, row {n}', { n: i + 1 })}
                 disabled={!row.checked}
               />
             </td>
@@ -140,7 +144,7 @@
               <TimeInput
                 bind:value={row.time_in}
                 size="sm"
-                label="Time in, row {i + 1}"
+                label={t('Time in, row {n}', { n: i + 1 })}
                 invalid={issue === 'time_in'}
                 disabled={!row.checked}
               />
@@ -149,7 +153,7 @@
               <TimeInput
                 bind:value={row.time_out}
                 size="sm"
-                label="Time out, row {i + 1}"
+                label={t('Time out, row {n}', { n: i + 1 })}
                 invalid={issue === 'time_out'}
                 disabled={!row.checked}
               />
@@ -159,8 +163,8 @@
                 {clipRaw(row.raw_line)}
               </span>
               {#if row.uncertain}
-                <span class="badge" use:tooltip={'OCR was unsure about this row — check the values'}>
-                  <Icon name="warning" size={12} /> Check
+                <span class="badge" use:tooltip={t('OCR was unsure about this row — check the values')}>
+                  <Icon name="warning" size={12} /> {t('Check')}
                 </span>
               {/if}
               {#if note}<span class="issue" role="note">{note}</span>{/if}
@@ -175,7 +179,7 @@
     <div class="errors">
       <button type="button" class="err-toggle" aria-expanded={showErrors} onclick={() => (showErrors = !showErrors)}>
         <Icon name={showErrors ? 'chevron-down' : 'chevron-right'} size={14} />
-        {errors.length} image{errors.length === 1 ? '' : 's'} could not be read
+        {tn(errors.length, '1 image could not be read', '{n} images could not be read')}
       </button>
       {#if showErrors}
         <ul>
@@ -186,10 +190,10 @@
   {/if}
 
   {#snippet footer()}
-    <span class="count muted" aria-live="polite">{count} of {rows.length} selected</span>
-    <Button variant="ghost" onclick={close} disabled={saving}>Cancel</Button>
+    <span class="count muted" aria-live="polite">{t('{count} of {n} selected', { count, n: rows.length })}</span>
+    <Button variant="ghost" onclick={close} disabled={saving}>{t('Cancel')}</Button>
     <Button variant="primary" glow icon="download" loading={saving} disabled={!count} onclick={importRows} data-autofocus>
-      Import selected ({count})
+      {t('Import selected ({n})', { n: count })}
     </Button>
   {/snippet}
 </Modal>
@@ -219,6 +223,8 @@
   .table-wrap {
     max-height: min(56vh, 520px);
     overflow: auto;
+    /* scroll the wide table here instead of widening the sheet past the window */
+    contain: inline-size;
     border: 1px solid var(--glass-border);
     border-radius: var(--radius-md);
   }

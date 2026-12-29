@@ -4,6 +4,7 @@ import { onEvent } from '../api/events';
 import type { DlcStatus, Settings, UiPrefs } from '../api/types';
 import { balanceDefault } from '../balance';
 import { BREAK_RULE_DEFAULT } from '../breaks';
+import { t } from '../i18n';
 import { PAY_RATES_START } from '../pay';
 import { REMINDERS_DEFAULT } from '../reminders';
 import { toast } from './toasts';
@@ -21,6 +22,7 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   zoom: 100,
   tray_icon: true,
   close_to_tray: false,
+  language: 'en',
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -98,7 +100,7 @@ export async function saveUiPrefs(prefs: Partial<UiPrefs>): Promise<boolean> {
     settings.set({ ...get(settings), ui_prefs: confirmedPrefs });
   }
   if (ok) return true;
-  toast(r.message ?? (r.status === 'error' ? r.error.message : 'Could not save the setting'), { tone: 'error', ms: 6000 });
+  toast(r.message ?? (r.status === 'error' ? r.error.message : t('Could not save the setting')), { tone: 'error', ms: 6000 });
   return false;
 }
 
@@ -121,7 +123,7 @@ export async function setAutostart(on: boolean): Promise<boolean> {
   try {
     const r = await api.set_autostart(on);
     if (r.ok) saved = r.settings.autostart;
-    else toast(r.message ?? (r.status === 'error' ? r.error.message : 'Could not change Start with Windows'), { tone: 'error', ms: 6000 });
+    else toast(r.message ?? (r.status === 'error' ? r.error.message : t('Could not change Start with Windows')), { tone: 'error', ms: 6000 });
   } finally {
     autostartSeq++;
     show(saved ?? before);

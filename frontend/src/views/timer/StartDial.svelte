@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n';
   import { hhmm } from '../../lib/time';
   import {
     DIAL_MAX_MIN,
@@ -39,11 +40,12 @@
   const laps = $derived(picked == null ? 0 : Math.max(0, (now - picked) / targetMs));
   const knob = $derived(ringPoint(-laps));
   const offsetMin = $derived(picked == null ? 0 : Math.round((now - picked) / 60_000));
-  const valueText = $derived(
-    picked == null
-      ? 'Start now'
-      : `Start ${dialDay(picked, now) ? 'yesterday ' : ''}at ${hhmm(new Date(picked))}, ${agoText(picked, now)}`,
-  );
+  const valueText = $derived.by(() => {
+    if (picked == null) return t('Start now');
+    const time = hhmm(new Date(picked));
+    const ago = agoText(picked, now);
+    return dialDay(picked, now) ? t('Start yesterday at {time}, {ago}', { time, ago }) : t('Start at {time}, {ago}', { time, ago });
+  });
 
   let svg = $state<SVGSVGElement>();
   let dragLaps = 0;
@@ -135,7 +137,7 @@
   class:disabled
   role="slider"
   tabindex={disabled ? -1 : 0}
-  aria-label="Shift start time"
+  aria-label={t('Shift start time')}
   aria-valuemin={0}
   aria-valuemax={DIAL_MAX_MIN}
   aria-valuenow={offsetMin}

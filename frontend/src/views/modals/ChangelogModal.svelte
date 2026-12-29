@@ -1,5 +1,6 @@
 <script lang="ts">
   // "What's new" — shown once after an update, before crash recovery (§6.7).
+  import { t } from '../../lib/i18n';
   import type { ChangelogBlock } from '../../lib/api/types';
   import { fly, stagger } from '../../lib/motion';
   import { bootstrap } from '../../lib/stores/app';
@@ -24,13 +25,13 @@
 
 </script>
 
-<Modal title="What's new in v{version}" icon="success" size="md" {onclose} closeButton class="changelog">
+<Modal title={t("What's new in v{version}", { version })} icon="success" size="md" {onclose} closeButton class="changelog">
   <div class="log">
     {#each sorted as b, bi (b.version)}
       <section class="block" in:fly={{ y: 10, delay: stagger(bi, 70) }}>
         <h3>
           <span class="chip mono" class:latest={bi === 0}>v{b.version}</span>
-          {#if bi === 0}<span class="tag">Latest</span>{/if}
+          {#if bi === 0}<span class="tag">{t('Latest')}</span>{/if}
         </h3>
         <ul>
           {#each b.items as it, i (i)}
@@ -44,7 +45,7 @@
     {/each}
   </div>
   {#snippet footer()}
-    <Button variant="success" glow icon="check" onclick={onclose} data-autofocus>Got it</Button>
+    <Button variant="success" glow icon="check" onclick={onclose} data-autofocus>{t('Got it')}</Button>
   {/snippet}
 </Modal>
 

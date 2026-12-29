@@ -10,6 +10,7 @@
   import { api, runFlow } from '../../lib/api';
   import { absenceText, dayOff, workdaysText } from '../../lib/absences';
   import type { AbsenceRow, EntryDraft, EntryRow, OverlapRef, SaveUndo, WorkEntry } from '../../lib/api/types';
+  import { t, tn, upperFirst } from '../../lib/i18n';
   import { fade, flip, fly, stagger } from '../../lib/motion';
   import { registerCommand, SHORTCUT_LABELS } from '../../lib/shortcuts';
   import { layoutPoint } from '../../lib/zoom';
@@ -29,7 +30,7 @@
   } from '../../lib/stores/entries';
   import { dlc } from '../../lib/stores/settings';
   import { dismiss, toast } from '../../lib/stores/toasts';
-  import { defaultEntryDate, describeEntry, formatHM, formatMoney, monthLabel, toIsoDate } from '../../lib/time';
+  import { defaultEntryDate, describeEntry, formatHM, formatMoney, monthLabel, monthLabelIn, toIsoDate } from '../../lib/time';
   import Button from '../../lib/ui/Button.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
   import Menu, { type MenuItem } from '../../lib/ui/Menu.svelte';
@@ -99,6 +100,8 @@
   /** The row Tab lands on (roving tabindex): the selection, else the first row. */
   const focusId = $derived(selected ? selected.id : (ids[0] ?? null));
   const label = $derived($month?.label ?? monthLabel($viewMonth.year, $viewMonth.month));
+  /** After "in". */
+  const labelIn = $derived(monthLabelIn($viewMonth.year, $viewMonth.month));
   const summary = $derived(summaryText(monthSummary(view?.entries ?? [])));
   /** Re-read with each month load, so the today mark follows midnight. */
   const todayIso = $derived.by(() => {
@@ -187,13 +190,13 @@
       // the time is fine, but the shift's break no longer fits in it
       const noFit = r.field === 'break_minutes';
       if (noFit || !strict) {
-        toast(noFit ? `Not saved. ${r.message}` : 'Invalid time, not saved', { tone: 'warning', ms: noFit ? 8000 : 4000 });
+        toast(noFit ? t('Not saved. {reason}', { reason: r.message }) : t('Invalid time, not saved'), { tone: 'warning', ms: noFit ? 8000 : 4000 });
       }
       if (!strict) return true;
       await openEditor(ed.id, ed.field, ed.text, ed.original, true);
       return false;
     }
-    await reportError(r, 'Could not save change');
+    await reportError(r, t('Could not save change'));
     await openEditor(ed.id, ed.field, ed.text, ed.original);
     return false;
   }
@@ -365,11 +368,11 @@
       const description = r.description ?? '';
       await refreshMonth({ select: after === id ? null : after });
       focusRow($selectedId);
-      toast(`Deleted ${description}.`, { action: () => restore(deleted, description), tone: 'info' });
+      toast(t('Deleted {shift}.', { shift: description }), { action: () => restore(deleted, description), tone: 'info' });
       return;
     }
     if (r.status === 'error' && r.error.code === 'not_found') await refreshMonth();
-    await reportError(r, 'Could not delete');
+    await reportError(r, t('Could not delete'));
   }
 
   /** Ctrl+D: a new shift prefilled from the selected one, on the next free day. */
@@ -413,17 +416,18 @@
     }
   }
 
-  async function copyText(text: string, what: string) {
-    if (await writeClipboard(text)) toast(`Copied ${what}.`, { tone: 'success', ms: 2500, undo: false });
-    else toast('Could not copy to the clipboard.', { tone: 'error', ms: 4000, undo: false });
+  async function copyText(text: string, done: string) {
+    if (await writeClipboard(text)) toast(done, { tone: 'success', ms: 2500, undo: false });
+    else toast(t('Could not copy to the clipboard.'), { tone: 'error', ms: 4000, undo: false });
   }
 
   function copyEntry() {
-    if (selected) void copyText(entryAsText(selected), 'the shift');
+    if (selected) void copyText(entryAsText(selected), t('Copied the shift.'));
   }
 
   function copyMonth() {
-    if (view?.entries.length) void copyText(monthAsText(view, filter), filtering ? 'the filtered shifts' : label);
+    if (!view?.entries.length) return;
+    void copyText(monthAsText(view, filter), filtering ? t('Copied the filtered shifts.') : t('Copied {month}.', { month: label }));
   }
 
   async function focusFilter() {
@@ -478,11 +482,11 @@
   let menuAt = $state<{ x: number; y: number } | null>(null);
 
   const rowMenuItems: MenuItem[] = [
-    { id: 'edit', label: 'Edit…', icon: 'edit', kbd: SHORTCUT_LABELS['entry.edit'] },
-    { id: 'duplicate', label: 'Duplicate…', icon: 'copy', kbd: SHORTCUT_LABELS['entry.duplicate'] },
-    { id: 'copy', label: 'Copy shift as text', icon: 'file', kbd: SHORTCUT_LABELS['entry.copy'] },
-    { id: 'copy-month', label: 'Copy month as text', icon: 'list' },
-    { id: 'delete', label: 'Delete', icon: 'trash', kbd: SHORTCUT_LABELS['entry.delete'], danger: true, separator: true },
+    { id: 'edit', label: t('Edit…'), icon: 'edit', kbd: SHORTCUT_LABELS['entry.edit'] },
+    { id: 'duplicate', label: t('Duplicate…'), icon: 'copy', kbd: SHORTCUT_LABELS['entry.duplicate'] },
+    { id: 'copy', label: t('Copy shift as text'), icon: 'file', kbd: SHORTCUT_LABELS['entry.copy'] },
+    { id: 'copy-month', label: t('Copy month as text'), icon: 'list' },
+    { id: 'delete', label: t('Delete'), icon: 'trash', kbd: SHORTCUT_LABELS['entry.delete'], danger: true, separator: true },
   ];
 
   /** Right-click (at the pointer) or Shift+F10 / the menu key (at the row). */
@@ -521,12 +525,16 @@
     const r = await api.restore_entry(entry);
     if (r.ok && r.status === 'saved' && r.entry) {
       await showEntry(r.entry);
-      toast(`Restored ${description}.`, { tone: 'success', ms: 4000 });
+      toast(t('Restored {shift}.', { shift: description }), { tone: 'success', ms: 4000 });
       return;
     }
-    await reportError(r, 'Could not restore');
+    await reportError(r, t('Could not restore'));
     if (r.status === 'error' && r.error.code === 'internal') return;
-    toast(`Could not restore ${description}.`, { action: () => restore(entry, description), label: 'Retry', tone: 'error' });
+    toast(t('Could not restore {shift}.', { shift: description }), {
+      action: () => restore(entry, description),
+      label: t('Retry'),
+      tone: 'error',
+    });
   }
 
   /** After a save: a toast whose Undo (or Ctrl+Z) takes the save back. */
@@ -548,24 +556,25 @@
       const restored = 'entry' in r ? r.entry : undefined;
       if (restored) await showEntry(restored);
       else await refreshMonth({ select: $selectedId === entry.id ? null : $selectedId });
-      toast(undo.before === null ? `Removed the shift ${describeEntry(entry)}.` : `Undid the change to the shift ${describeEntry(restored ?? entry)}.`, {
-        tone: 'success',
-        ms: 4000,
-      });
+      const text =
+        undo.before === null
+          ? t('Removed the shift {shift}.', { shift: describeEntry(entry) })
+          : t('Undid the change to the shift {shift}.', { shift: describeEntry(restored ?? entry) });
+      toast(text, { tone: 'success', ms: 4000 });
       return;
     }
     if (r.status === 'error' && r.error.code === 'stale') {
-      toast('That shift was changed again since, so it was not undone.', { tone: 'warning', ms: 6000 });
+      toast(t('That shift was changed again since, so it was not undone.'), { tone: 'warning', ms: 6000 });
       return;
     }
     if (r.status === 'error' && r.error.code === 'not_found') {
       await refreshMonth({ commit: false });
-      toast('That shift no longer exists, so there was nothing to undo.', { tone: 'warning', ms: 6000 });
+      toast(t('That shift no longer exists, so there was nothing to undo.'), { tone: 'warning', ms: 6000 });
       return;
     }
-    await reportError(r, 'Could not undo');
+    await reportError(r, t('Could not undo'));
     if (r.status === 'error' && r.error.code === 'internal') return;
-    toast('Could not undo the change.', { action: () => undoSave(entry, undo), label: 'Retry', tone: 'error' });
+    toast(t('Could not undo the change.'), { action: () => undoSave(entry, undo), label: t('Retry'), tone: 'error' });
   }
 
   async function exportMonth() {
@@ -586,19 +595,19 @@
       if (r.status === 'saved' && r.path) {
         if (exportToast !== null) dismiss(exportToast);
         // after the path, `message` names the dates whose times couldn't be read
-        const text = r.message ?? `Saved to:\n${r.path}`;
+        const text = r.message ?? t('Saved to:\n{path}', { path: r.path });
         exportToast = toast(text, {
           tone: 'success',
           ms: text.includes('\n\n') ? 20000 : 10000,
           action: revealExport,
-          label: 'Show in folder',
+          label: t('Show in folder'),
           undo: false,
         });
       }
     } else if (r.status === 'error' && r.error.code === 'file_locked') {
       toast(r.error.message, { tone: 'error', ms: 12000 });
     } else {
-      await reportError(r, 'Export failed');
+      await reportError(r, t('Export failed'));
     }
   }
 
@@ -629,14 +638,16 @@
       if (prevCount > 0) {
         const prevLabel = monthLabel(prev.year, prev.month);
         const c = await choose({
-          title: 'Export which month?',
-          message:
-            `It's the start of ${label}, so the timesheet due is probably ${prevLabel}'s ` +
-            `(${prevCount} ${prevCount === 1 ? 'shift' : 'shifts'}).`,
+          title: t('Export which month?'),
+          message: t("It's the start of {month}, so the timesheet due is probably {previous}'s ({shifts}).", {
+            month: upperFirst(label),
+            previous: prevLabel,
+            shifts: tn(prevCount, '1 shift', '{n} shifts'),
+          }),
           options: [
-            { id: 'prev', label: `Export ${prevLabel}`, variant: 'primary' },
-            { id: 'current', label: `${label} so far`, variant: 'neutral' },
-            { id: 'cancel', label: 'Cancel', variant: 'neutral' },
+            { id: 'prev', label: t('Export {month}', { month: prevLabel }), variant: 'primary' },
+            { id: 'current', label: t('{month} so far', { month: upperFirst(label) }), variant: 'neutral' },
+            { id: 'cancel', label: t('Cancel'), variant: 'neutral' },
           ],
           default: 'prev',
           cancel: 'cancel',
@@ -648,11 +659,11 @@
     }
     const shown = $month && $month.year === view.year && $month.month === view.month ? $month : null;
     if (shown && shown.entries.length === 0) {
-      const ok = await askYesNo('Nothing to export', `No shifts in ${label}. Export an empty timesheet anyway?`, {
-        yes: 'Export empty',
-        no: 'Cancel',
-        default: 'no',
-      });
+      const ok = await askYesNo(
+        t('Nothing to export'),
+        t('No shifts in {month}. Export an empty timesheet anyway?', { month: monthLabelIn(view.year, view.month) }),
+        { yes: t('Export empty'), no: t('Cancel'), default: 'no' },
+      );
       if (!ok) return null;
     }
     return view;
@@ -660,7 +671,7 @@
 
   async function revealExport() {
     const r = await api.reveal_export();
-    if (!r.ok) await reportError(r, 'Could not open the folder');
+    if (!r.ok) await reportError(r, t('Could not open the folder'));
   }
 
   async function importExcel() {
@@ -671,11 +682,11 @@
       const r = await api.import_excel();
       if (r.status === 'cancelled') return;
       if (!r.ok) {
-        await reportError(r, 'Import failed');
+        await reportError(r, t('Import failed'));
         return;
       }
       await refreshMonth();
-      await alert('Import complete', importSummary(r), r.errors.length ? 'warning' : 'success');
+      await alert(t('Import complete'), importSummary(r), r.errors.length ? 'warning' : 'success');
     } finally {
       importing = false;
     }
@@ -687,9 +698,13 @@
       // e.g. a v1.x DLC carried over from the old app: offer the update here
       // rather than hiding the item and leaving the fix in Settings
       const update = await askYesNo(
-        'Image OCR needs an update',
-        `The installed Image OCR DLC${$dlc.version ? ` (v${$dlc.version})` : ''} doesn't work with this version of the app.\n\nUpdate it now?`,
-        { icon: 'warning', yes: 'Update' },
+        t('Image OCR needs an update'),
+        $dlc.version
+          ? t("The installed Image OCR DLC (v{version}) doesn't work with this version of the app.\n\nUpdate it now?", {
+              version: $dlc.version,
+            })
+          : t("The installed Image OCR DLC doesn't work with this version of the app.\n\nUpdate it now?"),
+        { icon: 'warning', yes: t('Update') },
       );
       if (!update || !(await installDlc('update'))?.ocr_available) return;
     }
@@ -697,9 +712,9 @@
   }
 
   const importItems = $derived<MenuItem[]>([
-    { id: 'excel', label: 'From Excel…', icon: 'file' },
+    { id: 'excel', label: t('From Excel…'), icon: 'file' },
     ...($dlc.ocr_available || $dlc.state === 'incompatible'
-      ? [{ id: 'ocr', label: 'From image (OCR)…', icon: 'image' as const }]
+      ? [{ id: 'ocr', label: t('From image (OCR)…'), icon: 'image' as const }]
       : []),
   ]);
 
@@ -747,10 +762,10 @@
 <section class="entries glass" aria-labelledby="entries-title">
   <header class="head">
     <div class="title">
-      <h2 id="entries-title">Shifts this month</h2>
-      <button type="button" class="month-btn lg-gel" onclick={openPicker} aria-haspopup="dialog" aria-label="{label}, choose month">
+      <h2 id="entries-title">{t('Shifts this month')}</h2>
+      <button type="button" class="month-btn lg-gel" onclick={openPicker} aria-haspopup="dialog" aria-label={t('{month}, choose month', { month: upperFirst(label) })}>
         <Icon name="calendar" size={15} />
-        <span>{label}</span>
+        <span>{upperFirst(label)}</span>
         <Icon name="chevron-down" size={14} />
       </button>
       {#if $monthLoading}
@@ -766,26 +781,26 @@
         loading={importing}
         aria-haspopup="menu"
         aria-expanded={importOpen}
-        tooltip={{ text: 'Import shifts', kbd: SHORTCUT_LABELS['import.menu'] }}
+        tooltip={{ text: t('Import shifts'), kbd: SHORTCUT_LABELS['import.menu'] }}
         onclick={() => (importOpen = !importOpen)}
       >
-        Import
+        {t('Import')}
       </Button>
-      <Button variant="secondary" icon="calendar" bind:el={timeOffBtn} aria-haspopup="dialog" tooltip="Holidays, sick leave and other days off" onclick={addTimeOff}>
-        Time off
+      <Button variant="secondary" icon="calendar" bind:el={timeOffBtn} aria-haspopup="dialog" tooltip={t('Holidays, sick leave and other days off')} onclick={addTimeOff}>
+        {t('Time off')}
       </Button>
-      <Button variant="primary" glow icon="plus" tooltip={{ text: 'Add a shift by hand', kbd: SHORTCUT_LABELS['entry.add'] }} onclick={addEntry}>
-        Add entry
+      <Button variant="primary" glow icon="plus" tooltip={{ text: t('Add a shift by hand'), kbd: SHORTCUT_LABELS['entry.add'] }} onclick={addEntry}>
+        {t('Add entry')}
       </Button>
     </div>
   </header>
 
   {#if $month?.entries.length}
-    <div class="filter-bar" role="search" aria-label="Filter shifts">
+    <div class="filter-bar" role="search" aria-label={t('Filter shifts')}>
       {#if jobs.length > 1}
-        <div class="chips" role="group" aria-label="Show one job">
+        <div class="chips" role="group" aria-label={t('Show one job')}>
           {#each jobs as j (j)}
-            <button type="button" class="chip" aria-pressed={filter.job === j} onclick={() => setJob(j)}>{j || 'No job'}</button>
+            <button type="button" class="chip" aria-pressed={filter.job === j} onclick={() => setJob(j)}>{j || t('No job')}</button>
           {/each}
         </div>
       {/if}
@@ -794,15 +809,15 @@
         <input
           bind:this={filterEl}
           type="search"
-          placeholder="Filter shifts ({SHORTCUT_LABELS['entry.filter']})"
-          aria-label="Filter shifts by job or date"
+          placeholder={t('Filter shifts ({shortcut})', { shortcut: SHORTCUT_LABELS['entry.filter']! })}
+          aria-label={t('Filter shifts by job or date')}
           value={filter.text}
           oninput={(e) => (filter = { ...filter, text: e.currentTarget.value })}
           onkeydown={onFilterKey}
         />
       </label>
       {#if filtering}
-        <Button variant="ghost" size="sm" icon="x" onclick={clearFilter}>Clear</Button>
+        <Button variant="ghost" size="sm" icon="x" onclick={clearFilter}>{t('Clear')}</Button>
       {/if}
     </div>
   {/if}
@@ -810,7 +825,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="scroller" onwheel={onWheel}>
     {#if $month?.absences?.length && !filtering}
-      <ul class="time-off" aria-label="Time off in {label}">
+      <ul class="time-off" aria-label={t('Time off in {month}', { month: labelIn })}>
         {#each $month.absences as a (a.id)}
           <li>
             <button type="button" aria-haspopup="dialog" title={a.note || undefined} onclick={() => editTimeOff(a)}>
@@ -827,7 +842,7 @@
       <div class="state" role="alert" in:fade>
         <Icon name="error" size={28} />
         <p>{$monthError}</p>
-        <Button variant="secondary" icon="refresh" onclick={() => refreshMonth()}>Try again</Button>
+        <Button variant="secondary" icon="refresh" onclick={() => refreshMonth()}>{t('Try again')}</Button>
       </div>
     {:else if !$month}
       <div class="state" aria-busy="true"><Spinner size={22} /></div>
@@ -837,14 +852,14 @@
           <span class="empty-glow"></span>
           <img src={wizard} alt="" width="512" height="512" />
         </span>
-        <p>{emptyText($month.label, isSameMonth($viewMonth, new Date()))}</p>
+        <p>{emptyText(labelIn, isSameMonth($viewMonth, new Date()))}</p>
         <p class="hint">{EMPTY_HINT}</p>
         <div class="empty-actions">
-          <Button variant="primary" icon="plus" onclick={addEntry}>Add entry</Button>
-          <Button variant="secondary" icon="calendar" onclick={addTimeOff}>Add time off</Button>
+          <Button variant="primary" icon="plus" onclick={addEntry}>{t('Add entry')}</Button>
+          <Button variant="secondary" icon="calendar" onclick={addTimeOff}>{t('Add time off')}</Button>
           {#if !isSameMonth($viewMonth, new Date())}
             <Button variant="ghost" onclick={() => goToCurrentMonth()}>
-              Back to {monthLabel(new Date().getFullYear(), new Date().getMonth() + 1)}
+              {t('Back to {month}', { month: monthLabel(new Date().getFullYear(), new Date().getMonth() + 1) })}
             </Button>
           {/if}
         </div>
@@ -852,18 +867,18 @@
     {:else if !rows.length}
       <div class="state" in:fade>
         <Icon name="search" size={26} />
-        <p>No shifts match the filter.</p>
-        <Button variant="secondary" icon="x" onclick={clearFilter}>Clear filter</Button>
+        <p>{t('No shifts match the filter.')}</p>
+        <Button variant="secondary" icon="x" onclick={clearFilter}>{t('Clear filter')}</Button>
       </div>
     {:else}
-      <table data-entries-table role="grid" aria-multiselectable="false" aria-label="Shifts in {label}" aria-describedby="entries-total">
+      <table data-entries-table role="grid" aria-multiselectable="false" aria-label={t('Shifts in {month}', { month: labelIn })} aria-describedby="entries-total">
         <thead>
           <tr>
-            <th scope="col" class="c-date">Date</th>
-            <th scope="col" class="c-job">Job / Shift</th>
-            <th scope="col" class="c-time">In</th>
-            <th scope="col" class="c-time">Out</th>
-            <th scope="col" class="c-hours">Hours</th>
+            <th scope="col" class="c-date">{t('Date')}</th>
+            <th scope="col" class="c-job">{t('Job / Shift')}</th>
+            <th scope="col" class="c-time">{t('In')}</th>
+            <th scope="col" class="c-time">{t('Out')}</th>
+            <th scope="col" class="c-hours">{t('Hours')}</th>
           </tr>
         </thead>
         <tbody bind:this={tbody}>
@@ -888,16 +903,16 @@
             >
               {#if e}
                 <td class="c-date num" title={dateTitle(e.display_date, holiday)}>
-                  {#if e.date === todayIso}<span class="today-dot" aria-hidden="true"></span>{/if}{shortDate(e.date)}{#if e.date === todayIso}<span class="sr-only">, today</span>{/if}{#if holiday}<span
+                  {#if e.date === todayIso}<span class="today-dot" aria-hidden="true"></span>{/if}{shortDate(e.date)}{#if e.date === todayIso}<span class="sr-only">, {t('today')}</span>{/if}{#if holiday}<span
                       class="holiday-mark"
                       aria-hidden="true"></span><span class="sr-only">, {holiday}</span>{/if}{#if e.overlap}<button
                       type="button"
                       class="overlap"
                       tabindex="-1"
-                      title="{overlapText(e.overlap_with)} Click to go there."
+                      title={t('{overlap} Click to go there.', { overlap: overlapText(e.overlap_with) })}
                       aria-label={overlapText(e.overlap_with)}
                       onclick={(ev) => jumpToOverlap(ev, e.overlap_with)}><Icon name="warning" size={13} /></button
-                    >{/if}{#if e.note}<span class="note-mark" title={e.note} role="img" aria-label="Note: {e.note}"><Icon name="note" size={13} /></span>{/if}
+                    >{/if}{#if e.note}<span class="note-mark" title={e.note} role="img" aria-label={t('Note: {note}', { note: e.note })}><Icon name="note" size={13} /></span>{/if}
                 </td>
                 <td class="c-job"><span class="job">{e.job_shift || '—'}</span></td>
                 {#each TIME_FIELDS as f (f)}
@@ -909,7 +924,7 @@
                         class="cell-input num"
                         class:invalid={editor?.invalid}
                         aria-invalid={editor?.invalid || undefined}
-                        aria-label="{f === 'time_in' ? 'Time in' : 'Time out'}, {e.display_date}"
+                        aria-label="{f === 'time_in' ? t('Time in') : t('Time out')}, {e.display_date}"
                         maxlength={8}
                         spellcheck="false"
                         autocomplete="off"
@@ -924,11 +939,13 @@
                         class="cell-btn num"
                         class:saving={saving?.id === e.id && saving.field === f}
                         tabindex="-1"
-                        aria-label="{f === 'time_in' ? 'Time in' : 'Time out'} {e[f] || 'empty'}, click to edit"
+                        aria-label={t(f === 'time_in' ? 'Time in {time}, click to edit' : 'Time out {time}, click to edit', {
+                          time: e[f] || t('empty'),
+                        })}
                         onclick={(ev) => onCellClick(ev, e.id, f)}
                         onkeydown={onCellKey}
                       >
-                        {cellValue(e, f) || '—'}{#if f === 'time_out' && e.overnight}<span class="plus1" title="Ends the next day">+1</span>{/if}
+                        {cellValue(e, f) || '—'}{#if f === 'time_out' && e.overnight}<span class="plus1" title={t('Ends the next day')}>+1</span>{/if}
                       </button>
                     {/if}
                   </td>
@@ -939,7 +956,7 @@
               {:else if row.kind === 'week'}
                 <td colspan="5">
                   <span class="week-line">
-                    <span class="week-pill num" aria-hidden="true">W{row.week.week}</span>
+                    <span class="week-pill num" aria-hidden="true">{t('W{n}', { n: row.week.week })}</span>
                     <span class="week-text num">{weekTotalText(row.week, $viewMonth)}</span>
                   </span>
                 </td>
@@ -958,30 +975,30 @@
         size="sm"
         icon="edit"
         disabled={!selected}
-        tooltip={{ text: 'Edit the selected shift', kbd: SHORTCUT_LABELS['entry.edit'] }}
+        tooltip={{ text: t('Edit the selected shift'), kbd: SHORTCUT_LABELS['entry.edit'] }}
         onclick={editEntry}
       >
-        Edit
+        {t('Edit')}
       </Button>
       <Button
         variant="danger"
         size="sm"
         icon="trash"
         disabled={!selected}
-        tooltip={{ text: 'Delete the selected shift', kbd: SHORTCUT_LABELS['entry.delete'] }}
+        tooltip={{ text: t('Delete the selected shift'), kbd: SHORTCUT_LABELS['entry.delete'] }}
         onclick={deleteEntry}
       >
-        Delete
+        {t('Delete')}
       </Button>
       <Button
         variant="secondary"
         size="sm"
         icon="copy"
         disabled={!selected}
-        tooltip={{ text: 'Duplicate the selected shift', kbd: SHORTCUT_LABELS['entry.duplicate'] }}
+        tooltip={{ text: t('Duplicate the selected shift'), kbd: SHORTCUT_LABELS['entry.duplicate'] }}
         onclick={duplicateEntry}
       >
-        Duplicate
+        {t('Duplicate')}
       </Button>
     </div>
     <div class="totals">
@@ -992,41 +1009,43 @@
       </p>
       {#if summary}<p class="summary num">{summary}</p>{/if}
     </div>
-    <Button
-      variant="success"
-      size="sm"
-      icon="upload"
-      loading={exporting}
-      tooltip={{ text: 'Export this month to Excel', kbd: SHORTCUT_LABELS.export }}
-      onclick={exportMonth}
-    >
-      Export to Excel
-    </Button>
-    <Button
-      variant="secondary"
-      size="sm"
-      square
-      icon="chevron-up"
-      label="More exports"
-      bind:el={moreExportBtn}
-      disabled={exporting}
-      aria-haspopup="menu"
-      aria-expanded={moreExportOpen}
-      tooltip="More exports: CSV, a whole year"
-      onclick={() => (moreExportOpen = !moreExportOpen)}
-    />
+    <div class="exports">
+      <Button
+        variant="success"
+        size="sm"
+        icon="upload"
+        loading={exporting}
+        tooltip={{ text: t('Export this month to Excel'), kbd: SHORTCUT_LABELS.export }}
+        onclick={exportMonth}
+      >
+        {t('Export to Excel')}
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        square
+        icon="chevron-up"
+        label={t('More exports')}
+        bind:el={moreExportBtn}
+        disabled={exporting}
+        aria-haspopup="menu"
+        aria-expanded={moreExportOpen}
+        tooltip={t('More exports: CSV, a whole year')}
+        onclick={() => (moreExportOpen = !moreExportOpen)}
+      />
+    </div>
   </footer>
 </section>
 
 {#if importOpen}
-  <Menu anchor={importBtn} items={importItems} label="Import" onselect={onImportPick} onclose={() => (importOpen = false)} />
+  <Menu anchor={importBtn} items={importItems} label={t('Import')} onselect={onImportPick} onclose={() => (importOpen = false)} />
 {/if}
 
 {#if moreExportOpen}
   <Menu
     anchor={moreExportBtn}
     items={moreExports.map((x) => ({ id: x.id, label: x.label, icon: x.kind === 'csv' ? 'file' : 'upload' }))}
-    label="More exports"
+    label={t('More exports')}
     placement="top-end"
     onselect={(id) => void onMoreExportPick(id)}
     onclose={() => (moreExportOpen = false)}
@@ -1043,7 +1062,7 @@
     <Menu
       anchor={rowMenu.anchor}
       items={rowMenuItems}
-      label="Shift actions"
+      label={t('Shift actions')}
       placement="bottom-start"
       onselect={onRowMenuPick}
       onclose={closeRowMenu}
@@ -1579,6 +1598,11 @@
   .sel-actions {
     display: flex;
     gap: 8px;
+  }
+  .exports {
+    display: flex;
+    align-items: center;
+    gap: 14px;
   }
   .total {
     margin: 0 0 0 auto;

@@ -2,6 +2,7 @@ import { get, readable, writable } from 'svelte/store';
 import { emitFx } from '../../fx/fire/fxBus';
 import { api, runFlow } from '../../lib/api';
 import type { ConfirmList, EntryRow, HHMM, StartMode, StopResult, StopSource, TimerResult } from '../../lib/api/types';
+import { t } from '../../lib/i18n';
 import { alert, reportError } from '../../lib/stores/confirm';
 import { showEntry } from '../../lib/stores/entries';
 import { lulz } from '../../lib/stores/motion';
@@ -28,20 +29,20 @@ export const stillWorkingDismissed = writable<string | null>(null);
 export const savedEntry = writable<EntryRow | null>(null);
 /** Wall-clock ms, ticking on each second boundary (idle start dial). */
 export const wallClock = readable(Date.now(), (set) => {
-  let t: ReturnType<typeof setTimeout>;
+  let next: ReturnType<typeof setTimeout>;
   const tick = () => {
     set(Date.now());
-    t = setTimeout(tick, 1000 - (Date.now() % 1000) + 5);
+    next = setTimeout(tick, 1000 - (Date.now() % 1000) + 5);
   };
   tick();
-  return () => clearTimeout(t);
+  return () => clearTimeout(next);
 });
 
 let lastDefault: string | null = null;
-timer.subscribe((t) => {
-  if (t.default_job_shift === lastDefault) return;
-  lastDefault = t.default_job_shift;
-  if (!t.running) jobDraft.set(t.default_job_shift);
+timer.subscribe((state) => {
+  if (state.default_job_shift === lastDefault) return;
+  lastDefault = state.default_job_shift;
+  if (!state.running) jobDraft.set(state.default_job_shift);
 });
 
 async function guarded<T>(fn: () => Promise<T>): Promise<T | undefined> {
@@ -67,14 +68,14 @@ export function startShift(
     if (r.timer) setTimer(r.timer);
     if (r.status === 'ok' && r.timer.running) emitFx({ kind: 'ignite' });
     if (r.status === 'invalid') {
-      await alert(r.field === 'job_shift' ? 'Invalid shift name' : 'Invalid start time', r.message, 'error');
+      await alert(r.field === 'job_shift' ? t('Invalid shift name') : t('Invalid start time'), r.message, 'error');
     } else if (r.status === 'error') {
       if (r.error.code === 'recovery_pending') await offerRecovery();
       else if (r.error.code === 'already_running') {
         if (!r.timer) await refreshTimer();
       } else {
         if (!r.timer) await refreshTimer();
-        await reportError(r, 'Could not start the shift');
+        await reportError(r, t('Could not start the shift'));
       }
     }
     return r;
@@ -93,7 +94,7 @@ export function stopShiftAt(end: HHMM): Promise<StopResult | undefined> {
     const r = await runFlow((c) => api.timer_stop_at(end, c));
     if (r.status === 'invalid') {
       if (r.timer) setTimer(r.timer);
-      await alert('Invalid end time', r.message, 'error');
+      await alert(t('Invalid end time'), r.message, 'error');
       return r;
     }
     return afterStop(r);
@@ -126,13 +127,13 @@ async function afterStop(r: StopResult): Promise<StopResult> {
     }
   } else if (r.status === 'discarded') {
     emitFx({ kind: 'fizzle' });
-    toast(r.message ?? 'Shift discarded', { tone: 'warning', ms: 5000 });
+    toast(r.message ?? t('Shift discarded'), { tone: 'warning', ms: 5000 });
   } else if (r.status === 'error') {
     if (r.error.code === 'stale' || r.error.code === 'not_running') {
       await refreshTimer();
-      toast(r.error.message || 'The shift changed in the meantime.', { tone: 'warning', ms: 5000 });
+      toast(r.error.message || t('The shift changed in the meantime.'), { tone: 'warning', ms: 5000 });
     } else {
-      await reportError(r, 'Could not save shift');
+      await reportError(r, t('Could not save shift'));
     }
   }
   return r;
@@ -153,7 +154,7 @@ function setPaused(on: boolean): Promise<TimerResult | undefined> {
     if (r.status === 'error') {
       if (!r.timer) await refreshTimer();
       if (r.error.code === 'not_running') toast(r.error.message, { tone: 'warning', ms: 5000 });
-      else await reportError(r, on ? 'Could not pause the timer' : 'Could not resume the timer');
+      else await reportError(r, on ? t('Could not pause the timer') : t('Could not resume the timer'));
     }
     return r;
   });
@@ -171,7 +172,7 @@ export async function togglePause(): Promise<void> {
   if (!get(timer).running) return;
   const on = !get(isPaused);
   const r = await setPaused(on);
-  if (r?.status === 'ok' && !timerShown()) toast(on ? 'Timer paused' : 'Timer running again', { tone: 'info', ms: 4000 });
+  if (r?.status === 'ok' && !timerShown()) toast(on ? t('Timer paused') : t('Timer running again'), { tone: 'info', ms: 4000 });
 }
 
 /** The tray's Stop needs an answer (timer:stop-requested): the same as the
@@ -181,7 +182,7 @@ export async function requestStop(): Promise<void> {
   const open = focusTopModal();
   if (get(busy)) return;
   if (open) {
-    toast('Finish this first, then stop the shift.', { tone: 'info', ms: 5000 });
+    toast(t('Finish this first, then stop the shift.'), { tone: 'info', ms: 5000 });
     return;
   }
   if (!get(timer).running) await refreshTimer();
@@ -197,13 +198,13 @@ export function adjustShift(time: HHMM | null, job: string | null): Promise<Time
     const r = await runFlow((c) => api.timer_adjust(startIso, time, job, c));
     if (r.timer) setTimer(r.timer);
     if (r.status === 'invalid') {
-      if (r.field !== 'time') await alert('Invalid shift name', r.message, 'error');
+      if (r.field !== 'time') await alert(t('Invalid shift name'), r.message, 'error');
     } else if (r.status === 'error') {
       if (r.error.code === 'stale' || r.error.code === 'not_running') {
         await refreshTimer();
-        toast(r.error.message || 'The shift changed in the meantime.', { tone: 'warning', ms: 5000 });
+        toast(r.error.message || t('The shift changed in the meantime.'), { tone: 'warning', ms: 5000 });
       } else {
-        await reportError(r, 'Could not change the shift');
+        await reportError(r, t('Could not change the shift'));
       }
     }
     return r;

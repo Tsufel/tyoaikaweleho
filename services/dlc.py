@@ -15,6 +15,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 
+from i18n import _
 from services import net
 
 _DOWNLOAD_TIMEOUT = 30  # seconds
@@ -54,7 +55,7 @@ def _load() -> dict:
     missing = [n for n in _REQUIRED if not callable(getattr(image_ocr, n, None))]
     if missing:
         return {"state": "incompatible", "version": version,
-                "error": f"missing {', '.join(missing)}"}
+                "error": _("missing {names}", names=", ".join(missing))}
     _module = image_ocr
     return {"state": "ok", "version": version, "error": None}
 
@@ -102,9 +103,9 @@ def _check_repo_configured() -> str:
     except ImportError:
         GITHUB_REPO = ""
     if not GITHUB_REPO or "YOUR_GITHUB_USERNAME" in GITHUB_REPO:
-        raise DlcError(
+        raise DlcError(_(
             "The GitHub repository hasn't been set up yet.\n"
-            "Update GITHUB_REPO in version.py first.")
+            "Update GITHUB_REPO in version.py first."))
     return GITHUB_REPO
 
 
@@ -120,7 +121,7 @@ def _is_safe_url(url: str, repo: str) -> bool:
 
 def _fetch(url: str, repo: str) -> bytes:
     if not _is_safe_url(url, repo):
-        raise DlcError("DLC download URL is not trusted — install aborted.")
+        raise DlcError(_("DLC download URL is not trusted — install aborted."))
     req = urllib.request.Request(url, headers={"User-Agent": "Tyoaikaweleho"})
     with net.urlopen(req, _DOWNLOAD_TIMEOUT) as r:
         return r.read()
@@ -135,7 +136,7 @@ def fetch_expected_hash(repo: str) -> str | None:
         return None
     token = fields[1].lower()
     if len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
-        raise DlcError("Published DLC checksum is malformed.")
+        raise DlcError(_("Published DLC checksum is malformed."))
     return token
 
 
@@ -156,9 +157,9 @@ def install() -> bool:
     if verified:
         actual = hashlib.sha256(payload).hexdigest()
         if actual != expected:
-            raise DlcError(
+            raise DlcError(_(
                 "DLC checksum mismatch — the download may be corrupted "
-                "or tampered with. Install aborted.")
+                "or tampered with. Install aborted."))
 
     dest = dlc_path()
     fd, tmp = tempfile.mkstemp(suffix=".py", dir=os.path.dirname(dest))
@@ -171,7 +172,7 @@ def install() -> bool:
             os.remove(tmp)
         except OSError:
             pass
-        raise DlcError(f"Could not write DLC file: {exc}") from exc
+        raise DlcError(_("Could not write DLC file: {error}", error=exc)) from exc
     return verified
 
 
@@ -180,4 +181,4 @@ def remove():
     try:
         os.remove(dlc_path())
     except OSError as exc:
-        raise DlcError(f"Could not remove DLC file: {exc}") from exc
+        raise DlcError(_("Could not remove DLC file: {error}", error=exc)) from exc

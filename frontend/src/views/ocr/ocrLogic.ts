@@ -1,4 +1,5 @@
 import type { OcrCandidate, OcrRow } from '../../lib/api/types';
+import { t, tn } from '../../lib/i18n';
 import { parseDateInput, parseTimeInput } from '../../lib/time';
 
 /** One editable row of the preview sheet. All rows start checked (v1.3). */
@@ -55,11 +56,11 @@ export function rowIssue(r: Pick<OcrDraftRow, 'date' | 'time_in' | 'time_out'>):
 export function issueText(issue: RowIssue): string | null {
   switch (issue) {
     case 'date':
-      return 'No valid date — this row will be skipped.';
+      return t('No valid date — this row will be skipped.');
     case 'time_in':
-      return 'No valid start time — this row will be skipped.';
+      return t('No valid start time — this row will be skipped.');
     case 'time_out':
-      return "End time isn't a valid time.";
+      return t("End time isn't a valid time.");
     default:
       return null;
   }
@@ -71,14 +72,14 @@ export function allState(rows: OcrDraftRow[]): 'all' | 'none' | 'some' {
   return n === 0 ? 'none' : n === rows.length ? 'all' : 'some';
 }
 
-export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /** v1.3 "Import complete" text. */
 export function importSummary(r: { imported: number; skipped: number; invalid_skipped: number }, errors: string[] = []): string {
-  let msg = `Imported ${r.imported} entr${r.imported === 1 ? 'y' : 'ies'}.`;
-  if (r.skipped) msg += `\n${plural(r.skipped, 'duplicate', 'duplicates')} skipped.`;
-  if (r.invalid_skipped) msg += `\n${r.invalid_skipped} row(s) had no date or start time and were skipped.`;
-  if (errors.length) msg += `\n\nErrors:\n${errors.join('\n')}`;
+  let msg = tn(r.imported, 'Imported 1 entry.', 'Imported {n} entries.');
+  if (r.skipped) msg += '\n' + tn(r.skipped, '1 duplicate skipped.', '{n} duplicates skipped.');
+  if (r.invalid_skipped) {
+    msg += '\n' + t('{n} row(s) had no date or start time and were skipped.', { n: r.invalid_skipped });
+  }
+  if (errors.length) msg += `\n\n${t('Errors:')}\n${errors.join('\n')}`;
   return msg;
 }
 

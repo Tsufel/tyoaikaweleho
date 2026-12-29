@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n';
   import Button from '../../lib/ui/Button.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
   import Modal from '../../lib/ui/Modal.svelte';
@@ -7,23 +8,23 @@
   const descId = `upd-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
-<Modal title="Update available" size="sm" role="alertdialog" describedby={descId} onclose={() => onclose(false)}>
+<Modal title={t('Update available')} size="sm" role="alertdialog" describedby={descId} onclose={() => onclose(false)}>
   <div class="hero">
     <span class="orb fx-anim" aria-hidden="true"><Icon name="sparkles" size={30} /></span>
-    <p class="versions mono" aria-label="Version {current} to version {version}">
+    <p class="versions mono" aria-label={t('Version {current} to version {version}', { current, version })}>
       <span class="old">v{current}</span>
       <Icon name="chevron-right" size={14} />
       <span class="new">v{version}</span>
     </p>
   </div>
   <div id={descId} class="copy">
-    <p>Version {version} is available (you have {current}).</p>
-    <p>Download and install now?</p>
-    <p class="muted small">The app will close and relaunch automatically. A running shift is kept and offered for recovery.</p>
+    <p>{t('Version {version} is available (you have {current}).', { version, current })}</p>
+    <p>{t('Download and install now?')}</p>
+    <p class="muted small">{t('The app will close and relaunch automatically. A running shift is kept and offered for recovery.')}</p>
   </div>
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => onclose(false)}>Later</Button>
-    <Button variant="primary" glow icon="download" onclick={() => onclose(true)} data-autofocus>Install now</Button>
+    <Button variant="ghost" onclick={() => onclose(false)}>{t('Later')}</Button>
+    <Button variant="primary" glow icon="download" onclick={() => onclose(true)} data-autofocus>{t('Install now')}</Button>
   {/snippet}
 </Modal>
 

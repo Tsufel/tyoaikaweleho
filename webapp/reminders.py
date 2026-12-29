@@ -7,7 +7,9 @@ Texts are facts and a way out, never guilt, and each one comes once."""
 from datetime import datetime, timedelta
 
 import holidays
+import i18n
 import timer as timer_module
+from i18n import _
 from utils import format_duration
 
 PAUSE_MINUTES = 60
@@ -18,7 +20,7 @@ START_UNTIL = timedelta(hours=4)
 
 def _day(at: datetime, now: datetime) -> str:
     """The weekday in front of a time that wasn't today."""
-    return "" if at.date() == now.date() else f"{at:%a} "
+    return "" if at.date() == now.date() else f"{i18n.strftime(at, '%a')} "
 
 
 class Reminders:
@@ -57,10 +59,12 @@ class Reminders:
             return []
         self._long_shown = True
         since = f"{_day(start, now)}{start:%H:%M}"
-        text = (f"The shift started {format_duration(minutes)} ago ({since}), breaks included."
+        text = (_("The shift started {duration} ago ({since}), breaks included.",
+                  duration=format_duration(minutes), since=since)
                 if clock["pauses"] else
-                f"The timer has been running for {format_duration(minutes)} (since {since}).")
-        return [{"kind": "long", "title": "Still working?", "text": text}]
+                _("The timer has been running for {duration} (since {since}).",
+                  duration=format_duration(minutes), since=since))
+        return [{"kind": "long", "title": _("Still working?"), "text": text}]
 
     def _paused(self, now, clock, rules) -> list[dict]:
         began = clock["pauses"][-1][0]
@@ -69,10 +73,11 @@ class Reminders:
         if self._pause_shown == began or not rules["long"] or minutes < PAUSE_MINUTES:
             return []
         self._pause_shown = began
-        return [{"kind": "paused", "title": "Still on a break?",
-                 "text": f"The shift has been paused for {format_duration(minutes)} "
-                         f"(since {_day(since, now)}{since:%H:%M}). "
-                         "Stopping it now ends it there."}]
+        return [{"kind": "paused", "title": _("Still on a break?"),
+                 "text": _("The shift has been paused for {duration} (since {since}). "
+                           "Stopping it now ends it there.",
+                           duration=format_duration(minutes),
+                           since=f"{_day(since, now)}{since:%H:%M}")}]
 
     def _start(self, now, rules, has_shift_on, is_day_off) -> list[dict]:
         if not rules["start"]:
@@ -90,7 +95,9 @@ class Reminders:
             if has_shift_on(day) or (day != now.date() and has_shift_on(now.date())):
                 continue   # asked again next time: that shift may be deleted
             self._start_shown = day
-            which = "today" if day == now.date() else f"{day:%A}"
-            return [{"kind": "start", "title": "Started work?",
-                     "text": f"The timer isn't running and no shift is saved for {which}."}]
+            text = (_("The timer isn't running and no shift is saved for today.")
+                    if day == now.date() else
+                    _("The timer isn't running and no shift is saved for {weekday}.",
+                      weekday=i18n.weekday_on(day)))
+            return [{"kind": "start", "title": _("Started work?"), "text": text}]
         return []

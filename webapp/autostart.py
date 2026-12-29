@@ -5,6 +5,8 @@ Windows will really do, and data.json moved to another PC doesn't bring it."""
 import os
 import sys
 
+from i18n import _
+
 try:
     import winreg
 except ImportError:  # not on Windows
@@ -77,7 +79,7 @@ def set_on(on: bool):
     """Raises OSError when the registry can't be written."""
     if not available():
         # python.exe --tray at every sign-in would be no use to anyone
-        raise OSError("Only the installed app can start with Windows.")
+        raise OSError(_("Only the installed app can start with Windows."))
     if not on:
         _delete(RUN_KEY)
         return

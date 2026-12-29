@@ -883,6 +883,23 @@ def test_ui_prefs_zoom(tmp_storage):
     assert storage.get_ui_prefs()["zoom"] == 100
 
 
+def test_ui_prefs_language(tmp_storage):
+    assert storage.get_ui_prefs()["language"] == "en"
+    assert storage.set_ui_prefs({"language": "fi"})["language"] == "fi"
+    for bad in ("sv", "FI", "", None, 1, True, ["fi"]):
+        with pytest.raises(ValueError):
+            storage.set_ui_prefs({"language": bad})
+    assert storage.get_ui_prefs()["language"] == "fi"
+    data = storage._load_raw()
+    for damaged in ("sv", 5, None, ["fi"]):
+        data["ui_prefs"]["language"] = damaged
+        storage._save_raw(data)
+        assert storage.get_ui_prefs()["language"] == "en"
+    del data["ui_prefs"]["language"]   # a file from before 2.5
+    storage._save_raw(data)
+    assert storage.get_ui_prefs()["language"] == "en"
+
+
 # ── tolerant reader (2.1.4): unknown entry keys ──────────────────────────────
 
 def _raw_append(*rows):

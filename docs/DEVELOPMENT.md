@@ -82,6 +82,30 @@ These tests check the contract:
   settings. `merge_ui_prefs` rejects unknown keys, so the frontend and backend
   must ship together.
 
+## Translations
+
+The English text in the code is the key; a text with no Finnish shows in
+English. Write whole sentences, so the Finnish can order and inflect the words
+as it needs.
+
+- **Frontend** (`lib/i18n`): `t('Added {name}.', { name })` and
+  `tn(n, 'one shift', '{n} shifts')`, in module-level constants too: the
+  language is known before any module runs. `<Rich>` is for markup inside a
+  sentence. The Finnish goes in `lib/i18n/fi/<area>.ts`; what the whole app uses
+  is in `common.ts`.
+- **Python** (`i18n.py`): `_("Added {name}.", name=name)` and
+  `_n(n, "one shift", "{n} shifts")`, never at import time and never with an
+  f-string. Mark a module-level text with `N_("...")` and call `_()` where it is
+  shown. The Finnish goes in `i18n_fi.py`.
+- `t('Open##adjective')` is the English "Open" with a Finnish of its own.
+- Dates, durations, numbers and money: the helpers in `lib/time.ts` and
+  `i18n.strftime`, never a format of your own.
+- Never translate stored data, ids, error codes, event names, `error.log` or
+  what goes into an exported file.
+
+`frontend/tests/i18nCatalogue.test.ts` and `tests/test_i18n.py` fail when a text
+has no Finnish, when a key is unused, and when the placeholders differ.
+
 ## Line endings
 
 `.gitattributes` stores text files with LF and checks out `.bat`, `.cmd` and

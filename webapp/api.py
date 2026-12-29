@@ -14,17 +14,19 @@ import traceback
 from datetime import datetime
 
 import storage
+from i18n import N_, _
 from version import __version__
 from webapp import results as R
 from webapp.controller import ShiftController
 
 # no *.xls: openpyxl can't read the old binary format
-_EXCEL_TYPES = ("Excel workbooks (*.xlsx;*.xlsm)", "All files (*.*)")
-_EXPORT_TYPES = ("Excel workbook (*.xlsx)",)
-_CSV_TYPES = ("CSV for Excel (*.csv)",)
-_TEXT_TYPES = ("Text file (*.txt)",)
-_IMAGE_TYPES = ("Image files (*.png;*.jpg;*.jpeg;*.bmp;*.tiff;*.tif;*.webp)",
-                "All files (*.*)")
+# pywebview only takes letters, digits and spaces before the (
+_EXCEL_TYPES = (N_("Excel workbooks (*.xlsx;*.xlsm)"), N_("All files (*.*)"))
+_EXPORT_TYPES = (N_("Excel workbook (*.xlsx)"),)
+_CSV_TYPES = (N_("CSV for Excel (*.csv)"),)
+_TEXT_TYPES = (N_("Text file (*.txt)"),)
+_IMAGE_TYPES = (N_("Image files (*.png;*.jpg;*.jpeg;*.bmp;*.tiff;*.tif;*.webp)"),
+                N_("All files (*.*)"))
 _DIALOG_OPEN = 10
 _DIALOG_SAVE = 30
 _CLIENT_ERROR_MAX = 8000
@@ -39,7 +41,7 @@ def _guarded(func):
                 return func(self, *args, **kwargs)
         except Exception as exc:
             storage.append_error_log(f"[api] {func.__name__}\n{traceback.format_exc()}")
-            return R.error("internal", f"Unexpected error: {exc}")
+            return R.error("internal", _("Unexpected error: {error}", error=exc))
     return wrapper
 
 
@@ -108,7 +110,8 @@ class Api:
             return []
         with self._dialog_lock:
             picked = window.create_file_dialog(kind, self._dialog_dir(), multiple,
-                                               save_filename, file_types)
+                                               save_filename,
+                                               tuple(_(t) for t in file_types))
         if not picked:
             return []
         if isinstance(picked, str):
@@ -147,7 +150,7 @@ class Api:
     @_guarded
     def set_theme(self, appearance, dark):
         if appearance not in ("System", "Light", "Dark"):
-            return R.invalid("appearance", "Unknown appearance mode.")
+            return R.invalid("appearance", _("Unknown appearance mode."))
         self._shell.apply_theme(appearance, bool(dark))
         return R.ok()
 
@@ -165,7 +168,7 @@ class Api:
         try:
             os.startfile(path)
         except OSError as exc:
-            return R.error("internal", f"Could not open:\n{path}\n\n{exc}")
+            return R.error("internal", _("Could not open:\n{path}\n\n{error}", path=path, error=exc))
         return R.ok()
 
     # ── timer ────────────────────────────────────────────────────
@@ -205,7 +208,7 @@ class Api:
         elif name == "stop":
             result = self.timer_stop("tray")
         else:
-            return R.invalid("action", "Unknown tray action.")
+            return R.invalid("action", _("Unknown tray action."))
         if result["status"] == "needs_confirm":
             # the page runs its normal STOP, which asks the question
             self._shell.open_window()
@@ -349,7 +352,7 @@ class Api:
         try:
             os.startfile(path)
         except OSError as exc:
-            return R.error("internal", f"Could not open:\n{path}\n\n{exc}")
+            return R.error("internal", _("Could not open:\n{path}\n\n{error}", path=path, error=exc))
         return R.ok()
 
     # error log (Settings → Your data): save a copy to send, or show it
@@ -395,7 +398,8 @@ class Api:
             with open(path, "w", encoding="utf-8", newline="\r\n") as f:
                 f.write(report)
         except OSError as exc:
-            return R.error("save_failed", f"Could not save the error log:\n{path}\n\n{exc}")
+            return R.error("save_failed", _("Could not save the error log:\n{path}\n\n{error}",
+                                            path=path, error=exc))
         self._error_log_copy = path
         return R.saved(path=path, **storage.error_log_info())
 
@@ -406,7 +410,7 @@ class Api:
         if copy:
             path = self._error_log_copy
             if not path:
-                return R.error("not_found", "No copy of the error log has been saved yet.")
+                return R.error("not_found", _("No copy of the error log has been saved yet."))
         else:
             path = storage.ERROR_LOG
         path = os.path.normpath(path)
@@ -417,9 +421,9 @@ class Api:
             elif os.path.isdir(folder):
                 os.startfile(folder)
             else:
-                return R.error("not_found", f"The folder is gone:\n{folder}")
+                return R.error("not_found", _("The folder is gone:\n{folder}", folder=folder))
         except OSError as exc:
-            return R.error("internal", f"Could not open the folder:\n\n{exc}")
+            return R.error("internal", _("Could not open the folder:\n\n{error}", error=exc))
         return R.ok()
 
     @_guarded
@@ -500,7 +504,7 @@ class Api:
         try:
             name = self._c.export_filename(year, month)
         except (TypeError, ValueError):
-            return R.invalid("month", "Not a valid month.")
+            return R.invalid("month", _("Not a valid month."))
         picked = self._dialog(_DIALOG_SAVE, _EXPORT_TYPES, save_filename=name)
         if not picked:
             return R.cancelled()
@@ -531,7 +535,7 @@ class Api:
         the file has since been moved or deleted)."""
         path = self._c.last_export()
         if not path:
-            return R.error("not_found", "Nothing has been exported yet.")
+            return R.error("not_found", _("Nothing has been exported yet."))
         path = os.path.normpath(path)
         try:
             if os.path.isfile(path):
@@ -540,9 +544,10 @@ class Api:
             elif os.path.isdir(os.path.dirname(path)):
                 os.startfile(os.path.dirname(path))
             else:
-                return R.error("not_found", f"The folder is gone:\n{os.path.dirname(path)}")
+                return R.error("not_found", _("The folder is gone:\n{folder}",
+                                               folder=os.path.dirname(path)))
         except OSError as exc:
-            return R.error("internal", f"Could not open the folder:\n\n{exc}")
+            return R.error("internal", _("Could not open the folder:\n\n{error}", error=exc))
         return R.ok()
 
     @_guarded
@@ -557,7 +562,7 @@ class Api:
     def ocr_pick_and_extract(self):
         status = self._c.dlc_status()
         if not status.get("ocr_available"):
-            return R.error("dlc_unavailable", "The Image OCR DLC is not installed.")
+            return R.error("dlc_unavailable", _("The Image OCR DLC is not installed."))
         paths = self._dialog(_DIALOG_OPEN, _IMAGE_TYPES, multiple=True)
         return self._c.ocr_extract(paths)
 
@@ -588,7 +593,7 @@ class Api:
         try:
             os.startfile(url)
         except OSError as exc:
-            return R.error("internal", f"Could not open:\n{url}\n\n{exc}")
+            return R.error("internal", _("Could not open:\n{path}\n\n{error}", path=url, error=exc))
         return R.ok()
 
     @_guarded

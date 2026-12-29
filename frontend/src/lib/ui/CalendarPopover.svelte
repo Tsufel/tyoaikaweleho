@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n';
   import Calendar from './Calendar.svelte';
   import Popover from './Popover.svelte';
 
@@ -15,7 +16,7 @@
   } = $props();
 </script>
 
-<Popover {anchor} {onclose} label="Choose date" placement="bottom-start">
+<Popover {anchor} {onclose} label={t('Choose date')} placement="bottom-start">
   <Calendar
     {value}
     onpick={(iso) => {

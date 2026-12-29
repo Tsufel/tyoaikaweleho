@@ -3,6 +3,7 @@
 import { get, writable } from 'svelte/store';
 import { api, runFlow } from '../../lib/api';
 import type { JobShift } from '../../lib/api/types';
+import { t } from '../../lib/i18n';
 import { sameShift } from '../../lib/jobShifts';
 import { reportError } from '../../lib/stores/confirm';
 import { settings, shifts } from '../../lib/stores/settings';
@@ -67,7 +68,7 @@ export function renameShift(name: string, to: string, changed: ShiftChanged): Pr
     if (r.status === 'cancelled') return { done: false };
     if (r.status === 'invalid') return { done: false, error: r.message };
     if (!r.ok) {
-      await reportError(r, 'Could not rename the shift');
+      await reportError(r, t('Could not rename the shift'));
       await loadShifts();
       return { done: false };
     }
@@ -86,7 +87,7 @@ export function hideShift({ name }: JobShift, changed: ShiftChanged): Promise<bo
     const wasDefault = sameShift(get(settings).default_job_shift, name);
     const r = await api.set_job_shift_hidden(name, true);
     if (!r.ok) {
-      await reportError(r, 'Could not hide the shift');
+      await reportError(r, t('Could not hide the shift'));
       await loadShifts();
       return false;
     }
@@ -95,10 +96,9 @@ export function hideShift({ name }: JobShift, changed: ShiftChanged): Promise<bo
     changed(name, null);
     const now = get(settings).default_job_shift;
     const kept = r.all.some((s) => s.hidden && sameShift(s.name, name));
-    toast(
-      `${kept ? 'Hid' : 'Removed'} '${name}'.` + (wasDefault && now && !sameShift(now, name) ? ` The default is now '${now}'.` : ''),
-      { action: () => bringBack(name, order) },
-    );
+    const said = [t(kept ? "Hid '{name}'." : "Removed '{name}'.", { name })];
+    if (wasDefault && now && !sameShift(now, name)) said.push(t("The default is now '{name}'.", { name: now }));
+    toast(said.join(' '), { action: () => bringBack(name, order) });
     return true;
   });
 }
@@ -109,7 +109,7 @@ function bringBack(name: string, order: string[]): Promise<void> {
     const hidden = get(shiftRows)?.some((s) => s.hidden && sameShift(s.name, name));
     const back = hidden ? await api.set_job_shift_hidden(name, false) : await api.add_job_shift(name);
     if (!back.ok) {
-      await reportError(back, 'Could not undo');
+      await reportError(back, t('Could not undo'));
       return;
     }
     const same = back.shifts.length === order.length && order.every((n) => back.shifts.includes(n));
@@ -124,7 +124,7 @@ export function unhideShift(name: string): Promise<boolean> {
     const r = await api.set_job_shift_hidden(name, false);
     if (r.ok) take(r);
     else {
-      await reportError(r, 'Could not show the shift');
+      await reportError(r, t('Could not show the shift'));
       await loadShifts();
     }
     return r.ok;
@@ -147,7 +147,7 @@ export function reorderShifts(names: string[]): Promise<void> {
       take(r);
       return;
     }
-    await reportError(r, 'Could not save the order');
+    await reportError(r, t('Could not save the order'));
     await loadShifts();
   });
 }

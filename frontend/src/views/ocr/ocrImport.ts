@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
 import { api } from '../../lib/api';
 import type { OcrSaveResult } from '../../lib/api/types';
+import { t } from '../../lib/i18n';
 import { alert, openSheet, reportError } from '../../lib/stores/confirm';
 import { refreshMonth } from '../../lib/stores/entries';
 import { settings, shifts } from '../../lib/stores/settings';
@@ -19,16 +20,16 @@ export async function openOcrImport(): Promise<void> {
     if (!r.ok) {
       if (r.status === 'error' && r.error.code === 'ocr_failed') {
         const text = r.errors?.length ? r.errors.join('\n') : r.error.message;
-        await alert('OCR failed', text, 'error');
+        await alert(t('OCR failed'), text, 'error');
       } else if (r.status === 'error' && r.error.code === 'dlc_unavailable') {
-        await alert('Image OCR not available', r.error.message || 'Install the Image OCR DLC in Settings ▸ DLC Store.', 'info');
+        await alert(t('Image OCR not available'), r.error.message || t('Install the Image OCR DLC in Settings ▸ DLC Store.'), 'info');
       } else {
-        await reportError(r, 'OCR failed');
+        await reportError(r, t('OCR failed'));
       }
       return;
     }
     if (!r.candidates.length) {
-      await alert('No entries found', 'No timesheet entries could be detected in the image(s).', 'info');
+      await alert(t('No entries found'), t('No timesheet entries could be detected in the image(s).'), 'info');
       return;
     }
     const sh = get(shifts);
@@ -43,7 +44,7 @@ export async function openOcrImport(): Promise<void> {
     });
     if (!saved?.ok) return;
     await refreshMonth();
-    await alert('Import complete', importSummary(saved, r.errors ?? []), 'success');
+    await alert(t('Import complete'), importSummary(saved, r.errors ?? []), 'success');
   } finally {
     busy = false;
   }

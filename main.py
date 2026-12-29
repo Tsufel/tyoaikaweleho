@@ -85,7 +85,10 @@ def main(argv=None) -> int:
         if args.tray:
             return 0   # nobody asked for the window: leave the running one alone
         if not win32.focus_existing():
-            win32.message_box("Tyoaikaweleho is already running.", "Tyoaikaweleho",
+            import i18n
+            from webapp.app import ui_language
+            i18n.set_language(ui_language())
+            win32.message_box(i18n._("Tyoaikaweleho is already running."), "Tyoaikaweleho",
                               win32.MB_ICONINFORMATION)
         return 0
 

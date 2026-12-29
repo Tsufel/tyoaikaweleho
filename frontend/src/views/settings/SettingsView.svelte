@@ -4,12 +4,14 @@
   import wizard from '../../assets/wizard.webp';
   import { emitFx } from '../../fx/fire/fxBus';
   import { api } from '../../lib/api';
-  import type { Appearance, ExportFormat, PetKind, RoundMode, RoundStep } from '../../lib/api/types';
+  import type { Appearance, ExportFormat, Language, PetKind, RoundMode, RoundStep } from '../../lib/api/types';
   import { BREAK_MAX, breakExample, minutesText } from '../../lib/breaks';
   import { rangeText } from '../../lib/absences';
   import { balanceProblem, type BalanceField } from '../../lib/balance';
-  import { WEEKDAYS } from '../../lib/reminders';
   import { sameShift } from '../../lib/jobShifts';
+  import { finnish, t, tn } from '../../lib/i18n';
+  import Rich from '../../lib/i18n/Rich.svelte';
+  import { switchLanguage } from '../../lib/i18n/switchLanguage';
   import { fly, stagger } from '../../lib/motion';
   import { roundingExample } from '../../lib/rounding';
   import { registerCommand, runCommand } from '../../lib/shortcuts';
@@ -22,7 +24,7 @@
   import { applySettings, dlc, refreshAutostart, saveUiPrefs, setAutostart, settings, shifts } from '../../lib/stores/settings';
   import { refreshTimer } from '../../lib/stores/timer';
   import { toast } from '../../lib/stores/toasts';
-  import { parseDateInput, parsePayRate } from '../../lib/time';
+  import { hhmm, parseDateInput, parsePayRate, WEEKDAYS, WEEKDAYS_SHORT } from '../../lib/time';
   import { appearancePreview } from '../../lib/theme/theme';
   import Button from '../../lib/ui/Button.svelte';
   import CalendarPopover from '../../lib/ui/CalendarPopover.svelte';
@@ -75,6 +77,8 @@
   let errors = $state<Partial<Record<FormField, string>>>({});
   let saving = $state(false);
   let leaving = false;
+  let switching = false;
+  let languageReset = $state(0);
   let check = $state<CheckState>({ kind: 'idle' });
   let newShift = $state('');
   let addingShift = $state(false);
@@ -102,26 +106,31 @@
   const balFault = $derived(errors.balance ? balanceFault(form) : null);
   const balLine = $derived.by(() => {
     const r = balanceOf(form);
-    return balanceProblem(r) ? '' : `${minutesText(r.day_minutes * r.days.length)} a week.`;
+    return balanceProblem(r) ? '' : t('{time} a week.', { time: minutesText(r.day_minutes * r.days.length) });
   });
   let balCalBtn = $state<HTMLButtonElement>();
   let balCal = $state(false);
   const balNote = (f: BalanceField) => (balFault === f ? 'set-balance-error' : undefined);
 
   const appearanceOptions: { value: Appearance; label: string; icon: IconName }[] = [
-    { value: 'System', label: 'System', icon: 'monitor' },
-    { value: 'Light', label: 'Light', icon: 'sun' },
-    { value: 'Dark', label: 'Dark', icon: 'moon' },
+    { value: 'System', label: t('System'), icon: 'monitor' },
+    { value: 'Light', label: t('Light'), icon: 'sun' },
+    { value: 'Dark', label: t('Dark'), icon: 'moon' },
+  ];
+  // each in its own language, so it can be found from the wrong one
+  const languageOptions: { value: Language; label: string }[] = [
+    { value: 'en', label: 'English' },
+    { value: 'fi', label: 'Suomi' },
   ];
   const exportOptions: { value: ExportFormat; label: string; hint: string }[] = [
-    { value: 'Simple', label: 'Simple', hint: 'Clean sheet: date, times and hours.' },
-    { value: 'Full', label: 'Full', hint: 'The original detailed EAS timesheet layout.' },
+    { value: 'Simple', label: t('Simple'), hint: t('Clean sheet: date, times and hours.') },
+    { value: 'Full', label: t('Full'), hint: t('The original detailed EAS timesheet layout.') },
   ];
 
   const roundModeOptions: { value: RoundMode; label: string }[] = [
-    { value: 'nearest', label: 'Nearest' },
-    { value: 'up', label: 'Up' },
-    { value: 'down', label: 'Down' },
+    { value: 'nearest', label: t('Nearest') },
+    { value: 'up', label: t('Up') },
+    { value: 'down', label: t('Down') },
   ];
   const roundStepOptions: { value: `${RoundStep}`; label: string }[] = [
     { value: '15', label: '15 min' },
@@ -152,7 +161,9 @@
     errors = { [f]: message };
   }
 
-  async function save(): Promise<boolean> {
+  const save = () => saveForm(true);
+
+  async function saveForm(leave: boolean): Promise<boolean> {
     if (saving) return false;
     const dateError = payDateError(form);
     if (dateError) {
@@ -169,22 +180,27 @@
         if (f) {
           showError(f, r.message);
         } else {
-          await reportError(r, 'Could not save settings');
+          await reportError(r, t('Could not save settings'));
         }
         return false;
       }
       if (!r.ok) {
-        await reportError(r, 'Could not save settings');
+        await reportError(r, t('Could not save settings'));
         return false;
       }
       errors = {};
       applySettings(r.settings, r.shifts);
       appearancePreview.set(null);
+      if (!leave) {
+        initial = formFromSettings(get(settings));
+        form = { ...initial };
+        return true;
+      }
       leaving = true;
       void refreshTimer();
       void refreshMonth();
       await navigate('main');
-      toast(r.message ?? 'Settings saved.', { tone: 'success', ms: 2500 });
+      toast(r.message ?? t('Settings saved.'), { tone: 'success', ms: 2500 });
       return true;
     } finally {
       saving = false;
@@ -194,7 +210,7 @@
   async function back(): Promise<void> {
     if (saving || leaving) return;
     if (dirty) {
-      const yes = await askYesNoCancel('Save changes?', 'You changed some settings.\n\nSave them before going back?');
+      const yes = await askYesNoCancel(t('Save changes?'), t('You changed some settings.\n\nSave them before going back?'));
       if (yes === null) return;
       if (yes) {
         await save();
@@ -213,7 +229,7 @@
     if (!r.ok) {
       check = {
         kind: 'error',
-        message: r.status === 'error' ? r.error.message : (r.message ?? 'Could not check for updates.'),
+        message: r.status === 'error' ? r.error.message : (r.message ?? t('Could not check for updates.')),
       };
       return;
     }
@@ -231,19 +247,19 @@
     try {
       const r = await api.add_job_shift(name);
       if (!r.ok) {
-        await reportError(r, 'Could not add the shift');
+        await reportError(r, t('Could not add the shift'));
         return;
       }
       shifts.set(r.shifts);
       void loadShifts();
       if (!r.added) {
-        await alert('Already exists', r.message ?? `'${name}' is already in the shift list.`, 'info');
+        await alert(t('Already exists'), r.message ?? t("'{name}' is already in the shift list.", { name }), 'info');
         return;
       }
       newShift = '';
       form.default_job_shift = r.shifts.find((s) => s.toLowerCase() === name.toLowerCase()) ?? name;
       clearError('default_job_shift');
-      toast(`Added '${name}' to your shifts.`, { tone: 'success', ms: 2500 });
+      toast(t("Added '{name}' to your shifts.", { name }), { tone: 'success', ms: 2500 });
     } finally {
       addingShift = false;
     }
@@ -260,7 +276,7 @@
 
   async function openShiftsFile() {
     const r = await api.open_shifts_file();
-    if (!r.ok) await reportError(r, 'Could not open shifts.txt');
+    if (!r.ok) await reportError(r, t('Could not open shifts.txt'));
   }
 
   async function toggleLulz(v: boolean) {
@@ -272,6 +288,28 @@
   }
   async function toggleReduce(v: boolean) {
     await saveUiPrefs({ reduce_effects: v });
+  }
+  /** The page opens again in the new language, so first settle what's unsaved. */
+  async function setLanguage(to: Language) {
+    if (switching || saving) {
+      languageReset++;
+      return;
+    }
+    switching = true;
+    try {
+      if (dirty) {
+        const yes = await askYesNoCancel(
+          t('Save changes?'),
+          t('You changed some settings.\n\nSave them before changing the language?'),
+        );
+        if (yes === null || (yes && !(await saveForm(false)))) return;
+      }
+      await savePetName();
+      if (await saveUiPrefs({ language: to })) switchLanguage(to, { settings: true });
+    } finally {
+      switching = false;
+      languageReset++; // Segmented already shows the one that was picked
+    }
   }
   async function toggleGlass(v: boolean) {
     await saveUiPrefs({ liquid_glass: v });
@@ -286,9 +324,9 @@
     await setAutostart(v);
   }
   const petOptions: { value: PetKind; label: string }[] = [
-    { value: 'off', label: 'Off' },
-    { value: 'familiar', label: 'Familiar' },
-    { value: 'wizard', label: 'Wizard' },
+    { value: 'off', label: t('Off') },
+    { value: 'familiar', label: t('Familiar') },
+    { value: 'wizard', label: t('Wizard') },
   ];
   async function setPet(v: PetKind) {
     await saveUiPrefs({ pet: v, pet_hint_seen: true });
@@ -332,19 +370,22 @@
   const glassOn = $derived($settings.ui_prefs.liquid_glass);
   const trayIcon = $derived($settings.ui_prefs.tray_icon);
   const autostart = $derived($settings.autostart);
-  const checkedAgo = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const checkedAt = (at: number) => {
+    const d = new Date(at);
+    return finnish ? hhmm(d) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
 </script>
 
 <section class="settings" aria-labelledby="settings-title">
   <header class="top glass glass-strong lg-float" in:fly={{ y: -8 }} use:liquidGlass={'settingsTop'}>
-    <Button variant="ghost" icon="chevron-left" onclick={back} tooltip={{ text: 'Back', kbd: 'Esc' }}>Back</Button>
+    <Button variant="ghost" icon="chevron-left" onclick={back} tooltip={{ text: t('Back'), kbd: 'Esc' }}>{t('Back')}</Button>
     <h2 id="settings-title">
       <span class="title-icon"><Icon name="settings" size={18} /></span>
-      Settings
-      {#if dirty}<span class="unsaved" in:fly={{ x: -6 }}>Unsaved changes</span>{/if}
+      {t('Settings')}
+      {#if dirty}<span class="unsaved" in:fly={{ x: -6 }}>{t('Unsaved changes')}</span>{/if}
     </h2>
-    <Button variant="primary" glow icon="check" loading={saving} onclick={save} tooltip={{ text: 'Save', kbd: 'Ctrl+S' }}>
-      Save
+    <Button variant="primary" glow icon="check" loading={saving} onclick={save} tooltip={{ text: t('Save'), kbd: 'Ctrl+S' }}>
+      {t('Save')}
     </Button>
   </header>
 
@@ -352,7 +393,7 @@
     <!-- About & updates -->
     <GlassCard tag="section" class="card" aria-labelledby="s-about" padding="20px" radius="lg">
       <div class="card-in" in:fly={{ y: 12, delay: stagger(0, 50) }}>
-        <h3 id="s-about"><Icon name="sparkles" size={16} /> About & Updates</h3>
+        <h3 id="s-about"><Icon name="sparkles" size={16} /> {t('About & Updates')}</h3>
         <div class="about">
           <div class="brand">
             <span class="wizard" aria-hidden="true"><img src={wizard} alt="" width="512" height="512" /></span>
@@ -367,28 +408,28 @@
             loading={check.kind === 'checking'}
             onclick={checkNow}
           >
-            {check.kind === 'checking' ? 'Checking…' : 'Check for updates'}
+            {t(check.kind === 'checking' ? 'Checking…' : 'Check for updates')}
           </Button>
         </div>
         <div class="check-line" aria-live="polite">
           {#if check.kind === 'uptodate'}
             <p class="state ok" in:fly={{ y: 4 }}>
-              <Icon name="success" size={15} /> You're up to date (v{check.version}).
-              <span class="muted small">Checked {checkedAgo(check.at)}</span>
+              <Icon name="success" size={15} /> {t("You're up to date (v{version}).", { version: check.version })}
+              <span class="muted small">{t('Checked {time}', { time: checkedAt(check.at) })}</span>
             </p>
             {#if check.dlcNote}<p class="state info small">{check.dlcNote}</p>{/if}
           {:else if check.kind === 'available'}
             <p class="state accent" in:fly={{ y: 4 }}>
-              <Icon name="download" size={15} /> Version {check.version} is available.
+              <Icon name="download" size={15} /> {t('Version {version} is available.', { version: check.version })}
               <button type="button" class="link" onclick={() => promptUpdate(check.kind === 'available' ? check.version : '', undefined, { wait: false })}>
-                Install…
+                {t('Install…')}
               </button>
             </p>
           {:else if check.kind === 'error'}
             <p class="state bad" in:fly={{ y: 4 }}><Icon name="error" size={15} /> {check.message}</p>
             <p class="state small">
-              <button type="button" class="link" onclick={() => void openDownloadPage()}>Open download page</button>
-              <span class="muted">to install the latest version by hand.</span>
+              <button type="button" class="link" onclick={() => void openDownloadPage()}>{t('Open download page')}</button>
+              <span class="muted">{t('to install the latest version by hand.')}</span>
             </p>
           {/if}
         </div>
@@ -398,37 +439,46 @@
     <!-- Appearance -->
     <GlassCard tag="section" class="card" aria-labelledby="s-look" padding="20px" radius="lg">
       <div class="card-in" in:fly={{ y: 12, delay: stagger(1, 50) }}>
-        <h3 id="s-look"><Icon name="sun" size={16} /> Appearance</h3>
-        <p class="muted small">Previewed live. Saved when you press Save.</p>
-        <Segmented label="Appearance" value={form.appearance} options={appearanceOptions} onchange={setAppearance} />
+        <h3 id="s-look"><Icon name="sun" size={16} /> {t('Appearance')}</h3>
+        <p class="muted small">{t('Previewed live. Saved when you press Save.')}</p>
+        <Segmented label={t('Appearance')} value={form.appearance} options={appearanceOptions} onchange={setAppearance} />
         <div class="switch-row look-row">
           <div>
-            <div class="row-title">Liquid glass</div>
+            <div class="row-title">{t('Language')}</div>
+            <div class="muted small">{t('Weleho opens again in it. A running timer keeps going. Saved instantly.')}</div>
+          </div>
+          {#key languageReset}
+            <Segmented label={t('Language')} size="sm" value={$settings.ui_prefs.language} options={languageOptions} onchange={setLanguage} />
+          {/key}
+        </div>
+        <div class="switch-row look-row">
+          <div>
+            <div class="row-title">{t('Liquid glass')}</div>
             <div class="muted small">
               {#if $glassBlock === 'transparency'}
-                Off while Windows transparency effects are off.
+                {t('Off while Windows transparency effects are off.')}
               {:else if $glassBlock === 'contrast'}
-                Off while high contrast is on.
+                {t('Off while high contrast is on.')}
               {:else if glassOn && reduceFx}
-                Refraction is paused while Reduce effects is on.
+                {t('Refraction is paused while Reduce effects is on.')}
               {:else}
-                Clear, refractive glass like on iPhone. Saved instantly.
+                {t('Clear, refractive glass like on iPhone. Saved instantly.')}
               {/if}
             </div>
           </div>
-          <Switch label="Liquid glass" checked={glassOn && !$glassBlock} disabled={!!$glassBlock} onchange={toggleGlass} />
+          <Switch label={t('Liquid glass')} checked={glassOn && !$glassBlock} disabled={!!$glassBlock} onchange={toggleGlass} />
         </div>
 
         <div class="divider"></div>
-        <h3 id="s-fx"><Icon name="flame" size={16} /> Effects</h3>
+        <h3 id="s-fx"><Icon name="flame" size={16} /> {t('Effects')}</h3>
         <div class="switch-row">
           <div>
             <div class="row-title">Lulz <span aria-hidden="true">🔥</span></div>
             <div class="muted small">
               {#if lulzBlocked}
-                Off while {reduceFx ? 'Reduce effects' : 'system reduced motion'} is on.
+                {t(reduceFx ? 'Off while Reduce effects is on.' : 'Off while system reduced motion is on.')}
               {:else}
-                Extra playful effects. Saved instantly.
+                {t('Extra playful effects. Saved instantly.')}
               {/if}
             </div>
           </div>
@@ -436,36 +486,36 @@
         </div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Lulz sound <span aria-hidden="true">🔊</span></div>
+            <div class="row-title">{t('Lulz sound')} <span aria-hidden="true">🔊</span></div>
             <div class="muted small">
               {#if soundOff}
-                Needs Lulz on.
+                {t('Needs Lulz on.')}
               {:else}
-                Synthesized crackle, whoosh and boom. Saved instantly.
+                {t('Synthesized crackle, whoosh and boom. Saved instantly.')}
               {/if}
             </div>
           </div>
-          <Switch label="Lulz sound" checked={lulzSound && !soundOff} disabled={soundOff} onchange={toggleLulzSound} />
+          <Switch label={t('Lulz sound')} checked={lulzSound && !soundOff} disabled={soundOff} onchange={toggleLulzSound} />
         </div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Reduce effects</div>
-            <div class="muted small">Fewer animations and lighter visuals. Saved instantly.</div>
+            <div class="row-title">{t('Reduce effects')}</div>
+            <div class="muted small">{t('Fewer animations and lighter visuals. Saved instantly.')}</div>
           </div>
-          <Switch label="Reduce effects" checked={reduceFx} onchange={toggleReduce} />
+          <Switch label={t('Reduce effects')} checked={reduceFx} onchange={toggleReduce} />
         </div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Pet <span aria-hidden="true">🐾</span></div>
-            <div class="muted small">A companion on the Timer that grows with your hours. Saved instantly.</div>
+            <div class="row-title">{t('Pet')} <span aria-hidden="true">🐾</span></div>
+            <div class="muted small">{t('A companion on the Timer that grows with your hours. Saved instantly.')}</div>
           </div>
-          <Segmented label="Pet" size="sm" value={petKind} options={petOptions} onchange={setPet} />
+          <Segmented label={t('Pet')} size="sm" value={petKind} options={petOptions} onchange={setPet} />
         </div>
         {#if petKind !== 'off'}
           <Field
-            label="Pet name"
+            label={t('Pet name')}
             forId="set-petname"
-            hint="Up to {PET_NAME_MAX} characters. Leave empty for {DEFAULT_PET_NAME[petKind]}."
+            hint={t('Up to {n} characters. Leave empty for {name}.', { n: PET_NAME_MAX, name: DEFAULT_PET_NAME[petKind] })}
             class="pet-name"
           >
             <TextInput
@@ -488,10 +538,10 @@
     <!-- Timer & pay -->
     <GlassCard tag="section" class="card" aria-labelledby="s-timer" padding="20px" radius="lg">
       <div class="card-in" in:fly={{ y: 12, delay: stagger(2, 50) }}>
-        <h3 id="s-timer"><Icon name="clock" size={16} /> Timer & Pay</h3>
+        <h3 id="s-timer"><Icon name="clock" size={16} /> {t('Timer & Pay')}</h3>
 
         <div bind:this={els.target_hours}>
-          <Field label="Daily target" forId="set-target" error={errors.target_hours} hint="Fills the ring on the timer page.">
+          <Field label={t('Daily target')} forId="set-target" error={errors.target_hours} hint={t('Fills the ring on the timer page.')}>
             <div class="slider-row">
               <input
                 id="set-target"
@@ -515,7 +565,7 @@
 
         <div class="two">
           <div bind:this={els.default_start_time}>
-            <Field label="Default start time" forId="set-start" error={errors.default_start_time} hint="Preset for Start at…">
+            <Field label={t('Default start time')} forId="set-start" error={errors.default_start_time} hint={t('Preset for Start at…')}>
               <TimeInput
                 id="set-start"
                 bind:value={form.default_start_time}
@@ -526,7 +576,7 @@
             </Field>
           </div>
           <div bind:this={els.pay_rate}>
-            <Field label="Pay rate (€/hr)" forId="set-rate" error={errors.pay_rate} hint={payHint ?? 'e.g. 20 or 20,50'}>
+            <Field label={t('Pay rate (€/hr)')} forId="set-rate" error={errors.pay_rate} hint={payHint ?? t('e.g. 20 or 20,50')}>
               <TextInput
                 id="set-rate"
                 bind:value={form.pay_rate}
@@ -559,22 +609,25 @@
         <div class="divider"></div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Round shift times</div>
-            <div class="muted small">When the timer saves a shift. Shifts you add or edit by hand keep their times.</div>
+            <div class="row-title">{t('Round shift times')}</div>
+            <div class="muted small">{t('When the timer saves a shift. Shifts you add or edit by hand keep their times.')}</div>
           </div>
-          <Switch label="Round shift times" bind:checked={form.round_enabled} onchange={() => clearError('rounding')} />
+          <Switch label={t('Round shift times')} bind:checked={form.round_enabled} onchange={() => clearError('rounding')} />
         </div>
         <!-- an error keeps the choices on screen so it can be fixed -->
         {#if form.round_enabled || errors.rounding}
           <div class="round-row" bind:this={els.rounding}>
-            <Segmented label="Round" size="sm" bind:value={form.round_mode} options={roundModeOptions} onchange={() => clearError('rounding')} />
-            <Segmented label="Round to" size="sm" bind:value={form.round_step} options={roundStepOptions} onchange={() => clearError('rounding')} />
+            <Segmented label={t('Round')} size="sm" bind:value={form.round_mode} options={roundModeOptions} onchange={() => clearError('rounding')} />
+            <Segmented label={t('Round to')} size="sm" bind:value={form.round_step} options={roundStepOptions} onchange={() => clearError('rounding')} />
           </div>
           {#if errors.rounding}
             <p class="pay-warning" role="alert"><Icon name="warning" size={13} /> {errors.rounding}</p>
           {:else}
             <p class="muted small round-example">
-              <span class="num">{roundExample}</span>. The saved toast offers <b>Keep exact</b>.
+              <Rich text={t('{example}. The saved toast offers {keep}.')}>
+                {#snippet example()}<span class="num">{roundExample}</span>{/snippet}
+                {#snippet keep()}<b>{t('Keep exact')}</b>{/snippet}
+              </Rich>
             </p>
           {/if}
         {/if}
@@ -582,14 +635,14 @@
         <div class="divider"></div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Automatic break</div>
-            <div class="muted small">Takes an unpaid break off long shifts as they're saved. Shifts already saved don't change.</div>
+            <div class="row-title">{t('Automatic break')}</div>
+            <div class="muted small">{t("Takes an unpaid break off long shifts as they're saved. Shifts already saved don't change.")}</div>
           </div>
-          <Switch label="Automatic break" bind:checked={form.break_enabled} onchange={() => clearError('break_rule')} />
+          <Switch label={t('Automatic break')} bind:checked={form.break_enabled} onchange={() => clearError('break_rule')} />
         </div>
         {#if form.break_enabled || errors.break_rule}
           <div class="break-row" bind:this={els.break_rule}>
-            <label for="set-break-deduct">Take off</label>
+            <label for="set-break-deduct">{t('Take off')}</label>
             <div class="break-field">
               <TextInput
                 id="set-break-deduct"
@@ -605,7 +658,7 @@
                 {#snippet trailing()}<span class="unit" aria-hidden="true">min</span>{/snippet}
               </TextInput>
             </div>
-            <label for="set-break-shift">when a shift is at least</label>
+            <label for="set-break-shift">{t('when a shift is at least')}</label>
             <div class="break-field">
               <TextInput
                 id="set-break-shift"
@@ -624,24 +677,25 @@
           {#if errors.break_rule}
             <p id="set-break-note" class="pay-warning" role="alert"><Icon name="warning" size={13} /> {errors.break_rule}</p>
           {:else}
-            <p id="set-break-note" class="muted small round-example">{breakLine || `The break is 1 to ${BREAK_MAX} minutes, and shorter than the shift.`}</p>
+            <p id="set-break-note" class="muted small round-example">{breakLine || t('The break is 1 to {n} minutes, and shorter than the shift.', { n: BREAK_MAX })}</p>
           {/if}
         {/if}
 
         <div class="divider"></div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Time balance</div>
+            <div class="row-title">{t('Time balance')}</div>
             <div class="muted small">
-              Adds up the hours you work over or under your workdays, shown on Stats. Public holidays and time off need no hours; a flex day
-              uses the balance.
+              {t(
+                'Adds up the hours you work over or under your workdays, shown on Stats. Public holidays and time off need no hours; a flex day uses the balance.',
+              )}
             </div>
           </div>
-          <Switch label="Time balance" bind:checked={form.balance_enabled} onchange={() => clearError('balance')} />
+          <Switch label={t('Time balance')} bind:checked={form.balance_enabled} onchange={() => clearError('balance')} />
         </div>
         {#if form.balance_enabled || errors.balance}
           <div class="break-row">
-            <label for="set-balance-day_minutes">Hours per day</label>
+            <label for="set-balance-day_minutes">{t('Hours per day##balance')}</label>
             <div class="break-field">
               <TextInput
                 id="set-balance-day_minutes"
@@ -659,7 +713,7 @@
             <span id="set-balance-week" class="muted">{balLine}</span>
           </div>
           {#if balFault === 'day_minutes'}{@render balanceError()}{/if}
-          <div class="days" role="group" aria-label="Workdays" aria-describedby={balNote('days')}>
+          <div class="days" role="group" aria-label={t('Workdays')} aria-describedby={balNote('days')}>
             {#each WEEKDAYS as day, i (day)}
               <button
                 type="button"
@@ -670,13 +724,13 @@
                 onclick={() => {
                   form.balance_days = toggleDay(form.balance_days, i);
                   clearError('balance');
-                }}>{day.slice(0, 3)}</button
+                }}>{WEEKDAYS_SHORT[i]}</button
               >
             {/each}
           </div>
           {#if balFault === 'days'}{@render balanceError()}{/if}
           <div class="break-row">
-            <label for="set-balance-from">Counting from</label>
+            <label for="set-balance-from">{t('Counting from')}</label>
             <div class="date-field">
               <TextInput
                 id="set-balance-from"
@@ -693,7 +747,7 @@
                     bind:this={balCalBtn}
                     type="button"
                     class="cal"
-                    aria-label="Choose the date to count from"
+                    aria-label={t('Choose the date to count from')}
                     aria-haspopup="dialog"
                     aria-expanded={balCal}
                     onclick={() => (balCal = !balCal)}
@@ -703,7 +757,7 @@
                 {/snippet}
               </TextInput>
             </div>
-            <label for="set-balance-opening_minutes">with a balance of</label>
+            <label for="set-balance-opening_minutes">{t('with a balance of')}</label>
             <div class="break-field">
               <TextInput
                 id="set-balance-opening_minutes"
@@ -722,7 +776,7 @@
           {#if balFault === 'from' || balFault === 'opening_minutes'}
             {@render balanceError()}
           {:else}
-            <p id="set-balance-hint" class="muted small round-example">Bring a balance from before that day, like 12:15 or -3:30.</p>
+            <p id="set-balance-hint" class="muted small round-example">{t('Bring a balance from before that day, like 12:15 or -3:30.')}</p>
           {/if}
         {/if}
         {#snippet balanceError()}
@@ -734,21 +788,21 @@
     <!-- Reminders -->
     <GlassCard tag="section" class="card" aria-labelledby="s-remind" padding="20px" radius="lg">
       <div class="card-in" in:fly={{ y: 12, delay: stagger(3, 50) }}>
-        <h3 id="s-remind"><Icon name="bell" size={16} /> Reminders</h3>
+        <h3 id="s-remind"><Icon name="bell" size={16} /> {t('Reminders')}</h3>
         <div class="switch-row">
           <div>
-            <div class="row-title">Remind me when the timer is still running</div>
-            <div class="muted small">Once per shift, and once when a pause has lasted an hour.</div>
+            <div class="row-title">{t('Remind me when the timer is still running')}</div>
+            <div class="muted small">{t('Once per shift, and once when a pause has lasted an hour.')}</div>
           </div>
           <Switch
-            label="Remind me when the timer is still running"
+            label={t('Remind me when the timer is still running')}
             bind:checked={form.remind_long}
             onchange={() => clearError('reminders')}
           />
         </div>
         {#if form.remind_long}
           <div class="break-row">
-            <label for="set-remind-hours">After</label>
+            <label for="set-remind-hours">{t('After##reminder')}</label>
             <div class="break-field">
               <TextInput
                 id="set-remind-hours"
@@ -762,7 +816,7 @@
                 oninput={() => clearError('reminders')}
               />
             </div>
-            <span>hours</span>
+            <span>{t('hours##reminder')}</span>
           </div>
           {#if remindFault === 'hours'}{@render remindError()}{/if}
         {/if}
@@ -770,16 +824,16 @@
         <div class="divider"></div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Remind me to start</div>
+            <div class="row-title">{t('Remind me to start')}</div>
             <div class="muted small">
-              Only while the app is running, 15 minutes after this time, if you haven't started a shift that day.
+              {t("Only while the app is running, 15 minutes after this time, if you haven't started a shift that day.")}
             </div>
           </div>
-          <Switch label="Remind me to start" bind:checked={form.remind_start} onchange={() => clearError('reminders')} />
+          <Switch label={t('Remind me to start')} bind:checked={form.remind_start} onchange={() => clearError('reminders')} />
         </div>
         {#if form.remind_start}
           <div class="break-row">
-            <label for="set-remind-time">I usually start at</label>
+            <label for="set-remind-time">{t('I usually start at')}</label>
             <div class="remind-time">
               <TimeInput
                 id="set-remind-time"
@@ -791,7 +845,7 @@
               />
             </div>
           </div>
-          <div class="days" role="group" aria-label="Days" aria-describedby={remindFault === 'days' ? 'set-remind-error' : undefined}>
+          <div class="days" role="group" aria-label={t('Days')} aria-describedby={remindFault === 'days' ? 'set-remind-error' : undefined}>
             {#each WEEKDAYS as day, i (day)}
               <button
                 type="button"
@@ -802,7 +856,7 @@
                 onclick={() => {
                   form.remind_days = toggleDay(form.remind_days, i);
                   clearError('reminders');
-                }}>{day.slice(0, 3)}</button
+                }}>{WEEKDAYS_SHORT[i]}</button
               >
             {/each}
           </div>
@@ -820,24 +874,24 @@
         <h3 id="s-windows"><Icon name="monitor" size={16} /> Windows</h3>
         <div class="switch-row">
           <div>
-            <div class="row-title">Show an icon by the clock</div>
-            <div class="muted small">Start, pause and stop from its menu. Saved instantly.</div>
+            <div class="row-title">{t('Show an icon by the clock')}</div>
+            <div class="muted small">{t('Start, pause and stop from its menu. Saved instantly.')}</div>
           </div>
-          <Switch label="Show an icon by the clock" checked={trayIcon} onchange={toggleTrayIcon} />
+          <Switch label={t('Show an icon by the clock')} checked={trayIcon} onchange={toggleTrayIcon} />
         </div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Keep running when I close the window</div>
+            <div class="row-title">{t('Keep running when I close the window')}</div>
             <div class="muted small">
               {#if trayIcon}
-                Quit from the icon's menu. Saved instantly.
+                {t("Quit from the icon's menu. Saved instantly.")}
               {:else}
-                Needs the icon by the clock.
+                {t('Needs the icon by the clock.')}
               {/if}
             </div>
           </div>
           <Switch
-            label="Keep running when I close the window"
+            label={t('Keep running when I close the window')}
             checked={$settings.ui_prefs.close_to_tray && trayIcon}
             disabled={!trayIcon}
             onchange={toggleCloseToTray}
@@ -846,10 +900,10 @@
         {#if autostart.available}
           <div class="switch-row">
             <div>
-              <div class="row-title">Start with Windows</div>
-              <div class="muted small">Starts in the background when you sign in. Saved instantly.</div>
+              <div class="row-title">{t('Start with Windows')}</div>
+              <div class="muted small">{t('Starts in the background when you sign in. Saved instantly.')}</div>
             </div>
-            <Switch label="Start with Windows" checked={autostart.on} onchange={toggleAutostart} />
+            <Switch label={t('Start with Windows')} checked={autostart.on} onchange={toggleAutostart} />
           </div>
         {/if}
       </div>
@@ -858,14 +912,14 @@
     <!-- Job shifts -->
     <GlassCard tag="section" class="card" aria-labelledby="s-shift" padding="20px" radius="lg">
       <div class="card-in" in:fly={{ y: 12, delay: stagger(5, 50) }}>
-        <h3 id="s-shift"><Icon name="list" size={16} /> Job shifts</h3>
+        <h3 id="s-shift"><Icon name="list" size={16} /> {t('Job shifts')}</h3>
         <div bind:this={els.default_job_shift}>
-          <Field label="Default job shift" forId="set-job" error={errors.default_job_shift} hint="Preselected when starting the timer.">
+          <Field label={t('Default job shift')} forId="set-job" error={errors.default_job_shift} hint={t('Preselected when starting the timer.')}>
             <Combobox
               id="set-job"
               bind:value={form.default_job_shift}
               options={$shifts}
-              placeholder="None"
+              placeholder={t('None')}
               invalid={!!errors.default_job_shift}
               describedby={describedBy('set-job')}
               onchange={() => clearError('default_job_shift')}
@@ -873,12 +927,12 @@
           </Field>
         </div>
         <ShiftManager current={form.default_job_shift} onchange={shiftChanged} />
-        <Field label="Add a shift" forId="set-newshift">
+        <Field label={t('Add a shift##type')} forId="set-newshift">
           <div class="add-row">
             <TextInput
               id="set-newshift"
               bind:value={newShift}
-              placeholder="e.g. Night shift"
+              placeholder={t('e.g. Night shift')}
               onkeydown={(e: KeyboardEvent) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
@@ -886,12 +940,12 @@
                 }
               }}
             />
-            <Button variant="secondary" icon="plus" loading={addingShift} disabled={!newShift.trim()} onclick={addShift}>Add</Button>
+            <Button variant="secondary" icon="plus" loading={addingShift} disabled={!newShift.trim()} onclick={addShift}>{t('Add')}</Button>
           </div>
         </Field>
         <div class="shift-foot">
-          <span class="muted small">{$shifts.length} shift{$shifts.length === 1 ? '' : 's'} in your list</span>
-          <Button variant="ghost" size="sm" icon="external" onclick={openShiftsFile}>Edit shifts.txt</Button>
+          <span class="muted small">{tn($shifts.length, '1 shift in your list', '{n} shifts in your list')}</span>
+          <Button variant="ghost" size="sm" icon="external" onclick={openShiftsFile}>{t('Edit shifts.txt')}</Button>
         </div>
       </div>
     </GlassCard>
@@ -899,33 +953,33 @@
     <!-- Export -->
     <GlassCard tag="section" class="card" aria-labelledby="s-out" padding="20px" radius="lg">
       <div class="card-in" in:fly={{ y: 12, delay: stagger(6, 50) }}>
-        <h3 id="s-out"><Icon name="download" size={16} /> Excel export</h3>
-        <Segmented label="Export format" bind:value={form.export_format} options={exportOptions} />
+        <h3 id="s-out"><Icon name="download" size={16} /> {t('Excel export')}</h3>
+        <Segmented label={t('Export format')} bind:value={form.export_format} options={exportOptions} />
         <p class="muted small">{exportOptions.find((o) => o.value === form.export_format)?.hint}</p>
         <div class="switch-row">
           <div>
-            <div class="row-title">Include pay</div>
-            <div class="muted small">Adds rate and earnings (€) rows to Simple exports.</div>
+            <div class="row-title">{t('Include pay')}</div>
+            <div class="muted small">{t('Adds rate and earnings (€) rows to Simple exports.')}</div>
           </div>
-          <Switch label="Include pay in export" bind:checked={form.export_include_pay} />
+          <Switch label={t('Include pay in export')} bind:checked={form.export_include_pay} />
         </div>
         <div class="switch-row">
           <div>
-            <div class="row-title">Include names</div>
-            <div class="muted small">Prints employee and manager names on Full timesheets.</div>
+            <div class="row-title">{t('Include names')}</div>
+            <div class="muted small">{t('Prints employee and manager names on Full timesheets.')}</div>
           </div>
-          <Switch label="Include names in export" bind:checked={form.export_include_names} />
+          <Switch label={t('Include names in export')} bind:checked={form.export_include_names} />
         </div>
         <!-- an error on a name field keeps the fields on screen so it can be fixed -->
         {#if form.export_include_names || errors.employee_name || errors.manager_name}
         <div class="two">
-          {#each [{ f: 'employee_name', id: 'set-employee', label: 'Employee name' }, { f: 'manager_name', id: 'set-manager', label: 'Manager name' }] as const as n (n.f)}
+          {#each [{ f: 'employee_name', id: 'set-employee', label: t('Employee name') }, { f: 'manager_name', id: 'set-manager', label: t('Manager name') }] as const as n (n.f)}
             <div bind:this={els[n.f]}>
-              <Field label={n.label} forId={n.id} error={errors[n.f]} hint="Leave blank for an empty line.">
+              <Field label={n.label} forId={n.id} error={errors[n.f]} hint={t('Leave blank for an empty line.')}>
                 <TextInput
                   id={n.id}
                   bind:value={form[n.f]}
-                  placeholder="Blank"
+                  placeholder={t('Blank')}
                   autocomplete="off"
                   invalid={!!errors[n.f]}
                   aria-describedby={describedBy(n.id)}
@@ -942,7 +996,7 @@
     <!-- DLC store -->
     <GlassCard tag="section" class="card dlc" aria-labelledby="s-dlc" padding="20px" radius="lg">
       <div class="card-in" in:fly={{ y: 12, delay: stagger(7, 50) }}>
-        <h3 id="s-dlc"><Icon name="puzzle" size={16} /> DLC Store</h3>
+        <h3 id="s-dlc"><Icon name="puzzle" size={16} /> {t('DLC Store')}</h3>
         <div class="dlc-item tone-{dv.tone}">
           <span class="dlc-icon" aria-hidden="true"><Icon name="image" size={22} /></span>
           <div class="dlc-body">
@@ -950,7 +1004,7 @@
               <span class="row-title">{dv.headline}</span>
               <span class="badge">{dv.badge}</span>
             </div>
-            <p class="muted small">Import timesheets from photos or screenshots with Windows built-in OCR.</p>
+            <p class="muted small">{t('Import timesheets from photos or screenshots with Windows built-in OCR.')}</p>
             {#if dv.detail}<p class="detail small">{dv.detail}</p>{/if}
             <div class="dlc-actions">
               {#if dv.primary}
@@ -967,7 +1021,7 @@
               {/if}
               {#if dv.canRemove}
                 <Button variant="ghost" icon="trash" loading={$dlcBusy === 'remove'} disabled={!!$dlcBusy} onclick={removeDlc}>
-                  Remove
+                  {t('Remove')}
                 </Button>
               {/if}
             </div>
@@ -983,13 +1037,13 @@
     <GlassCard tag="section" class="card wide" aria-labelledby="s-keys" padding="20px" radius="lg">
       <div class="card-in" in:fly={{ y: 12, delay: stagger(8, 50) }}>
         <div class="keys-head">
-          <h3 id="s-keys"><Icon name="keyboard" size={16} /> Keyboard shortcuts</h3>
+          <h3 id="s-keys"><Icon name="keyboard" size={16} /> {t('Keyboard shortcuts')}</h3>
           <div class="keys-actions">
-            <Button variant="ghost" size="sm" onclick={() => runCommand('help.shortcuts')} tooltip={{ text: 'Open the cheat sheet', kbd: '?' }}>
-              Cheat sheet
+            <Button variant="ghost" size="sm" onclick={() => runCommand('help.shortcuts')} tooltip={{ text: t('Open the cheat sheet'), kbd: '?' }}>
+              {t('Cheat sheet')}
             </Button>
             <Button variant="ghost" size="sm" aria-expanded={keysOpen} aria-controls="s-keys-list" onclick={() => (keysOpen = !keysOpen)}>
-              {keysOpen ? 'Hide' : `Show all (${SHORTCUTS.length})`}
+              {t(keysOpen ? 'Hide' : 'Show all ({n})', { n: SHORTCUTS.length })}
               <Icon name={keysOpen ? 'chevron-up' : 'chevron-down'} size={14} />
             </Button>
           </div>
@@ -1002,7 +1056,7 @@
                 <td class="k">
                   {#each s.keys as k, i (k)}
                     {#if i}<span class="muted small"> / </span>{/if}
-                    {#if k.startsWith('Click')}<span class="small">{k}</span>{:else}<Kbd keys={k} />{/if}
+                    {#if !s.cmd}<span class="small">{k}</span>{:else}<Kbd keys={k} />{/if}
                   {/each}
                 </td>
                 <td>{s.what}</td>

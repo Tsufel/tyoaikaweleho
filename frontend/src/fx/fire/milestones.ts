@@ -1,5 +1,6 @@
 // Shift milestones for the Lulz effects (no DOM): the schedule for a daily target and a
 // tracker that turns elapsed-time samples into one-shot milestone hits.
+import { t } from '../../lib/i18n';
 import type { Milestone, Tier } from './fxBus';
 
 export type { Milestone, Tier };
@@ -22,11 +23,11 @@ export function milestonesFor(targetHours: number): Milestone[] {
   const target = normTarget(targetHours) * 3600;
   const raw: Milestone[] = [
     { id: 'hour1', at: 3600, tier: 1, label: '1 h 🔥', blue: false, level: 0 },
-    { id: 'half', at: target / 2, tier: 2, label: 'Halfway 🔥🔥', blue: false, level: 0 },
-    { id: 'target', at: target, tier: 3, label: 'TARGET HIT 🔥🔥🔥', blue: false, level: 0 },
+    { id: 'half', at: target / 2, tier: 2, label: t('Halfway 🔥🔥'), blue: false, level: 0 },
+    { id: 'target', at: target, tier: 3, label: t('TARGET HIT 🔥🔥🔥'), blue: false, level: 0 },
   ];
   for (let k = 1; k <= OVERTIME_STEPS; k++) {
-    raw.push({ id: `over${k}`, at: target + k * 3600, tier: 4, label: `+${k} h OVERTIME 💀`, blue: true, level: k });
+    raw.push({ id: `over${k}`, at: target + k * 3600, tier: 4, label: t('+{n} h OVERTIME 💀', { n: k }), blue: true, level: k });
   }
   const sorted = raw.filter((m) => m.at > 0).sort((a, b) => a.at - b.at || a.tier - b.tier);
   const out: Milestone[] = [];

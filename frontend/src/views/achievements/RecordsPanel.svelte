@@ -5,6 +5,7 @@
   // records never block anything.
   import { api } from '../../lib/api/bridge';
   import type { RecordsData } from '../../lib/api/types';
+  import { t } from '../../lib/i18n';
   import { fly } from '../../lib/motion';
   import { achievements } from '../../lib/stores/achievements';
   import GlassCard from '../../lib/ui/GlassCard.svelte';
@@ -36,11 +37,11 @@
 
 {#snippet list()}
   <dl>
-    {#each tiles as t (t.label)}
+    {#each tiles as tile (tile.label)}
       <div class="tile">
-        <dt>{t.label}</dt>
-        <dd class="v">{t.value}</dd>
-        {#if t.sub}<dd class="sub">{t.sub}</dd>{/if}
+        <dt>{tile.label}</dt>
+        <dd class="v">{tile.value}</dd>
+        {#if tile.sub}<dd class="sub">{tile.sub}</dd>{/if}
       </div>
     {/each}
   </dl>
@@ -51,8 +52,8 @@
     <div in:fly={{ y: 16 }}>
       <GlassCard tag="section" padding="18px 20px" aria-labelledby="stats-records">
         <div class="head">
-          <h3 id="stats-records">Records and streaks</h3>
-          <span class="sub">All time</span>
+          <h3 id="stats-records">{t('Records and streaks')}</h3>
+          <span class="sub">{t('All time')}</span>
         </div>
         {@render list()}
       </GlassCard>
@@ -60,9 +61,9 @@
   {/if}
 {:else if data}
   <section class="records" aria-labelledby="ach-records">
-    <h3 id="ach-records">Hall of fame</h3>
+    <h3 id="ach-records">{t('Hall of fame')}</h3>
     {#if data.total_shifts === 0}
-      <p class="empty">Your records show up here after your first shift.</p>
+      <p class="empty">{t('Your records show up here after your first shift.')}</p>
     {:else}
       {@render list()}
     {/if}
@@ -123,9 +124,7 @@
     font-variant-numeric: tabular-nums;
   }
   .sub {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere; /* a week with its date is long in Finnish */
   }
   .empty {
     margin: 0;

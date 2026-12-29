@@ -1108,7 +1108,8 @@ def test_get_settings_defaults(env):
     assert s["ui_prefs"] == {"lulz": False, "reduce_effects": False, "lulz_sound": False,
                              "liquid_glass": False, "target_hours": 8.0, "pet": "off",
                              "pet_name": "", "pet_hint_seen": False, "pet_skin": "classic",
-                             "zoom": 100, "tray_icon": True, "close_to_tray": False}
+                             "zoom": 100, "tray_icon": True, "close_to_tray": False,
+                             "language": "en"}
 
 
 def test_save_settings(env):

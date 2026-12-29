@@ -3,6 +3,7 @@
   import { arc, pie, type PieArcDatum } from 'd3-shape';
   import { Tween } from 'svelte/motion';
   import { cubicOut } from 'svelte/easing';
+  import { t, tn } from '../lib/i18n';
   import { reduced } from '../lib/motion';
   import { formatDuration, formatMoney } from '../lib/time';
   import { percent, stepIndex, type Slice } from './chartUtils';
@@ -21,7 +22,7 @@
   } = $props();
 
   const amount = (s: Slice) => (metric === 'shifts' ? s.shifts : s.minutes);
-  const shiftsWord = (n: number) => `${n} ${n === 1 ? 'shift' : 'shifts'}`;
+  const shiftsWord = (n: number) => tn(n, '1 shift', '{n} shifts');
 
   let active = $state<number | null>(null);
   let legend = $state<HTMLElement>();
@@ -60,7 +61,7 @@
   }
 
   const fill = (s: Slice) => (s.slot < 0 ? 'var(--series-other)' : `var(--series-${s.slot + 1})`);
-  const total = $derived(slices.reduce((t, s) => t + amount(s), 0));
+  const total = $derived(slices.reduce((sum, s) => sum + amount(s), 0));
   const shareOf = (s: Slice) => (total > 0 ? amount(s) / total : 0);
   const act = $derived(active !== null ? slices[active] ?? null : null);
 
@@ -93,16 +94,16 @@
         <span class="c-label">{act.label}</span>
         <span class="c-value num">{shiftsWord(act.shifts)}</span>
         <span class="c-sub num">
-          {percent(shareOf(act))}{act.shifts > 0 ? ` · avg ${formatDuration(Math.round(act.minutes / act.shifts))}` : ''}
+          {percent(shareOf(act))}{act.shifts > 0 ? ` · ${t('avg {time}', { time: formatDuration(Math.round(act.minutes / act.shifts)) })}` : ''}
         </span>
       {:else if act}
         <span class="c-label">{act.label}</span>
         <span class="c-value num">{formatDuration(act.minutes)}</span>
         <span class="c-sub num">{percent(shareOf(act))} · {formatMoney(act.earnings)}</span>
       {:else}
-        <span class="c-label">All jobs</span>
+        <span class="c-label">{t('All jobs')}</span>
         <span class="c-value num">{metric === 'shifts' ? shiftsWord(total) : formatDuration(total)}</span>
-        <span class="c-sub">{slices.length} {slices.length === 1 ? 'job' : 'jobs'}</span>
+        <span class="c-sub">{tn(slices.length, '1 job', '{n} jobs')}</span>
       {/if}
     </div>
   </div>
@@ -115,8 +116,16 @@
           data-slice
           class:on={active === i}
           aria-label="{s.label}: {metric === 'shifts'
-            ? `${shiftsWord(s.shifts)}, ${percent(shareOf(s))} of shifts, ${formatDuration(s.minutes)}`
-            : `${formatDuration(s.minutes)}, ${percent(shareOf(s))} of hours, ${shiftsWord(s.shifts)}`}, {formatMoney(s.earnings)}"
+            ? t('{shifts}, {percent} of shifts, {time}', {
+                shifts: shiftsWord(s.shifts),
+                percent: percent(shareOf(s)),
+                time: formatDuration(s.minutes),
+              })
+            : t('{time}, {percent} of hours, {shifts}', {
+                time: formatDuration(s.minutes),
+                percent: percent(shareOf(s)),
+                shifts: shiftsWord(s.shifts),
+              })}, {formatMoney(s.earnings)}"
           onpointerenter={() => (active = i)}
           onpointerleave={() => (active = null)}
           onfocus={() => (active = i)}
@@ -188,6 +197,9 @@
     font-size: var(--fs-lg);
     font-weight: 700;
     color: var(--text);
+  }
+  :global(:root[lang='fi']) .c-value {
+    font-size: var(--fs-sm);
   }
   .c-sub {
     font-size: var(--fs-xs);

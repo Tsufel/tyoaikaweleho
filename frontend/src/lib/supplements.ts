@@ -1,8 +1,19 @@
 import type { PayRateRow, Supplement, WorkEntry } from './api/types';
 import { rangeText } from './absences';
 import { holidayName } from './holidays';
+import { finnish, t } from './i18n';
 import { rateOn } from './pay';
-import { entryMinutes, fromIsoDate, parsePayRate, parseTimeInput, toIsoDate, WEEKDAYS_SHORT } from './time';
+import {
+  entryMinutes,
+  formatNumber,
+  formatPercent,
+  formatRate,
+  fromIsoDate,
+  parsePayRate,
+  parseTimeInput,
+  toIsoDate,
+  WEEKDAYS_SHORT,
+} from './time';
 
 // Settings → Supplements: extra pay by time of day, weekday and public
 // holiday. Python (utils.PayRates.extra) does the real sums; this twin serves
@@ -19,7 +30,7 @@ export const SUPPLEMENT_AMOUNT_MAX = { eur: 1000, percent: 500 } as const;
 export const PUBLIC_HOLIDAYS = 7;
 
 const DAY = 24 * 60;
-const clock = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const clock = (at: string) => Number(at.slice(0, 2)) * 60 + Number(at.slice(3, 5));
 
 /** A stretch of work: clock minutes from `day`'s midnight, and how much of it is paid. */
 export interface Worked {
@@ -118,21 +129,21 @@ export function supplementProblem(r: Supplement): { field: SupplementField; mess
   if (length < 1 || length > SUPPLEMENT_NAME_MAX || BAD_NAME.test(r.name))
     return {
       field: 'name',
-      message: `Give each supplement a name of at most ${SUPPLEMENT_NAME_MAX} characters, with no control characters.`,
+      message: t('Give each supplement a name of at most {n} characters, with no control characters.', { n: SUPPLEMENT_NAME_MAX }),
     };
   if (!r.days.length || !r.days.every((d) => Number.isInteger(d) && d >= 0 && d <= PUBLIC_HOLIDAYS))
-    return { field: 'days', message: 'Choose at least one day.' };
-  if (parseTimeInput(r.from) !== r.from) return { field: 'from', message: 'The start must be a time like 18:00.' };
-  if (parseTimeInput(r.to) !== r.to) return { field: 'to', message: 'The end must be a time like 22:00.' };
+    return { field: 'days', message: t('Choose at least one day.') };
+  if (parseTimeInput(r.from) !== r.from) return { field: 'from', message: t('The start must be a time like 18:00.') };
+  if (parseTimeInput(r.to) !== r.to) return { field: 'to', message: t('The end must be a time like 22:00.') };
   if (!(r.amount > 0 && r.amount <= SUPPLEMENT_AMOUNT_MAX[r.unit]))
     return {
       field: 'amount',
-      message: `The amount must be more than 0, and at most ${SUPPLEMENT_AMOUNT_MAX.eur} € an hour or ${SUPPLEMENT_AMOUNT_MAX.percent} %.`,
+      message: t('The amount must be more than 0, and at most {eur} € an hour or {percent} %.', SUPPLEMENT_AMOUNT_MAX),
     };
   const isDate = (v: unknown) => typeof v === 'string' && v.length === 10 && fromIsoDate(v) !== null;
-  if (!isDate(r.since)) return { field: 'since', message: 'Give the first day it applies (e.g. 1.1.2027).' };
+  if (!isDate(r.since)) return { field: 'since', message: t('Give the first day it applies (e.g. 1.1.2027).') };
   if (r.until !== null && !(isDate(r.until) && r.until >= r.since))
-    return { field: 'until', message: 'The last day must be a date, and not before the first.' };
+    return { field: 'until', message: t('The last day must be a date, and not before the first.') };
   return null;
 }
 
@@ -140,9 +151,9 @@ const KEYS = 'amount,days,from,name,since,to,unit,until';
 
 /** Why the whole list can't be saved, or null (controller._supplements_problem). */
 export function supplementsError(rules: unknown): string | null {
-  const unreadable = 'The supplements could not be read.';
+  const unreadable = t('The supplements could not be read.');
   if (!Array.isArray(rules)) return unreadable;
-  if (rules.length > SUPPLEMENTS_MAX) return `There can be at most ${SUPPLEMENTS_MAX} supplements.`;
+  if (rules.length > SUPPLEMENTS_MAX) return t('There can be at most {n} supplements.', { n: SUPPLEMENTS_MAX });
   for (const r of rules as Supplement[]) {
     if (!r || typeof r !== 'object' || Object.keys(r).sort().join() !== KEYS) return unreadable;
     if (typeof r.name !== 'string' || !Array.isArray(r.days) || !(r.unit in SUPPLEMENT_AMOUNT_MAX)) return unreadable;
@@ -168,7 +179,7 @@ export const parseAmount = (raw: string) => parsePayRate(raw.replace(/%/g, ''));
 /** "Mon–Fri", "Sat, Sun", "Sun, public holidays", "Every day" */
 export function daysText(days: readonly number[]): string {
   const week = [...new Set(days)].filter((d) => d < PUBLIC_HOLIDAYS).sort((a, b) => a - b);
-  if (week.length === 7) return 'Every day'; // holidays are on some weekday too
+  if (week.length === 7) return t('Every day'); // holidays are on some weekday too
   const parts: string[] = [];
   for (let i = 0; i < week.length; ) {
     let j = i;
@@ -177,23 +188,25 @@ export function daysText(days: readonly number[]): string {
     else for (let k = i; k <= j; k++) parts.push(WEEKDAYS_SHORT[week[k]]);
     i = j + 1;
   }
-  if (days.includes(PUBLIC_HOLIDAYS)) parts.push(parts.length ? 'public holidays' : 'Public holidays');
+  if (days.includes(PUBLIC_HOLIDAYS)) parts.push(t(parts.length ? 'public holidays' : 'Public holidays'));
   return parts.join(', ');
 }
 
 /** "18:00–22:00", "all day" for the whole day from midnight */
 export const hoursText = (r: Pick<Supplement, 'from' | 'to'>) =>
-  r.from === '00:00' && r.to === '00:00' ? 'all day' : `${r.from}–${r.to}`;
+  r.from === '00:00' && r.to === '00:00' ? t('all day') : `${r.from}–${r.to}`;
 
-/** "+€1.50/h", "+50%" */
+/** "+€1.50/h", "+50%"; "+1,50 €/h", "+50 %" */
 export function amountText(r: Pick<Supplement, 'unit' | 'amount'>): string {
-  const cents = Number(r.amount.toFixed(2)) === r.amount;
-  return r.unit === 'percent' ? `+${r.amount}%` : `+€${cents ? r.amount.toFixed(2) : r.amount}/h`;
+  if (r.unit === 'percent') return `+${formatPercent(r.amount)}`;
+  // a rate finer than a cent shows every decimal it has
+  if (Number(r.amount.toFixed(2)) === r.amount) return `+${formatRate(r.amount)}`;
+  return finnish ? `+${formatNumber(r.amount)}\u00a0€/h` : `+€${r.amount}/h`;
 }
 
 /** "from 1.1.2027", "1.1.–30.6.2027" */
 export const spanText = (r: Pick<Supplement, 'since' | 'until'>) =>
-  r.until === null ? `from ${rangeText({ from: r.since, to: r.since })}` : rangeText({ from: r.since, to: r.until });
+  r.until === null ? t('from {date}', { date: rangeText({ from: r.since, to: r.since }) }) : rangeText({ from: r.since, to: r.until });
 
 // ── Starters ──
 
@@ -209,8 +222,8 @@ export interface SupplementStarter {
 /** Days and times to begin with. Never an amount: that is in the user's own
  *  collective agreement, and so are the exact hours. */
 export const SUPPLEMENT_STARTERS: readonly SupplementStarter[] = [
-  { id: 'evening', label: 'Evening', name: 'Evening', days: [0, 1, 2, 3, 4], from: '18:00', to: '22:00' },
-  { id: 'saturday', label: 'Saturday', name: 'Saturday', days: [5], from: '00:00', to: '00:00' },
-  { id: 'sunday', label: 'Sunday', name: 'Sunday', days: [6, PUBLIC_HOLIDAYS], from: '00:00', to: '00:00' },
-  { id: 'custom', label: 'Custom', name: '', days: [], from: '', to: '' },
+  { id: 'evening', label: t('Evening##supplement'), name: t('Evening##supplement'), days: [0, 1, 2, 3, 4], from: '18:00', to: '22:00' },
+  { id: 'saturday', label: t('Saturday##supplement'), name: t('Saturday##supplement'), days: [5], from: '00:00', to: '00:00' },
+  { id: 'sunday', label: t('Sunday##supplement'), name: t('Sunday##supplement'), days: [6, PUBLIC_HOLIDAYS], from: '00:00', to: '00:00' },
+  { id: 'custom', label: t('Custom##supplement'), name: '', days: [], from: '', to: '' },
 ];

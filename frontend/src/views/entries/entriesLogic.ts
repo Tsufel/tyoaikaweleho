@@ -1,4 +1,5 @@
 import { minutesText } from '../../lib/breaks';
+import { t, tn, upperFirst } from '../../lib/i18n';
 import { earningsOf } from '../../lib/pay';
 import type { EntryDraft, EntryRow, MonthData, OverlapRef, SaveUndo, WeekGroup } from '../../lib/api/types';
 import {
@@ -7,8 +8,10 @@ import {
   formatDuration,
   formatHM,
   formatMoney,
+  formatRate,
   fromIsoDate,
   monthLabel,
+  monthLabelIn,
   parseDateInput,
   parseTimeInput,
   strftime,
@@ -49,18 +52,27 @@ export function weekCrossesMonth(w: WeekGroup, view: { year: number; month: numb
 /** "Week 39 total 15:30 (€232.50)"; with `view`, a week that spills into
  * the month before or after says "(this month)". */
 export const weekTotalText = (w: WeekGroup, view?: { year: number; month: number }) =>
-  `Week ${w.week} total${view && weekCrossesMonth(w, view) ? ' (this month)' : ''} ${formatHM(w.minutes)} (${formatMoney(w.earnings)})`;
+  t(
+    view && weekCrossesMonth(w, view)
+      ? 'Week {n} total (this month) {time} ({money})'
+      : 'Week {n} total {time} ({money})',
+    { n: w.week, time: formatHM(w.minutes), money: formatMoney(w.earnings) },
+  );
 
 export const monthTotalText = (m: MonthData | null) =>
-  `Total: ${formatHM(m?.total_minutes ?? 0)} (${formatMoney(m?.earnings ?? 0)})`;
+  t('Total: {time} ({money})', { time: formatHM(m?.total_minutes ?? 0), money: formatMoney(m?.earnings ?? 0) });
 
-/** Empty-month line: START only records today, so other months point at Add entry. */
-export const emptyText = (label: string, isCurrentMonth = true) =>
-  isCurrentMonth
-    ? `No shifts in ${label}. Press START or + Add entry.`
-    : `No shifts in ${label}. Add one by hand with + Add entry.`;
+/** Empty-month line: START only records today, so other months point at Add entry.
+ * `month` is as after "in" (monthLabelIn). */
+export const emptyText = (month: string, isCurrentMonth = true) =>
+  t(
+    isCurrentMonth
+      ? 'No shifts in {month}. Press START or + Add entry.'
+      : 'No shifts in {month}. Add one by hand with + Add entry.',
+    { month },
+  );
 /** Second line under the empty-month wizard. */
-export const EMPTY_HINT = 'The weleho is standing by — your hours land here once you clock out.';
+export const EMPTY_HINT = t('The weleho is standing by — your hours land here once you clock out.');
 
 export const isSameMonth = (view: { year: number; month: number }, today: Date) =>
   view.year === today.getFullYear() && view.month === today.getMonth() + 1;
@@ -91,13 +103,11 @@ export function decideClose(field: EditField, text: string, original: string, co
   if (parsed === null) {
     if (editorValue(text) === original) return { action: 'close' };
     if (strict) return { action: 'mark-invalid' };
-    return { action: 'close', note: 'Invalid time, not saved' };
+    return { action: 'close', note: t('Invalid time, not saved') };
   }
   if (parsed === original) return { action: 'close' };
   return { action: 'save', value: parsed };
 }
-
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /** "Import complete" text of v1.3 `_import_excel`. */
 export function importSummary(r: {
@@ -107,10 +117,11 @@ export function importSummary(r: {
   errors: string[];
   notes?: string[];
 }): string {
-  let msg = `Imported ${r.imported} ${plural(r.imported, 'entry', 'entries')} from ${r.files} ${plural(r.files, 'file', 'files')}.`;
-  if (r.skipped) msg += `\n${r.skipped} ${plural(r.skipped, 'duplicate', 'duplicates')} skipped.`;
+  const files = tn(r.files, '1 file##from', '{n} files##from');
+  let msg = tn(r.imported, 'Imported 1 entry from {files}.', 'Imported {n} entries from {files}.', { files });
+  if (r.skipped) msg += '\n' + tn(r.skipped, '1 duplicate skipped.', '{n} duplicates skipped.');
   if (r.notes?.length) msg += '\n\n' + r.notes.join('\n');
-  if (r.errors.length) msg += '\n\nErrors:\n' + r.errors.join('\n');
+  if (r.errors.length) msg += `\n\n${t('Errors:')}\n` + r.errors.join('\n');
   return msg;
 }
 
@@ -141,9 +152,9 @@ export function stepMonth(year: number, month: number, delta: number): { year: n
 
 /** Year field text → year, or null outside 1900–9999. */
 export function parseYear(text: string): number | null {
-  const t = text.trim();
-  if (!/^\d{1,4}$/.test(t)) return null;
-  const y = Number(t);
+  const s = text.trim();
+  if (!/^\d{1,4}$/.test(s)) return null;
+  const y = Number(s);
   return y >= MIN_YEAR && y <= MAX_YEAR ? y : null;
 }
 
@@ -184,9 +195,9 @@ export function rangeExports(view: { year: number; month: number }): RangeExport
   const mm = String(month).padStart(2, '0');
   const last = new Date(year, month, 0).getDate();
   return [
-    { id: 'month-csv', label: `${monthLabel(year, month)} as CSV…`, start: `${year}-${mm}-01`, end: `${year}-${mm}-${last}`, kind: 'csv' },
-    { id: 'year-csv', label: `All of ${year} as CSV…`, start: `${year}-01-01`, end: `${year}-12-31`, kind: 'csv' },
-    { id: 'year-xlsx', label: `All of ${year} as one sheet…`, start: `${year}-01-01`, end: `${year}-12-31`, kind: 'xlsx' },
+    { id: 'month-csv', label: t('{month} as CSV…', { month: upperFirst(monthLabel(year, month)) }), start: `${year}-${mm}-01`, end: `${year}-${mm}-${last}`, kind: 'csv' },
+    { id: 'year-csv', label: t('All of {year} as CSV…', { year }), start: `${year}-01-01`, end: `${year}-12-31`, kind: 'csv' },
+    { id: 'year-xlsx', label: t('All of {year} as one sheet…', { year }), start: `${year}-01-01`, end: `${year}-12-31`, kind: 'xlsx' },
   ];
 }
 
@@ -205,8 +216,8 @@ export function addMinutesToTime(t: string, minutes: number): string {
  * so 7.5 h days get 09:00–16:30. An unusable target falls back to 8 h. */
 export function newEntryDraft(o: { date: string; startTime: string; targetHours: number; job: string }): EntryDraft {
   const start = parseTimeInput(o.startTime);
-  const t = o.targetHours;
-  const hours = Number.isFinite(t) && t >= 1 && t < 24 ? t : 8;
+  const target = o.targetHours;
+  const hours = Number.isFinite(target) && target >= 1 && target < 24 ? target : 8;
   return {
     date: o.date,
     job_shift: o.job,
@@ -259,16 +270,21 @@ export function draftChanged(init: EntryDraft, now: EntryDraft, today: Date = ne
 export function dateHint(iso: string | null, today: Date, view: { year: number; month: number }): string | null {
   const d = iso ? fromIsoDate(iso) : null;
   if (!d) return null;
-  const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const days = Math.round((d.getTime() - t.getTime()) / 86_400_000);
-  const years = Math.max(1, Math.abs(d.getFullYear() - t.getFullYear()));
-  const n = `${years} ${plural(years, 'year', 'years')}`;
-  if (days > 366) return `That's ${n} from now. Time traveller? Check the year.`;
-  if (days < -366) return `That's ${n} ago. Check the year.`;
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const days = Math.round((d.getTime() - midnight.getTime()) / 86_400_000);
+  const years = Math.max(1, Math.abs(d.getFullYear() - midnight.getFullYear()));
+  if (days > 366) {
+    return tn(
+      years,
+      "That's 1 year from now. Time traveller? Check the year.",
+      "That's {n} years from now. Time traveller? Check the year.",
+    );
+  }
+  if (days < -366) return tn(years, "That's 1 year ago. Check the year.", "That's {n} years ago. Check the year.");
   const other = d.getFullYear() !== view.year || d.getMonth() + 1 !== view.month;
-  const where = other ? `Saves to ${monthLabel(d.getFullYear(), d.getMonth() + 1)}` : '';
-  if (days > 0) return where ? `${where}, which is in the future.` : "That's in the future.";
-  return where ? `${where}.` : null;
+  const month = monthLabelIn(d.getFullYear(), d.getMonth() + 1);
+  if (days > 0) return other ? t('Saves to {month}, which is in the future.', { month }) : t("That's in the future.");
+  return other ? t('Saves to {month}.', { month }) : null;
 }
 
 // ── Month summary, filter, copy as text ──────────────────────────
@@ -294,8 +310,8 @@ export function monthSummary(entries: EntryRow[]): MonthSummary {
 /** "12 shifts · 9 days · avg 7:12" ('' for none). */
 export function summaryText(s: MonthSummary): string {
   if (!s.shifts) return '';
-  const parts = [`${s.shifts} ${plural(s.shifts, 'shift', 'shifts')}`, `${s.days} ${plural(s.days, 'day', 'days')}`];
-  if (s.avgMinutes !== null) parts.push(`avg ${formatHM(s.avgMinutes)}`);
+  const parts = [tn(s.shifts, '1 shift', '{n} shifts'), tn(s.days, '1 day', '{n} days')];
+  if (s.avgMinutes !== null) parts.push(t('avg {time}', { time: formatHM(s.avgMinutes) }));
   return parts.join(' · ');
 }
 
@@ -343,7 +359,10 @@ export function filterMonth(m: MonthData, f: EntryFilter): MonthData {
 /** The Hours cell's tooltip: "8h 00m on the clock, 30 min break" ('' without a break). */
 export function breakTitle(e: Pick<EntryRow, 'gross_minutes' | 'break_minutes'>): string {
   if (!e.break_minutes || e.gross_minutes === null) return '';
-  return `${formatDuration(e.gross_minutes)} on the clock, ${minutesText(e.break_minutes)} break`;
+  return t('{time} on the clock, {break} break', {
+    time: formatDuration(e.gross_minutes),
+    break: minutesText(e.break_minutes),
+  });
 }
 
 /** The supplement mark's tooltip: "€123.00 earned: €120.00 at €20.00/h and
@@ -352,17 +371,22 @@ export function supplementTitle(e: Pick<EntryRow, 'minutes' | 'rate' | 'suppleme
   if (!e.supplement || e.minutes === null) return '';
   const rate = e.rate ?? payRate;
   const base = (e.minutes / 60) * rate;
-  return `${formatMoney(base + e.supplement)} earned: ${formatMoney(base)} at ${formatMoney(rate)}/h and ${formatMoney(e.supplement)} of supplements`;
+  return t('{total} earned: {base} at {rate} and {extra} of supplements', {
+    total: formatMoney(base + e.supplement),
+    base: formatMoney(base),
+    rate: formatRate(rate),
+    extra: formatMoney(e.supplement),
+  });
 }
 
 /** What the filter is showing: the job, or the quoted search text. */
 export function filterName(f: EntryFilter): string {
-  if (f.job !== null) return f.job || 'no job';
+  if (f.job !== null) return f.job || t('no job');
   return `“${f.text.trim()}”`;
 }
 
 /** Footer label: "Total:" or, filtered, "Total (Sales):". */
-export const filterTotalLabel = (f: EntryFilter) => (isFiltering(f) ? `Total (${filterName(f)}):` : 'Total:');
+export const filterTotalLabel = (f: EntryFilter) => (isFiltering(f) ? t('Total ({name}):', { name: filterName(f) }) : t('Total:'));
 
 /** "Tue 23 Sep": the table's date without the year the month header already shows. */
 export function shortDate(iso: string): string {
@@ -378,7 +402,7 @@ export function holidayOn(m: MonthData | null, iso: string): string | null {
 
 /** The date cell's tooltip: the long date, plus the holiday when there is one. */
 export function dateTitle(displayDate: string, holiday: string | null): string {
-  return holiday ? `${displayDate} · ${holiday} (public holiday)` : displayDate;
+  return holiday ? t('{date} · {holiday} (public holiday)', { date: displayDate, holiday }) : displayDate;
 }
 
 export function isWeekend(iso: string): boolean {
@@ -390,10 +414,10 @@ export function isWeekend(iso: string): boolean {
  * then "  — note" when the shift has a note. */
 export function entryAsText(e: EntryRow): string {
   const out = e.time_out ? e.time_out_display || e.time_out : '…';
-  const dur =
-    e.minutes === null
-      ? '—'
-      : `${formatDuration(e.minutes)}${e.break_minutes ? ` (${minutesText(e.break_minutes)} break)` : ''}`;
+  let dur = e.minutes === null ? '—' : formatDuration(e.minutes);
+  if (e.minutes !== null && e.break_minutes) {
+    dur = t('{time} ({break} break)', { time: dur, break: minutesText(e.break_minutes) });
+  }
   const line = [shortDate(e.date), e.job_shift || '—', `${e.time_in}–${out}`, dur].join('  ');
   return e.note ? `${line}  — ${e.note}` : line;
 }
@@ -407,30 +431,39 @@ export interface SavedEntry {
 
 /** Toast text after a save: "Added the shift on Tue 23 Sep, 09:00–17:00." */
 export function savedMessage(e: { date: string; time_in: string; time_out: string }, added: boolean): string {
-  return `${added ? 'Added' : 'Changed'} the shift ${describeEntry(e)}.`;
+  return t(added ? 'Added the shift {shift}.' : 'Changed the shift {shift}.', { shift: describeEntry(e) });
 }
 
 /** The month as plain text for a chat or an email: shifts, week totals and the total. */
 export function monthAsText(m: MonthData, f: EntryFilter = NO_FILTER): string {
-  const lines = [isFiltering(f) ? `${m.label} (${filterName(f)})` : m.label];
+  const label = upperFirst(m.label);
+  const lines = [isFiltering(f) ? `${label} (${filterName(f)})` : label];
   const weeks = new Map(m.weeks.map((w) => [w.key, w]));
   m.entries.forEach((e, i) => {
     lines.push(entryAsText(e));
     const next = m.entries[i + 1];
     const w = weeks.get(e.week_key);
     if (w && (!next || next.week_key !== e.week_key)) {
-      lines.push(`  Week ${w.week}: ${formatDuration(w.minutes)} (${formatMoney(w.earnings)})`);
+      const total = { n: w.week, time: formatDuration(w.minutes), money: formatMoney(w.earnings) };
+      lines.push(`  ${t('Week {n}: {time} ({money})', total)}`);
     }
   });
   const s = summaryText(monthSummary(m.entries));
-  lines.push(`Total: ${formatDuration(m.total_minutes)} (${formatMoney(m.earnings)})${s ? ` · ${s}` : ''}`);
+  const total = t('Total: {time} ({money})', { time: formatDuration(m.total_minutes), money: formatMoney(m.earnings) });
+  lines.push(s ? `${total} · ${s}` : total);
   return lines.join('\n');
 }
 
 /** The ⚠ tooltip: "Overlaps Sales 09:00–17:00 on Tue 22 Sep. Both count on the timesheet." */
 export function overlapText(others: OverlapRef[] | undefined): string {
-  if (!others?.length) return 'Overlaps another entry. Both count on the timesheet.';
-  const one = (o: OverlapRef) => `${o.job_shift || '—'} ${o.time_in}–${o.time_out || '…'} on ${shortDate(o.date)}`;
-  const names = others.length > 3 ? [...others.slice(0, 3).map(one), `${others.length - 3} more`] : others.map(one);
-  return `Overlaps ${names.join(', ')}. Both count on the timesheet.`;
+  if (!others?.length) return t('Overlaps another entry. Both count on the timesheet.');
+  const one = (o: OverlapRef) =>
+    t('{job} {times} on {date}', {
+      job: o.job_shift || '—',
+      times: `${o.time_in}–${o.time_out || '…'}`,
+      date: shortDate(o.date),
+    });
+  const names = others.slice(0, 3).map(one);
+  if (others.length > 3) names.push(tn(others.length - 3, '1 more', '{n} more'));
+  return t('Overlaps {shifts}. Both count on the timesheet.', { shifts: names.join(', ') });
 }

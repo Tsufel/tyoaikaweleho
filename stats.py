@@ -2,6 +2,7 @@
 returns the StatsData dict."""
 from datetime import date, timedelta
 
+from i18n import finnish, strftime
 from utils import Pay, as_rates, gross_minutes, net_minutes, week_key
 from webapp.results import entry_row, money
 
@@ -27,10 +28,10 @@ def _next_start(d: date, granularity: str) -> date:
 def _key_label(d: date, granularity: str) -> tuple[str, str]:
     if granularity == "week":
         y, w = week_key(d)
-        return f"{y}-W{w:02d}", f"W{w}"
+        return f"{y}-W{w:02d}", f"vk {w}" if finnish() else f"W{w}"
     if granularity == "month":
-        return d.strftime("%Y-%m"), d.strftime("%b %Y")
-    return d.isoformat(), f"{d:%a} {d.day}"
+        return d.strftime("%Y-%m"), strftime(d, "%b %Y")
+    return d.isoformat(), f"{strftime(d, '%a')} {d.day}{'.' if finnish() else ''}"
 
 
 def span(entries) -> tuple[str | None, str | None]:

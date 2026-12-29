@@ -3,6 +3,7 @@
 from dataclasses import asdict, is_dataclass
 from datetime import date
 
+from i18n import _, finnish, strftime
 from utils import entry_minutes, is_overnight, net_minutes, week_key
 
 
@@ -46,7 +47,7 @@ def error(code: str, message: str, detail: str | None = None, **payload) -> dict
 
 
 def stale(**payload) -> dict:
-    return error("stale", "Things changed in the meantime — please try again.", **payload)
+    return error("stale", _("Things changed in the meantime — please try again."), **payload)
 
 
 def opt(id: str, label: str, variant: str | None = None) -> dict:
@@ -112,7 +113,7 @@ def entry_row(entry, rates=None) -> dict:
     overnight = closed and is_overnight(t_in, t_out)
     try:
         d = date.fromisoformat(row["date"])
-        display_date = d.strftime("%a %d %b %Y")
+        display_date = strftime(d, "%a %d %b %Y")
         y, w = week_key(d)
         wk = f"{y}-W{w:02d}"
     except ValueError:
@@ -140,13 +141,15 @@ def entry_note(entry) -> str:
 
 
 def describe(entry) -> str:
-    """'on Tue 23 Sep, 09:00–17:00' (as ui/main_window._describe)."""
+    """'on Tue 23 Sep, 09:00–17:00', 'ti 23.9., 09:00–17:00' (as
+    ui/main_window._describe)."""
     d = work_entry_dict(entry)
     try:
-        day = date.fromisoformat(d["date"]).strftime("%a %d %b")
+        day = strftime(date.fromisoformat(d["date"]), "%a %d %b")
     except ValueError:
         day = d["date"]
-    return f"on {day}, {d['time_in']}–{d['time_out']}"
+    on = "" if finnish() else "on "
+    return f"{on}{day}, {d['time_in']}–{d['time_out']}"
 
 
 def money(x: float) -> float:

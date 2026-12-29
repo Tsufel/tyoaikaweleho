@@ -9,8 +9,10 @@ import time
 import traceback
 from datetime import datetime
 
+import i18n
 import storage
 import updater
+from i18n import N_, _
 from services import net
 from utils import get_app_dir
 from version import __version__
@@ -36,10 +38,15 @@ NOTE_ICON_AFTER_S = 2.0     # once Windows says the notification is gone
 QUIT_WAIT_S = 2.0           # Quit in the tray menu: for a hidden page to finish
 DAMAGED_WAIT_S = 600.0      # before the reminders read a damaged data.json again
 
-WEBVIEW2_MISSING = (
+WEBVIEW2_MISSING = N_(
     "Työaikaweleho needs the Microsoft Edge WebView2 Runtime, which was not "
     "found on this PC.\n\nInstall the Evergreen WebView2 Runtime from:\n"
-    f"{win32.WEBVIEW2_DOWNLOAD_URL}\n\nthen start Työaikaweleho again.")
+    "{url}\n\nthen start Työaikaweleho again.")
+
+
+def _webview2_missing_box():
+    win32.message_box(_(WEBVIEW2_MISSING, url=win32.WEBVIEW2_DOWNLOAD_URL), TITLE,
+                      win32.MB_ICONERROR)
 
 
 def _say(msg: str):
@@ -59,7 +66,7 @@ def _system_dark() -> bool:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
-            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            value, _kind = winreg.QueryValueEx(key, "AppsUseLightTheme")
     except OSError:
         return False
     return value == 0
@@ -81,7 +88,7 @@ def title_for(clock: dict | None, now: datetime) -> str:
     if state == tray.IDLE:
         return TITLE
     if state == tray.PAUSED:
-        return f"Paused · {TITLE}"
+        return _("Paused · {what}", what=TITLE)
     return f"{tray.h_mm(tray.worked_seconds(clock, now))} · {TITLE}"
 
 
@@ -112,6 +119,22 @@ WEB_MIME_TYPES = {
     ".woff2": "font/woff2",
     ".woff": "font/woff",
 }
+
+
+def page_url(url: str, language: str) -> str:
+    """The page's address with the app's language, which it reads once at load
+    (frontend/src/lib/i18n). English is the plain address."""
+    if language == "en":
+        return url
+    return f"{url}{'&' if '?' in url else '?'}lang={language}"
+
+
+def ui_language() -> str:
+    """ui_prefs.language, English while data.json can't be read."""
+    try:
+        return storage.get_ui_prefs()["language"]
+    except (OSError, ValueError):
+        return "en"
 
 
 def register_web_mime_types() -> None:
@@ -298,8 +321,8 @@ class _Shell:
         self.on_visibility()
         if not self._told_where:
             self._told_where = True
-            self.notify("Still open in the tray",
-                        "Click the icon to bring the window back. Quit is in its menu.")
+            self.notify(_("Still open in the tray"),
+                        _("Click the icon to bring the window back. Quit is in its menu."))
 
     def _system_close(self) -> bool:
         """Windows shutdown/logoff, Restart Manager or Task Manager: never
@@ -450,9 +473,14 @@ class _Shell:
 
     def prefs_changed(self, ui_prefs: dict):
         self._prefs = dict(ui_prefs)
+        # the page changes its own by loading again (switchLanguage.ts)
+        before = i18n.language()
+        i18n.set_language(ui_prefs.get("language", "en"))
         if self._smoke or self._quitting or self.window is None:
             return
         self._on_gui(self._sync_tray)
+        if i18n.language() != before:
+            self._spawn(self.tick)   # "Paused" in the window title
         if not self._prefs.get("tray_icon") and self._is_hidden():
             self._spawn(self.open_window)   # or nothing could bring it back
 
@@ -661,11 +689,12 @@ def run(dev_url: str | None = None, smoke: bool = False, start_hidden: bool = Fa
     """*start_hidden* is --tray: only the tray icon shows at first."""
     import webview
 
+    i18n.set_language("en" if smoke else ui_language())
     if win32.IS_WINDOWS and win32.webview2_version() is None:
         if smoke:
             _say("smoke-test: WebView2 Runtime not found")
         else:
-            win32.message_box(WEBVIEW2_MISSING, TITLE, win32.MB_ICONERROR)
+            _webview2_missing_box()
         return 2
 
     if dev_url:
@@ -673,7 +702,7 @@ def run(dev_url: str | None = None, smoke: bool = False, start_hidden: bool = Fa
     else:
         url = frontend_index()
         if not os.path.isfile(url):
-            msg = f"The app's user interface is missing:\n{url}"
+            msg = _("The app's user interface is missing:\n{url}", url=url)
             if not getattr(sys, "frozen", False):
                 msg += "\n\nBuild it first: cd frontend && npm ci && npm run build"
             if smoke:
@@ -696,7 +725,7 @@ def run(dev_url: str | None = None, smoke: bool = False, start_hidden: bool = Fa
     updater.before_exit = shell.before_exit
 
     window = webview.create_window(
-        TITLE, url, js_api=api,
+        TITLE, page_url(url, i18n.language()), js_api=api,
         width=win32.DEFAULT_SIZE[0], height=win32.DEFAULT_SIZE[1],
         min_size=win32.MIN_SIZE, hidden=True,
         background_color=BG_DARK if dark else BG_LIGHT,
@@ -763,7 +792,7 @@ def run(dev_url: str | None = None, smoke: bool = False, start_hidden: bool = Fa
         if smoke:
             _say(traceback.format_exc())
         else:
-            win32.message_box(WEBVIEW2_MISSING, TITLE, win32.MB_ICONERROR)
+            _webview2_missing_box()
         return 2
     finally:
         bus.close()
@@ -772,6 +801,6 @@ def run(dev_url: str | None = None, smoke: bool = False, start_hidden: bool = Fa
         if smoke:
             _say("smoke-test: WebView2 could not be loaded")
         else:
-            win32.message_box(WEBVIEW2_MISSING, TITLE, win32.MB_ICONERROR)
+            _webview2_missing_box()
         return 2
     return outcome["code"]

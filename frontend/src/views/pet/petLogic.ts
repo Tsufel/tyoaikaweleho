@@ -4,6 +4,7 @@
 // days the user doesn't usually work, time off and public holidays don't drain
 // energy, and the pet only naps.
 
+import { t } from '../../lib/i18n';
 import type { PetKind, PetStats, WorkEntry } from '../../lib/api/types';
 import { holidayName } from '../../lib/holidays';
 import { fromIsoDate, toIsoDate } from '../../lib/time';
@@ -16,10 +17,18 @@ export const PET_NAME_MAX = 24;
 
 /** Shown in labels: "Tähti, flying". */
 export const POSE_LABEL: Record<PetPose, string> = {
-  idle: 'awake',
-  fly: 'flying',
-  drowsy: 'getting sleepy',
-  sleep: 'asleep',
+  idle: t('awake'),
+  fly: t('flying'),
+  drowsy: t('getting sleepy'),
+  sleep: t('asleep'),
+};
+
+/** The rank as shown; the value itself is an id. */
+export const RANK_LABEL: Record<PetRank, string> = {
+  Apprentice: t('Apprentice'),
+  Adept: t('Adept'),
+  Wizard: t('Wizard##rank'),
+  Archmage: t('Archmage'),
 };
 
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);

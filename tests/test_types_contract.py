@@ -61,6 +61,7 @@ def test_ui_prefs_match(ctrl):
     _assert_shape("UiPrefs", storage.UI_PREF_DEFAULTS)
     assert set(storage.PETS) == _ts_union("PetKind")
     assert set(storage.PET_SKINS) == _ts_union("PetSkinId")
+    assert set(storage.LANGUAGES) == _ts_union("Language")
 
 
 def test_settings_match(ctrl):

@@ -4,6 +4,7 @@
   import { Tween } from 'svelte/motion';
   import { cubicOut } from 'svelte/easing';
   import type { Granularity, StatsBucket } from '../lib/api/types';
+  import { t, tn } from '../lib/i18n';
   import { reduced } from '../lib/motion';
   import { formatDuration, formatMoney } from '../lib/time';
   import { layoutPoint } from '../lib/zoom';
@@ -48,7 +49,7 @@
       .paddingOuter(0.12),
   );
   const axis = $derived(axisLabels(buckets, granularity, x.step()));
-  const flatTarget = $derived(targets.length > 0 && targets.every((t) => t === targets[0]) ? targets[0] : null);
+  const flatTarget = $derived(targets.length > 0 && targets.every((h) => h === targets[0]) ? targets[0] : null);
 
   // Grow from the previous values with a left-to-right stagger.
   let from: number[] = [];
@@ -119,7 +120,12 @@
   const actTarget = $derived(active !== null ? (targets[active] ?? 0) : 0);
   const announce = $derived(
     act
-      ? `${act.label}: ${formatDuration(act.minutes)}, ${formatMoney(act.earnings)}, ${act.shifts} ${act.shifts === 1 ? 'shift' : 'shifts'}${actTarget > 0 ? `, target ${axisHours(actTarget)}` : ''}`
+      ? [
+          `${act.label}: ${formatDuration(act.minutes)}`,
+          formatMoney(act.earnings),
+          tn(act.shifts, '1 shift', '{n} shifts'),
+          ...(actTarget > 0 ? [t('target {hours}', { hours: axisHours(actTarget) })] : []),
+        ].join(', ')
       : '',
   );
 </script>
@@ -130,8 +136,13 @@
     class="focus-box"
     role="group"
     tabindex="0"
-    aria-label="{label}. Use the arrow keys to read each bar{onopen ? ', Enter to open the shifts' : ''}."
-    aria-roledescription="bar chart"
+    aria-label={t(
+      onopen
+        ? '{label}. Use the arrow keys to read each bar, Enter to open the shifts.'
+        : '{label}. Use the arrow keys to read each bar.',
+      { label },
+    )}
+    aria-roledescription={t('bar chart')}
     class:clickable={!!onopen && act}
     {onkeydown}
     onpointermove={pick}
@@ -161,9 +172,9 @@
           </linearGradient>
         </defs>
         <g transform="translate({M.left},{M.top})">
-          {#each scale.ticks as t (t)}
-            <line class="grid" x1="0" x2={plotW} y1={scale.y(t)} y2={scale.y(t)} />
-            <text class="axis" x="-10" y={scale.y(t)} dy="0.32em" text-anchor="end">{axisHours(t)}</text>
+          {#each scale.ticks as v (v)}
+            <line class="grid" x1="0" x2={plotW} y1={scale.y(v)} y2={scale.y(v)} />
+            <text class="axis" x="-10" y={scale.y(v)} dy="0.32em" text-anchor="end">{axisHours(v)}</text>
           {/each}
 
           {#each bars as b (b.i)}
@@ -189,7 +200,7 @@
 
           {#if flatTarget !== null && flatTarget > 0}
             <line class="target" x1="0" x2={plotW} y1={scale.y(flatTarget)} y2={scale.y(flatTarget)} />
-            <text class="target-label" x={plotW} y={scale.y(flatTarget) - 6} text-anchor="end">Target {axisHours(flatTarget)}</text>
+            <text class="target-label" x={plotW} y={scale.y(flatTarget) - 6} text-anchor="end">{t('Target {hours}', { hours: axisHours(flatTarget) })}</text>
           {/if}
 
           <line class="baseline" x1="0" x2={plotW} y1={plotH} y2={plotH} />
@@ -211,12 +222,12 @@
       {#if act && active !== null}
         <ChartTooltip x={M.left + (x(active) ?? 0) + x.bandwidth() / 2} y={M.top + (bars[active]?.y ?? plotH)} {width}>
           <div class="t-title">{act.label}</div>
-          <div class="t-row">Hours <b>{formatDuration(act.minutes)}</b></div>
-          <div class="t-row">Earnings <b>{formatMoney(act.earnings)}</b></div>
-          <div class="t-row">Shifts <b>{act.shifts}</b></div>
+          <div class="t-row">{t('Hours')} <b>{formatDuration(act.minutes)}</b></div>
+          <div class="t-row">{t('Earnings')} <b>{formatMoney(act.earnings)}</b></div>
+          <div class="t-row">{t('Shifts')} <b>{act.shifts}</b></div>
           {#if actTarget > 0}
             <div class="t-row">
-              Target <b>{axisHours(actTarget)}{act.minutes / 60 >= actTarget ? ' ✓' : ''}</b>
+              {t('Target')} <b>{axisHours(actTarget)}{act.minutes / 60 >= actTarget ? ' ✓' : ''}</b>
             </div>
           {/if}
         </ChartTooltip>

@@ -10,6 +10,8 @@
   import { registerCommand, runCommand, SHORTCUT_LABELS } from './lib/shortcuts';
   import { animationsActive, bootstrap, lulz, modalOpen, motion, navigate, route, section, type Section } from './lib/stores/app';
   import { goToCurrentMonth, refreshMonth, setViewMonth, shiftMonth, viewMonth } from './lib/stores/entries';
+  import { t, upperFirst } from './lib/i18n';
+  import { takeAfterSwitch } from './lib/i18n/switchLanguage';
   import { applyRecoveryResult, notifyDataRecovery, pendingRecovery } from './lib/stores/recovery';
   import { glassMode, startGlass } from './lib/stores/glass';
   import LiquidFilters from './lib/glass/LiquidFilters.svelte';
@@ -19,7 +21,7 @@
   import { runUndo, toast } from './lib/stores/toasts';
   import { importOrReload } from './lib/lazyView';
   import { startTheme } from './lib/theme/theme';
-  import { MONTHS, monthLabel } from './lib/time';
+  import { monthLabel } from './lib/time';
   import { applyZoom, cleanZoom, stepZoom, ZOOM_DEFAULT } from './lib/zoom';
   import { startFocusRefresh } from './lib/focusRefresh';
   import { tooltip } from './lib/ui/actions';
@@ -51,7 +53,9 @@
   type Phase = 'loading' | 'error' | 'ready';
   let phase = $state<Phase>('loading');
   let loadError = $state('');
-  let introDone = $state(false);
+  /** Set when this page opened to change the language: no intro, back to where it was. */
+  const afterSwitch = takeAfterSwitch();
+  let introDone = $state(afterSwitch !== null);
   /** The window is shown: start the intro timeline. */
   let introPlay = $state(false);
   let segReset = $state(0);
@@ -90,7 +94,7 @@
 
   /** The Konami code: a little show, nothing saved. */
   function wizardSecret() {
-    toast('🧙 The wizard approves of your hours.', { tone: 'success', ms: 5000 });
+    toast(t('🧙 The wizard approves of your hours.'), { tone: 'success', ms: 5000 });
     if ($lulz && $motion !== 'reduced') emitFx({ kind: 'blast', minutes: null });
     if ($settings.ui_prefs.pet !== 'off') rollBazooka(0);
   }
@@ -98,7 +102,7 @@
   const zoom = $derived(cleanZoom($settings.ui_prefs.zoom));
 
   function setZoom(z: number) {
-    zoomMsg = `Zoom ${z} %`;
+    zoomMsg = t('Zoom {n} %', { n: z });
     clearTimeout(zoomMsgTimer);
     zoomMsgTimer = setTimeout(() => (zoomMsg = ''), 1500);
     if (z !== zoom) void saveUiPrefs({ zoom: z });
@@ -133,9 +137,9 @@
   });
 
   const sections: { value: Section; label: string; icon: 'timer' | 'list' | 'chart' }[] = [
-    { value: 'timer', label: 'Timer', icon: 'timer' },
-    { value: 'shifts', label: 'Shifts', icon: 'list' },
-    { value: 'stats', label: 'Stats', icon: 'chart' },
+    { value: 'timer', label: t('Timer'), icon: 'timer' },
+    { value: 'shifts', label: t('Shifts'), icon: 'list' },
+    { value: 'stats', label: t('Stats'), icon: 'chart' },
   ];
 
   async function pickSection(v: Section) {
@@ -159,7 +163,7 @@
     phase = 'loading';
     const r = await api.bootstrap();
     if (!r.ok) {
-      loadError = r.message ?? (r.status === 'error' ? r.error.message : 'Could not load data.');
+      loadError = r.message ?? (r.status === 'error' ? r.error.message : t('Could not load data.'));
       phase = 'error';
       return;
     }
@@ -174,6 +178,8 @@
     // §6.3: offered after the changelog; START stays blocked until resolved.
     pendingRecovery.set(b.recovery);
     notifyDataRecovery(b.data_recovery);
+    if (afterSwitch?.settings) await navigate('settings');
+    if (afterSwitch?.say) toast(afterSwitch.say, { tone: 'success', ms: 8000 });
     phase = 'ready';
   }
 
@@ -184,7 +190,7 @@
   const focusLost = () => !document.activeElement || document.activeElement === document.body;
 
   // Route change: say where we are, and catch focus the old page took with it.
-  const ROUTE_NAMES = { main: 'Timer and shifts', stats: 'Stats', settings: 'Settings' } as const;
+  const ROUTE_NAMES = { main: t('Timer and shifts'), stats: t('Stats'), settings: t('Settings') } as const;
   let lastRoute = $route;
   $effect(() => {
     const r = $route;
@@ -275,15 +281,15 @@
     <div class="center">
       {#if $route !== 'settings'}
         {#key segReset}
-          <Segmented value={segValue} options={sections} label="View" onchange={pickSection} />
+          <Segmented value={segValue} options={sections} label={t('View##noun')} onchange={pickSection} />
         {/key}
       {/if}
     </div>
 
     <div class="right">
       {#if $route === 'main'}
-        <div class="month-nav" role="group" aria-label="Month">
-          <button type="button" class="nav lg-gel" aria-label="Previous month" use:tooltip={{ text: 'Previous month', kbd: SHORTCUT_LABELS['month.prev'] }} onclick={() => shiftMonth(-1)}>
+        <div class="month-nav" role="group" aria-label={t('Month')}>
+          <button type="button" class="nav lg-gel" aria-label={t('Previous month')} use:tooltip={{ text: t('Previous month'), kbd: SHORTCUT_LABELS['month.prev'] }} onclick={() => shiftMonth(-1)}>
             <Icon name="chevron-left" size={16} />
           </button>
           <button
@@ -294,9 +300,9 @@
             aria-expanded={monthOpen}
             onclick={() => (monthOpen = !monthOpen)}
           >
-            {monthLabel($viewMonth.year, $viewMonth.month)}
+            {upperFirst(monthLabel($viewMonth.year, $viewMonth.month))}
           </button>
-          <button type="button" class="nav lg-gel" aria-label="Next month" use:tooltip={{ text: 'Next month', kbd: SHORTCUT_LABELS['month.next'] }} onclick={() => shiftMonth(1)}>
+          <button type="button" class="nav lg-gel" aria-label={t('Next month')} use:tooltip={{ text: t('Next month'), kbd: SHORTCUT_LABELS['month.next'] }} onclick={() => shiftMonth(1)}>
             <Icon name="chevron-right" size={16} />
           </button>
         </div>
@@ -305,16 +311,16 @@
         variant="ghost"
         square
         icon="keyboard"
-        label="Keyboard shortcuts"
-        tooltip={{ text: 'Keyboard shortcuts', kbd: SHORTCUT_LABELS['help.shortcuts'] }}
+        label={t('Keyboard shortcuts')}
+        tooltip={{ text: t('Keyboard shortcuts'), kbd: SHORTCUT_LABELS['help.shortcuts'] }}
         onclick={() => (shortcutsOpen = true)}
       />
       <Button
         variant={$route === 'settings' ? 'primary' : 'ghost'}
         square
         icon="settings"
-        label="Settings"
-        tooltip={{ text: 'Settings', kbd: SHORTCUT_LABELS['settings.open'] }}
+        label={t('Settings')}
+        tooltip={{ text: t('Settings'), kbd: SHORTCUT_LABELS['settings.open'] }}
         aria-pressed={$route === 'settings'}
         onclick={() => {
           // settings.back asks about unsaved changes before leaving
@@ -327,12 +333,12 @@
 
   <main class="content" tabindex="-1" bind:this={contentEl}>
     {#if phase === 'loading'}
-      <div class="center-state" in:fade><Spinner size={28} label="Loading" /></div>
+      <div class="center-state" in:fade><Spinner size={28} label={t('Loading')} /></div>
     {:else if phase === 'error'}
       <div class="center-state glass" role="alert" in:fade>
         <Icon name="error" size={28} />
         <p>{loadError}</p>
-        <Button variant="primary" icon="refresh" onclick={load}>Try again</Button>
+        <Button variant="primary" icon="refresh" onclick={load}>{t('Try again')}</Button>
       </div>
     {:else if $route === 'settings'}
       <div class="page" in:fly={{ y: 10 }}><SettingsView /></div>
@@ -340,14 +346,14 @@
       <div class="page" in:fly={{ y: 10 }}>
         {#key statsTry}
           {#await loadStats()}
-            <div class="center-state"><Spinner size={28} label="Loading stats" /></div>
+            <div class="center-state"><Spinner size={28} label={t('Loading stats')} /></div>
           {:then m}
             <m.default />
           {:catch err}
             <div class="center-state glass" role="alert">
               <Icon name="error" size={28} />
-              <p>Could not load Stats. {chunkFailed('Stats', err)}</p>
-              <Button variant="primary" icon="refresh" onclick={() => statsTry++}>Try again</Button>
+              <p>{t('Could not load Stats.')} {chunkFailed('Stats', err)}</p>
+              <Button variant="primary" icon="refresh" onclick={() => statsTry++}>{t('Try again')}</Button>
             </div>
           {/await}
         {/key}
@@ -365,7 +371,7 @@
 </div>
 
 {#if monthOpen}
-  <Popover anchor={monthBtn} onclose={() => (monthOpen = false)} label="Choose month" placement="bottom-end">
+  <Popover anchor={monthBtn} onclose={() => (monthOpen = false)} label={t('Choose month')} placement="bottom-end">
     <MonthGrid
       year={$viewMonth.year}
       month={$viewMonth.month}
@@ -406,7 +412,7 @@
   <Intro version={$bootstrap?.version ?? ''} play={introPlay} ondone={() => (introDone = true)} />
 {/if}
 
-<span class="sr-only" aria-live="polite">{$route === 'main' ? `${MONTHS[$viewMonth.month - 1]} ${$viewMonth.year}` : ''}</span>
+<span class="sr-only" aria-live="polite">{$route === 'main' ? upperFirst(monthLabel($viewMonth.year, $viewMonth.month)) : ''}</span>
 <span class="sr-only" aria-live="polite">{routeMsg}</span>
 
 {#if shortcutsOpen}

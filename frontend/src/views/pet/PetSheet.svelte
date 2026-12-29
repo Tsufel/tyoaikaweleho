@@ -3,6 +3,8 @@
   // (petSkins.ts), which unlock by level. Opened from the Timer companion
   // (openPetSheet); naming and switching live in Settings.
   import { onMount } from 'svelte';
+  import { t } from '../../lib/i18n';
+  import Rich from '../../lib/i18n/Rich.svelte';
   import { refreshPetStats, watchPetStats } from '../../lib/stores/pet';
   import Button from '../../lib/ui/Button.svelte';
   import Modal from '../../lib/ui/Modal.svelte';
@@ -10,7 +12,7 @@
   import { motion, navigate } from '../../lib/stores/app';
   import { saveUiPrefs, settings } from '../../lib/stores/settings';
   import { tooltip } from '../../lib/ui/actions';
-  import type { PetPose } from './petLogic';
+  import { RANK_LABEL } from './petLogic';
   import { PET_SKINS, isUnlocked, previewPose, skinMoments, type SkinInfo } from './petSkins';
   import { SPRITE_SIZE, fmtHours, petView } from './petState';
   import PetSprite from './PetSprite.svelte';
@@ -25,21 +27,12 @@
 
   const v = $derived($petView);
 
-  const MOOD: Record<PetPose, string> = {
-    idle: 'is awake and ready for the next shift.',
-    fly: 'is flying along with your shift.',
-    drowsy: "is getting sleepy: today's target is almost done.",
-    sleep: 'is asleep. Starting a shift wakes it up.',
-  };
-  // Drowsy starts at TIRED_AT (75%) of the target, so only overtime is "past" it.
-  const mood = $derived(v.pose === 'drowsy' && v.overtime ? "is getting sleepy: you're past today's target." : MOOD[v.pose]);
-
   /** What a look's card says under its name. */
   function lookNote(s: SkinInfo, level: number): string {
-    if (!isUnlocked(s, level)) return `Level ${s.level}`;
-    if (s.id === 'classic') return 'The original';
+    if (!isUnlocked(s, level)) return t('Level {n}', { n: s.level });
+    if (s.id === 'classic') return t('The original');
     const when = skinMoments(v.kind, s.id);
-    return when ? `When ${when}` : '';
+    return when ? t('When {moments}', { moments: when }) : '';
   }
 
   // Compared with the stored choice, not the look drawn: a chosen look whose
@@ -65,49 +58,64 @@
     <div class="stage">
       <PetSprite kind={v.kind} pose={v.pose} skin={v.skin} bazooka={v.bazooka} animate={$motion === 'full'} scale={2} />
     </div>
-    <p class="mood"><strong>{v.name}</strong> {mood}</p>
+    <!-- drowsy starts at TIRED_AT (75%) of the target, so only overtime is "past" it -->
+    <p class="mood">
+      <Rich
+        text={v.pose === 'idle'
+          ? t('{name} is awake and ready for the next shift.')
+          : v.pose === 'fly'
+            ? t('{name} is flying along with your shift.')
+            : v.pose === 'sleep'
+              ? t('{name} is asleep. Starting a shift wakes it up.')
+              : v.overtime
+                ? t("{name} is getting sleepy: you're past today's target.")
+                : t("{name} is getting sleepy: today's target is almost done.")}
+      >
+        {#snippet name()}<strong>{v.name}</strong>{/snippet}
+      </Rich>
+    </p>
   </div>
 
   {#if v.level && v.energy}
     <div class="meters">
       <div class="meter">
         <div class="row">
-          <span class="title">Level {v.level.level} · {v.level.rank}</span>
-          <span class="num">{fmtHours(v.level.hours)} h logged</span>
+          <span class="title">{t('Level {n} · {rank}', { n: v.level.level, rank: RANK_LABEL[v.level.rank] })}</span>
+          <span class="num">{t('{hours} h logged', { hours: fmtHours(v.level.hours) })}</span>
         </div>
         <span
           class="bar xp"
           role="progressbar"
-          aria-label="Progress to level {v.level.level + 1}"
+          aria-label={t('Progress to level {n}', { n: v.level.level + 1 })}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(v.level.progress * 100)}
         ><span style="width: {v.level.progress * 100}%"></span></span>
-        <span class="note">{fmtHours(Math.max(0, v.level.next - v.level.hours))} h to level {v.level.level + 1}</span>
+        <span class="note">{t('{hours} h to level {n}', { hours: fmtHours(Math.max(0, v.level.next - v.level.hours)), n: v.level.level + 1 })}</span>
       </div>
       <div class="meter">
         <div class="row">
-          <span class="title">Energy</span>
-          <span class="num">{v.energy.pct}%</span>
+          <span class="title">{t('Energy')}</span>
+          <span class="num">{t('{n}%', { n: v.energy.pct })}</span>
         </div>
         <span
           class="bar energy"
           role="progressbar"
-          aria-label="Energy"
+          aria-label={t('Energy')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={v.energy.pct}
         ><span style="width: {v.energy.pct}%"></span></span>
-        <span class="note">{#if v.energy.goal}{fmtHours(v.energy.hours)} h of {fmtHours(v.energy.goal)} h in the last 7 days.{:else}A week off.{/if} Days off never drain it.</span>
+        <span class="note">{#if v.energy.goal}{t('{hours} h of {goal} h in the last 7 days.', { hours: fmtHours(v.energy.hours), goal: fmtHours(v.energy.goal) })}{:else}{t('A week off.')}{/if} {t('Days off never drain it.')}</span>
         {#if v.streak >= 2}
-          <span class="streak">🔥 {v.streak} workdays at target in a row</span>
+          <span class="streak">{t('🔥 {n} workdays at target in a row', { n: v.streak })}</span>
         {/if}
       </div>
     </div>
 
     {@const lvl = v.level.level}
     <section class="looks" aria-labelledby="pet-looks-title">
-      <h3 id="pet-looks-title">Looks</h3>
+      <h3 id="pet-looks-title">{t('Looks')}</h3>
       <div class="grid" aria-busy={saving}>
         {#each PET_SKINS as s (s.id)}
           {@const open = isUnlocked(s, lvl)}
@@ -117,7 +125,7 @@
             class:locked={!open}
             aria-pressed={s.id === v.skin}
             aria-disabled={!open}
-            use:tooltip={open ? s.blurb[v.kind] : `Reach level ${s.level} to unlock: ${s.blurb[v.kind]}`}
+            use:tooltip={open ? s.blurb[v.kind] : t('Reach level {n} to unlock: {look}', { n: s.level, look: s.blurb[v.kind] })}
             onclick={() => wear(s)}
           >
             <span class="preview">
@@ -131,20 +139,20 @@
               />
             </span>
             <span class="name">{s.label}</span>
-            <span class="sub">{#if !open}<span class="sr-only">{'Unlocks at '}</span>{/if}{lookNote(s, lvl)}</span>
+            <span class="sub">{#if !open}<span class="sr-only">{t('Unlocks at')}{' '}</span>{/if}{lookNote(s, lvl)}</span>
           </button>
         {/each}
       </div>
     </section>
   {:else}
-    <div class="center"><Spinner size={22} label="Loading" /></div>
+    <div class="center"><Spinner size={22} label={t('Loading')} /></div>
   {/if}
 
-  <p class="where">New looks unlock as {v.name} levels up. Rename or switch your pet in Settings ▸ Effects ▸ Pet.</p>
+  <p class="where">{t('New looks unlock as {name} levels up. Rename or switch your pet in Settings ▸ Effects ▸ Pet.', { name: v.name })}</p>
 
   {#snippet footer()}
-    <Button onclick={openSettings}>Pet settings</Button>
-    <Button variant="primary" onclick={() => onclose()} data-autofocus>Close</Button>
+    <Button onclick={openSettings}>{t('Pet settings')}</Button>
+    <Button variant="primary" onclick={() => onclose()} data-autofocus>{t('Close')}</Button>
   {/snippet}
 </Modal>
 

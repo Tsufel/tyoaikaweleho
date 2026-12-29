@@ -1,19 +1,42 @@
 // Pure time/date helpers. Mirrors utils.py (and ui/time_picker_popup.nearest_slot)
 // so the frontend validates and previews exactly like Python; Python stays
 // authoritative on save.
+//
+// What is shown follows the app's language (i18n.py does the same for
+// Python's texts); what is typed or sent is read and written the same in both.
+
+import { finnish, t } from './i18n';
 
 export const LONG_SHIFT_MINUTES = 14 * 60;
 export const MIN_SHIFT_SECONDS = 60;
 const CONFIRM_AHEAD_MS = 6 * 3600 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 
-export const WEEKDAYS_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-export const WEEKDAYS_MIN = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-export const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-export const MONTHS_SHORT = MONTHS.map((m) => m.slice(0, 3));
+// Monday first. The Finnish ones are in lower case: upperFirst() (i18n) for a
+// name that stands alone or begins a line.
+/** 'Monday', 'maanantai' */
+export const WEEKDAYS = finnish
+  ? ['maanantai', 'tiistai', 'keskiviikko', 'torstai', 'perjantai', 'lauantai', 'sunnuntai']
+  : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+/** 'Mon', 'ma' */
+export const WEEKDAYS_SHORT = WEEKDAYS.map((d) => d.slice(0, finnish ? 2 : 3));
+/** 'Mo', 'ma' */
+export const WEEKDAYS_MIN = WEEKDAYS.map((d) => d.slice(0, 2));
+/** 'January', 'tammikuu' */
+export const MONTHS = finnish
+  ? [
+      'tammikuu', 'helmikuu', 'maaliskuu', 'huhtikuu', 'toukokuu', 'kesäkuu',
+      'heinäkuu', 'elokuu', 'syyskuu', 'lokakuu', 'marraskuu', 'joulukuu',
+    ]
+  : [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+/** 'Jan', 'tammi' */
+export const MONTHS_SHORT = MONTHS.map((m) => (finnish ? m.slice(0, -3) : m.slice(0, 3)));
+
+/** Between a number and its unit in Finnish: they stay on one line. */
+const NBSP = '\u00a0';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -152,11 +175,22 @@ export function addHours(t: string, hours: number): string {
   return `${pad2((((h + hours) % 24) + 24) % 24)}:${pad2(m)}`;
 }
 
-/** 480 → '8h 00m'. */
+/** 480 → '8h 00m', '8 h 00 min'. */
 export function formatDuration(minutes: number): string {
   const m = Math.max(0, Math.floor(minutes));
-  return `${Math.floor(m / 60)}h ${pad2(m % 60)}m`;
+  const h = Math.floor(m / 60);
+  return finnish ? `${h}${NBSP}h ${pad2(m % 60)}${NBSP}min` : `${h}h ${pad2(m % 60)}m`;
 }
+
+/** 75 → '1h 15m', '1 h 15 min'; 25 → '25m', '25 min'. */
+export function formatSpan(minutes: number): string {
+  const m = Math.max(0, Math.floor(minutes));
+  if (m >= 60) return formatDuration(m);
+  return finnish ? `${m}${NBSP}min` : `${m}m`;
+}
+
+/** 7.5 → '7.5h', '7,5 h'. */
+export const formatHours = (hours: number) => `${formatNumber(hours)}${finnish ? NBSP : ''}h`;
 
 /** 480 → '8:00' (table totals). */
 export function formatHM(minutes: number): string {
@@ -170,7 +204,26 @@ export function formatClock(seconds: number): string {
   return `${pad2(Math.floor(s / 3600))}:${pad2(Math.floor(s / 60) % 60)}:${pad2(s % 60)}`;
 }
 
-export const formatMoney = (x: number) => `€${(Number.isFinite(x) ? x : 0).toFixed(2)}`;
+/** 1234.5 → '1234.5', '1 234,5'. `decimals` fixes how many are shown. */
+export function formatNumber(x: number, decimals?: number): string {
+  const s = decimals === undefined ? String(x) : x.toFixed(decimals);
+  if (!finnish) return s;
+  const [int, dec] = s.replace('-', '−').split('.');
+  const grouped = int.replace(/\B(?=(\d{3})+$)/g, NBSP);
+  return dec === undefined ? grouped : `${grouped},${dec}`;
+}
+
+/** 20 → '€20.00', '20,00 €'. */
+export function formatMoney(x: number): string {
+  const s = formatNumber(Number.isFinite(x) ? x : 0, 2);
+  return finnish ? `${s}${NBSP}€` : `€${s}`;
+}
+
+/** 20 → '€20.00/h', '20,00 €/h'. */
+export const formatRate = (x: number) => `${formatMoney(x)}/h`;
+
+/** 42 → '42%', '42 %'. */
+export const formatPercent = (x: number) => `${formatNumber(x)}${finnish ? NBSP : ''}%`;
 
 // ── Time picker slots ───────────────────────────────────────────
 
@@ -231,13 +284,20 @@ export function weekKey(d: Date): string {
   return `${y}-W${pad2(w)}`;
 }
 
-/** Python strftime subset: %a %A %d %b %B %Y %m %H %M %S %%. */
+/** Finnish writes a date in numbers: '5 Jan 2026' is '5.1.2026'. */
+const finnishDates = (d: Date, fmt: string) =>
+  fmt
+    .replace(/%d %[bB] %Y/g, `${d.getDate()}.${d.getMonth() + 1}.%Y`)
+    .replace(/%d %[bB]/g, `${d.getDate()}.${d.getMonth() + 1}.`);
+
+/** Python strftime subset: %a %A %d %b %B %Y %m %H %M %S %%.
+ *  '%a %d %b %Y' → 'Mon 05 Jan 2026', 'ma 5.1.2026'. */
 export function strftime(d: Date, fmt: string): string {
   const wd = (d.getDay() + 6) % 7;
-  return fmt.replace(/%([aAdbBYmHMS%])/g, (_, c: string) => {
+  return (finnish ? finnishDates(d, fmt) : fmt).replace(/%([aAdbBYmHMS%])/g, (_, c: string) => {
     switch (c) {
       case 'a': return WEEKDAYS_SHORT[wd];
-      case 'A': return ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][wd];
+      case 'A': return WEEKDAYS[wd];
       case 'd': return pad2(d.getDate());
       case 'b': return MONTHS_SHORT[d.getMonth()];
       case 'B': return MONTHS[d.getMonth()];
@@ -251,7 +311,20 @@ export function strftime(d: Date, fmt: string): string {
   });
 }
 
+/** 'January 2026', 'tammikuu 2026' */
 export const monthLabel = (year: number, month: number) => `${MONTHS[month - 1]} ${year}`;
+
+/** The same after "in": 'January 2026', 'tammikuussa 2026' */
+export const monthLabelIn = (year: number, month: number) => `${MONTHS[month - 1]}${finnish ? 'ssa' : ''} ${year}`;
+
+/** After "on": 'Monday', 'maanantaina' */
+export const weekdayOn = (d: Date) => `${WEEKDAYS[(d.getDay() + 6) % 7]}${finnish ? 'na' : ''}`;
+
+/** '5 Jan' or '5 Jan 2026', '5.1.' or '5.1.2026' */
+export function dayMonth(d: Date, year = false): string {
+  if (finnish) return `${d.getDate()}.${d.getMonth() + 1}.${year ? d.getFullYear() : ''}`;
+  return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}${year ? ` ${d.getFullYear()}` : ''}`;
+}
 
 /** Shift a {year, month} by delta months. */
 export function addMonths(year: number, month: number, delta: number): { year: number; month: number } {
@@ -259,11 +332,11 @@ export function addMonths(year: number, month: number, delta: number): { year: n
   return { year: Math.floor(index / 12), month: (((index % 12) + 12) % 12) + 1 };
 }
 
-/** 'on Tue 23 Sep, 09:00–17:00' (main_window._describe). */
+/** 'on Tue 23 Sep, 09:00–17:00', 'ti 23.9., 09:00–17:00' (main_window._describe). */
 export function describeEntry(e: { date: string; time_in: string; time_out: string }): string {
   const d = fromIsoDate(e.date);
   const day = d ? strftime(d, '%a %d %b') : e.date;
-  return `on ${day}, ${e.time_in}–${e.time_out}`;
+  return `${finnish ? '' : 'on '}${day}, ${e.time_in}–${e.time_out}`;
 }
 
 /** Default date for a new entry: today when viewing the current month, else the 1st. */
@@ -281,13 +354,15 @@ export function durationNote(
   const tIn = parseTimeInput(timeIn);
   const outRaw = timeOut.trim();
   const tOut = outRaw ? parseTimeInput(outRaw) : '';
-  if (tIn === null || tOut === null) return { text: 'Duration: —', tone: 'muted' };
-  if (tOut === '') return { text: 'No time out yet — the shift counts as 0h', tone: 'muted' };
+  if (tIn === null || tOut === null) return { text: t('Duration: —'), tone: 'muted' };
+  if (tOut === '') return { text: t('No time out yet — the shift counts as 0h'), tone: 'muted' };
   const minutes = entryMinutes(tIn, tOut);
-  let text = `Duration: ${formatDuration(minutes)}`;
-  if (isOvernight(tIn, tOut)) text += '  (+1 day)';
-  if (breakMinutes > 0 && breakMinutes < minutes) text += ` · ${formatDuration(minutes - breakMinutes)} paid`;
-  if (isLongShift(minutes)) return { text: text + '  — unusually long', tone: 'warning' };
+  let text = t('Duration: {time}', { time: formatDuration(minutes) });
+  if (isOvernight(tIn, tOut)) text += `  (${t('+1 day')})`;
+  if (breakMinutes > 0 && breakMinutes < minutes) {
+    text += ` · ${t('{time} paid', { time: formatDuration(minutes - breakMinutes) })}`;
+  }
+  if (isLongShift(minutes)) return { text: `${text}  — ${t('unusually long')}`, tone: 'warning' };
   return { text, tone: 'muted' };
 }
 

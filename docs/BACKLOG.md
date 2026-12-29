@@ -12,7 +12,7 @@ doc in `docs/` once they are planned.
 | **2.2 Accurate pay** — pay-rate history with effective dates; unpaid breaks with an optional auto rule; a note per shift | built, not released | L | 2.1.4 | [V2_ACCURATE_PAY_PLAN.md](V2_ACCURATE_PAY_PLAN.md) |
 | **2.3 Timesheet day** — names on the EAS sheet; shift manager (rename, hide, reorder); date-range and CSV export; restore from backup | built, not released | M | 2.2 (soft) | [V2_TIMESHEET_DAY_PLAN.md](V2_TIMESHEET_DAY_PLAN.md) |
 | **2.4 Never forget the timer** — tray icon; "still running after N h?" and "forgot to start?" notifications; opt-in autostart; Pause (feeds the break) | built, not released | M–L | 2.2 | [V2_TIMER_REMINDERS_PLAN.md](V2_TIMER_REMINDERS_PLAN.md) |
-| **2.5 Suomeksi** — Finnish/English switch with a string catalogue and Finnish dates; the EAS sheet stays English | in progress | L | — | [V2_FINNISH_PLAN.md](V2_FINNISH_PLAN.md) |
+| **2.5 Suomeksi** — Finnish/English switch with a string catalogue and Finnish dates; the EAS sheet stays English | built, not released | L | — | [V2_FINNISH_PLAN.md](V2_FINNISH_PLAN.md) |
 | **2.6 Time balance** — daily/weekly target and a running saldo; absences (sick, holiday); Finnish public holidays computed locally; holidays never break streaks or drain the pet | built, not released | L | 2.2 | [V2_TIME_BALANCE_PLAN.md](V2_TIME_BALANCE_PLAN.md) |
 | **2.7 Pay supplements** — evening / Saturday / Sunday supplements by time window; rules differ by collective agreement, so ask the users first | built, not released | L–XL | 2.2 | [V2_PAY_SUPPLEMENTS_PLAN.md](V2_PAY_SUPPLEMENTS_PLAN.md) |
 | Accounts / login — local accounts with encrypted per-user data | planned | L | — | [V2_AUTH_PLAN.md](V2_AUTH_PLAN.md) |

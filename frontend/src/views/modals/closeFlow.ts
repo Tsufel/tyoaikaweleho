@@ -1,6 +1,7 @@
 import { api, runFlow } from '../../lib/api';
 import { onEvent } from '../../lib/api/events';
 import type { TimerState } from '../../lib/api/types';
+import { t } from '../../lib/i18n';
 import { dismissConfirm, reportError } from '../../lib/stores/confirm';
 import { commitEdits } from '../../lib/stores/editGuard';
 import { focusTopModal } from '../../lib/stores/modals';
@@ -21,8 +22,8 @@ export async function handleCloseRequest(): Promise<void> {
   // there is nothing left to ask. The window stays, and Python isn't called
   // again, since with no shift running it would quit whatever the answer.
   let stopped: TimerState | null = null;
-  const off = onEvent('timer:changed', (t) => {
-    if (!t.running && dismissConfirm('close_running')) stopped = t;
+  const off = onEvent('timer:changed', (state) => {
+    if (!state.running && dismissConfirm('close_running')) stopped = state;
   });
   try {
     if (!(await commitEdits())) return;
@@ -33,11 +34,11 @@ export async function handleCloseRequest(): Promise<void> {
     if (r.status !== 'error') return;
     if (r.error.code === 'stale') {
       await refreshTimer();
-      toast('The shift changed in the meantime — the window stays open.', { tone: 'warning', ms: 5000 });
+      toast(t('The shift changed in the meantime — the window stays open.'), { tone: 'warning', ms: 5000 });
       return;
     }
     if (!r.timer) await refreshTimer();
-    await reportError(r, 'Could not save shift');
+    await reportError(r, t('Could not save shift'));
   } finally {
     off();
     busy = false;

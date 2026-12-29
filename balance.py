@@ -11,6 +11,7 @@ the rule says.
 from datetime import date, timedelta
 
 import holidays
+import i18n
 from achievements import countable_shifts
 from utils import net_minutes
 
@@ -102,7 +103,7 @@ def summarize(entries, absences, rule: dict, today: date) -> dict:
         "balance_minutes": balance,
         "week": week,
         "month": {"worked": month["worked"], "target": month["target"]},
-        "months": [{"key": f"{y:04d}-{m:02d}", "label": f"{date(y, m, 1):%B %Y}",
+        "months": [{"key": f"{y:04d}-{m:02d}", "label": i18n.strftime(date(y, m, 1), "%B %Y"),
                     "worked": r["worked"], "target": r["target"], "balance": r["balance"]}
                    for (y, m), r in list(months.items())[-MONTHS_SHOWN:]],
     }

@@ -3,6 +3,8 @@
   // card and the backfill toast (openAchievements).
   import { onMount } from 'svelte';
   import type { Achievement } from '../../lib/api/types';
+  import { t } from '../../lib/i18n';
+  import Rich from '../../lib/i18n/Rich.svelte';
   import { medalImg } from '../../lib/medalImage';
   import { fly, stagger } from '../../lib/motion';
   import {
@@ -24,7 +26,7 @@
 
   const items = $derived($achievements?.items ?? []);
   const total = $derived(items.length);
-  const got = $derived(unlockedCount($achievements));
+  const unlocked = $derived(unlockedCount($achievements));
   const groups = $derived(
     TIERS.map((tier) => ({ tier, list: items.filter((a) => a.tier === tier) })).filter((g) => g.list.length),
   );
@@ -59,35 +61,39 @@
   });
 </script>
 
-<Modal title="Achievements" icon="success" size="lg" onclose={() => onclose()} closeButton class="achievements">
+<Modal title={t('Achievements')} icon="success" size="lg" onclose={() => onclose()} closeButton class="achievements">
   {#if !$achievements && $achievementsError}
     <!-- Stays mounted while retrying (not disabled either) so the focused Retry keeps focus. -->
     <div class="center error" role="alert" bind:this={errorBox}>
       <p>{$achievementsError}</p>
       <Button onclick={retry} aria-busy={$achievementsLoading || undefined}>
-        {$achievementsLoading ? 'Retrying…' : 'Retry'}
+        {t($achievementsLoading ? 'Retrying…' : 'Retry')}
       </Button>
     </div>
   {:else if !$achievements}
-    <div class="center"><Spinner size={24} label="Loading achievements" /></div>
+    <div class="center"><Spinner size={24} label={t('Loading achievements')} /></div>
   {:else}
     <div class="summary" tabindex="-1" bind:this={summary}>
-      <span class="count"><strong>{got}</strong> / {total} unlocked</span>
+      <span class="count">
+        <Rich text={t('{got} / {total} unlocked')} {total}>
+          {#snippet got()}<strong>{unlocked}</strong>{/snippet}
+        </Rich>
+      </span>
       <span
         class="bar"
         role="progressbar"
-        aria-label="Achievements unlocked"
+        aria-label={t('Achievements unlocked')}
         aria-valuemin={0}
         aria-valuemax={total}
-        aria-valuenow={got}
-        aria-valuetext="{got} of {total} unlocked"
-      ><span style="width: {total ? (got / total) * 100 : 0}%"></span></span>
+        aria-valuenow={unlocked}
+        aria-valuetext={t('{got} of {total} unlocked', { got: unlocked, total })}
+      ><span style="width: {total ? (unlocked / total) * 100 : 0}%"></span></span>
     </div>
     {#if next}
       <div class="next tier-{next.tier}">
         <img class="medal" use:medalImg={medalUrl(next)} alt="" draggable="false" />
         <div class="info">
-          <span class="label">Next up</span>
+          <span class="label">{t('Next up')}</span>
           <span><strong>{next.title}</strong>: {progressText(next.progress.cur, next.progress.goal, next.progress.unit)}</span>
           <span class="desc">{next.desc}</span>
         </div>
@@ -111,13 +117,13 @@
               >
                 <img class="medal" use:medalImg={medalUrl(a)} alt="" draggable="false" />
                 <div class="info">
-                  <span class="sr-only">{a.met_on ? 'Unlocked:' : 'Locked:'}</span>
+                  <span class="sr-only">{t(a.met_on ? 'Unlocked:' : 'Locked:')}</span>
                   <span class="title">{secret(a) ? '???' : a.title}</span>
-                  <span class="desc">{secret(a) ? 'Hidden achievement. Keep working to find it.' : a.desc}</span>
+                  <span class="desc">{secret(a) ? t('Hidden achievement. Keep working to find it.') : a.desc}</span>
                   {#if a.met_on}
-                    <span class="date">Unlocked {shortDate(a.met_on)}</span>
+                    <span class="date">{t('Unlocked {date}', { date: shortDate(a.met_on) })}</span>
                   {:else if noRate(a)}
-                    <span class="hint">Set your pay rate in Settings to start counting earnings.</span>
+                    <span class="hint">{t('Set your pay rate in Settings to start counting earnings.')}</span>
                   {:else if !secret(a) && a.progress.goal > 1}
                     <span class="prog">
                       <span class="track" aria-hidden="true"><span style="width: {pct(a)}%"></span></span>
@@ -133,7 +139,7 @@
     </div>
   {/if}
   {#snippet footer()}
-    <Button variant="primary" onclick={() => onclose()} data-autofocus>Close</Button>
+    <Button variant="primary" onclick={() => onclose()} data-autofocus>{t('Close')}</Button>
   {/snippet}
 </Modal>
 

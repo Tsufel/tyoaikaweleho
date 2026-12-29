@@ -1,10 +1,11 @@
 import type { CommandName } from './api/types';
+import { t } from './i18n';
 
 // ── The shortcut list ───────────────────────────────────────────
 // One table for the cheat sheet (? / F1), the Settings page and tooltips.
 
 export interface ShortcutRow {
-  /** Key combos, e.g. ['Enter', 'F2']; 'Click …' rows are not keys. */
+  /** Key combos, e.g. ['Enter', 'F2']; a row without `cmd` holds a mouse hint instead. */
   keys: string[];
   what: string;
   /** The command these keys run (a row without one is a mouse hint). */
@@ -12,61 +13,61 @@ export interface ShortcutRow {
 }
 
 export interface ShortcutGroup {
-  title: 'Timer' | 'Shifts' | 'Navigation' | 'View' | 'Settings';
+  title: string;
   rows: ShortcutRow[];
 }
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
-    title: 'Timer',
+    title: t('Timer'),
     rows: [
-      { keys: ['F5'], what: 'Start / stop the timer', cmd: 'timer.toggle' },
-      { keys: ['F6'], what: 'Pause / resume the timer', cmd: 'timer.pause' },
+      { keys: ['F5'], what: t('Start / stop the timer'), cmd: 'timer.toggle' },
+      { keys: ['F6'], what: t('Pause / resume the timer'), cmd: 'timer.pause' },
     ],
   },
   {
-    title: 'Shifts',
+    title: t('Shifts'),
     rows: [
-      { keys: ['Ctrl+N'], what: 'Add a shift', cmd: 'entry.add' },
-      { keys: ['Enter', 'F2'], what: 'Edit the selected shift', cmd: 'entry.edit' },
-      { keys: ['Delete'], what: 'Delete the selected shift', cmd: 'entry.delete' },
-      { keys: ['Ctrl+D'], what: 'Duplicate the selected shift to the next free day', cmd: 'entry.duplicate' },
-      { keys: ['Ctrl+C'], what: 'Copy the selected shift as text', cmd: 'entry.copy' },
-      { keys: ['Ctrl+F'], what: 'Filter the month', cmd: 'entry.filter' },
-      { keys: ['Ctrl+Z'], what: 'Undo (while the note is shown)', cmd: 'undo' },
-      { keys: ['Click a time'], what: 'Edit Time In / Time Out in place' },
-      { keys: ['Ctrl+E'], what: 'Export to Excel', cmd: 'export' },
-      { keys: ['Ctrl+I'], what: 'Import menu', cmd: 'import.menu' },
+      { keys: ['Ctrl+N'], what: t('Add a shift'), cmd: 'entry.add' },
+      { keys: ['Enter', 'F2'], what: t('Edit the selected shift'), cmd: 'entry.edit' },
+      { keys: ['Delete'], what: t('Delete the selected shift'), cmd: 'entry.delete' },
+      { keys: ['Ctrl+D'], what: t('Duplicate the selected shift to the next free day'), cmd: 'entry.duplicate' },
+      { keys: ['Ctrl+C'], what: t('Copy the selected shift as text'), cmd: 'entry.copy' },
+      { keys: ['Ctrl+F'], what: t('Filter the month'), cmd: 'entry.filter' },
+      { keys: ['Ctrl+Z'], what: t('Undo (while the note is shown)'), cmd: 'undo' },
+      { keys: [t('Click a time')], what: t('Edit Time In / Time Out in place') },
+      { keys: ['Ctrl+E'], what: t('Export to Excel'), cmd: 'export' },
+      { keys: ['Ctrl+I'], what: t('Import menu'), cmd: 'import.menu' },
     ],
   },
   {
-    title: 'Navigation',
+    title: t('Navigation'),
     rows: [
-      { keys: ['PgUp', 'Ctrl+←'], what: 'Previous month', cmd: 'month.prev' },
-      { keys: ['PgDn', 'Ctrl+→'], what: 'Next month', cmd: 'month.next' },
-      { keys: ['Ctrl+Home'], what: 'Go to the current month', cmd: 'month.current' },
-      { keys: ['Ctrl+1'], what: 'Timer', cmd: 'view.timer' },
-      { keys: ['Ctrl+2'], what: 'Shifts', cmd: 'view.shifts' },
-      { keys: ['Ctrl+3'], what: 'Stats', cmd: 'view.stats' },
-      { keys: ['Esc'], what: 'Leave Stats', cmd: 'stats.back' },
-      { keys: ['Ctrl+K'], what: 'Find a command', cmd: 'palette.open' },
-      { keys: ['?', 'F1'], what: 'This list of shortcuts', cmd: 'help.shortcuts' },
+      { keys: ['PgUp', 'Ctrl+←'], what: t('Previous month'), cmd: 'month.prev' },
+      { keys: ['PgDn', 'Ctrl+→'], what: t('Next month'), cmd: 'month.next' },
+      { keys: ['Ctrl+Home'], what: t('Go to the current month'), cmd: 'month.current' },
+      { keys: ['Ctrl+1'], what: t('Timer'), cmd: 'view.timer' },
+      { keys: ['Ctrl+2'], what: t('Shifts'), cmd: 'view.shifts' },
+      { keys: ['Ctrl+3'], what: t('Stats'), cmd: 'view.stats' },
+      { keys: ['Esc'], what: t('Leave Stats'), cmd: 'stats.back' },
+      { keys: ['Ctrl+K'], what: t('Find a command'), cmd: 'palette.open' },
+      { keys: ['?', 'F1'], what: t('This list of shortcuts'), cmd: 'help.shortcuts' },
     ],
   },
   {
-    title: 'View',
+    title: t('View##noun'),
     rows: [
-      { keys: ['Ctrl+=', 'Ctrl++'], what: 'Zoom in', cmd: 'zoom.in' },
-      { keys: ['Ctrl+-'], what: 'Zoom out', cmd: 'zoom.out' },
-      { keys: ['Ctrl+0'], what: 'Reset zoom to 100 %', cmd: 'zoom.reset' },
+      { keys: ['Ctrl+=', 'Ctrl++'], what: t('Zoom in'), cmd: 'zoom.in' },
+      { keys: ['Ctrl+-'], what: t('Zoom out'), cmd: 'zoom.out' },
+      { keys: ['Ctrl+0'], what: t('Reset zoom to 100 %'), cmd: 'zoom.reset' },
     ],
   },
   {
-    title: 'Settings',
+    title: t('Settings'),
     rows: [
-      { keys: ['Ctrl+,'], what: 'Open Settings', cmd: 'settings.open' },
-      { keys: ['Ctrl+S'], what: 'Save Settings', cmd: 'settings.save' },
-      { keys: ['Esc'], what: 'Leave Settings', cmd: 'settings.back' },
+      { keys: ['Ctrl+,'], what: t('Open Settings'), cmd: 'settings.open' },
+      { keys: ['Ctrl+S'], what: t('Save Settings'), cmd: 'settings.save' },
+      { keys: ['Esc'], what: t('Leave Settings'), cmd: 'settings.back' },
     ],
   },
 ];

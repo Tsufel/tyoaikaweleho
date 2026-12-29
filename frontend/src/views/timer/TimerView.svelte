@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import { onFx } from '../../fx/fire/fxBus';
+  import { t } from '../../lib/i18n';
+  import Rich from '../../lib/i18n/Rich.svelte';
   import { withCurrent } from '../../lib/jobShifts';
   import { fade, fly } from '../../lib/motion';
   import { lulz } from '../../lib/stores/motion';
@@ -130,7 +132,12 @@
   const dialResetIn = $derived(Math.max(0, Math.ceil((dialResetAt - $wallClock) / 1000)));
   const dialTime = $derived(dialStart == null ? null : hhmm(new Date(dialStart)));
   const dialYesterday = $derived(dialStart != null && dialDay(dialStart, $wallClock) === 'yesterday');
-  const dialWhen = $derived(dialYesterday ? `yesterday at ${dialTime}` : `at ${dialTime}`);
+  const startLabel = $derived.by(() => {
+    if (!dialTime) return t('Start the shift now');
+    return dialYesterday
+      ? t('Start the shift yesterday at {time}', { time: dialTime })
+      : t('Start the shift at {time}', { time: dialTime });
+  });
   // idle: the dial's back-dated head start fills the ring as a preview
   const progress = $derived(
     running
@@ -194,9 +201,9 @@
   });
   onDestroy(() => clearTimeout(celebrateTimer));
 
-  function startAt(t: string) {
+  function startAt(time: string) {
     pickerOpen = false;
-    void startShift('at', t);
+    void startShift('at', time);
   }
 
   async function startFromDial() {
@@ -218,9 +225,9 @@
   // job (status line or the same menu) can be corrected (§6.3a)
   type EditKind = 'stop' | 'start' | 'job';
   const EDITS: Record<EditKind, { title: string; field: string; action: string }> = {
-    stop: { title: 'Stop at an earlier time', field: 'Ended at', action: 'Save shift' },
-    start: { title: 'Change the start time', field: 'Started at', action: 'Change' },
-    job: { title: 'Change the job', field: 'Job / shift', action: 'Change' },
+    stop: { title: t('Stop at an earlier time'), field: t('Ended at'), action: t('Save shift') },
+    start: { title: t('Change the start time'), field: t('Started at'), action: t('Change##verb') },
+    job: { title: t('Change the job'), field: t('Job / shift'), action: t('Change##verb') },
   };
   let edit = $state<EditKind | null>(null);
   let editDraft = $state('');
@@ -266,11 +273,11 @@
   // out mounts a fresh one (placed at the new point, focused) instead of reviving it
   let menuSeq = $state(0);
   const stopMenuItems = $derived<MenuItem[]>([
-    { id: 'stop', label: 'Stop now', icon: 'stop', kbd: 'F5', danger: true },
-    { id: 'stop-at', label: 'Stop at an earlier time…', icon: 'clock' },
-    { id: 'pause', label: paused ? 'Resume' : 'Pause', icon: paused ? 'play' : 'pause', kbd: 'F6' },
-    { id: 'start', label: 'Change the start time…', icon: 'edit', separator: true },
-    { id: 'job', label: 'Change the job…', icon: 'list' },
+    { id: 'stop', label: t('Stop now'), icon: 'stop', kbd: 'F5', danger: true },
+    { id: 'stop-at', label: t('Stop at an earlier time…'), icon: 'clock' },
+    { id: 'pause', label: paused ? t('Resume') : t('Pause'), icon: paused ? 'play' : 'pause', kbd: 'F6' },
+    { id: 'start', label: t('Change the start time…'), icon: 'edit', separator: true },
+    { id: 'job', label: t('Change the job…'), icon: 'list' },
   ]);
 
   async function openStopMenu(at: { x: number; y: number } | null) {
@@ -331,20 +338,20 @@
       if (job !== ($timer.job_shift || '').trim()) void adjustShift(null, job);
       return;
     }
-    const t = parseTimeInput(editDraft);
-    if (!t) {
-      editError = 'Use HH:MM, e.g. 16:45';
+    const time = parseTimeInput(editDraft);
+    if (!time) {
+      editError = t('Use HH:MM, e.g. 16:45');
       editInput?.focus();
       return;
     }
     if (kind === 'stop') {
       edit = null;
-      void stopShiftAt(t);
+      void stopShiftAt(time);
       return;
     }
     // stays open until the start is taken, so a refused one can be corrected
     // here (a question on the way takes the focus, which closes it)
-    const r = await adjustShift(t, null);
+    const r = await adjustShift(time, null);
     if (edit !== 'start') return;
     if (r?.status === 'invalid') {
       editError = r.message;
@@ -353,7 +360,7 @@
   }
 </script>
 
-<section bind:this={cardEl} class="timer glass" class:running class:paused class:lulz={$lulz} class:lg-fire={$lulz && running} class:celebrate aria-label="Timer">
+<section bind:this={cardEl} class="timer glass" class:running class:paused class:lulz={$lulz} class:lg-fire={$lulz && running} class:celebrate aria-label={t('Timer')}>
   {#if $lulz}
     <div class="fire-box" aria-hidden="true">
       {#await loadFire() then m}
@@ -362,10 +369,10 @@
     </div>
   {/if}
   <header class="top">
-    <span class="eyebrow">Timer</span>
+    <span class="eyebrow">{t('Timer')}</span>
     <span class="pill" class:on={running && !paused} class:hold={paused}>
       <span class="dot" aria-hidden="true"></span>
-      {paused ? 'Paused' : running ? 'Running' : 'Idle'}
+      {paused ? t('Paused') : running ? t('Running') : t('Idle')}
     </span>
     {#if badge}
       {#key badge.text}
@@ -381,15 +388,15 @@
     <div class="stage" bind:this={stage}>
       <HeroRing {progress} {running} {paused} {hue} overHue={blueFire ? 195 : null} rewind={dialRewind} targetHours={target}>
         {#if running}
-          <span class="ring-label">Elapsed</span>
-          <span class="clock num" role="timer" aria-label={`Elapsed ${spokenDuration($elapsedSeconds)}`}>
+          <span class="ring-label">{t('Elapsed')}</span>
+          <span class="clock num" role="timer" aria-label={t('Elapsed {time}', { time: spokenDuration($elapsedSeconds) })}>
             <RollingText text={clockGlyphs($elapsedSeconds).join('')} />
           </span>
           <span class="earn" in:fade={{ duration: 200 }}>
             <span class="money num" use:tooltip={$lulz ? earningsEquivalent($liveEarnings) : null}
               ><RollingText text={formatMoney($liveEarnings)} /></span
             >
-            <span class="earn-note">~{formatMoney($liveEarnings)} earned so far</span>
+            <span class="earn-note">{t('~{money} earned so far', { money: formatMoney($liveEarnings) })}</span>
           </span>
           <span class="target num" in:fade={{ duration: 200 }}>{targetText($elapsedSeconds, target, $wallClock, paused)}</span>
         {:else}
@@ -398,14 +405,14 @@
             class="face"
             class:set={dialTime}
             disabled={$busy}
-            aria-label={dialTime ? `Start the shift ${dialWhen}` : 'Start the shift now'}
+            aria-label={startLabel}
             onclick={startFromDial}
           >
-            <span class="ring-label">{dialTime ? (dialYesterday ? 'Yesterday at' : 'Start at') : 'Start now'}</span>
+            <span class="ring-label">{dialTime ? (dialYesterday ? t('Yesterday at') : t('Start at')) : t('Start now')}</span>
             <span class="clock num">
               <RollingText text={dialTime ?? hhmm(new Date($wallClock)) + ':' + String(new Date($wallClock).getSeconds()).padStart(2, '0')} />
             </span>
-            <span class="target num">{dialStart == null ? 'tap · or turn the ring' : agoText(dialStart, $wallClock)}</span>
+            <span class="target num">{dialStart == null ? t('tap · or turn the ring') : agoText(dialStart, $wallClock)}</span>
           </button>
         {/if}
       </HeroRing>
@@ -421,9 +428,9 @@
       class="more"
       class:on={detailsOpen}
       aria-expanded={detailsOpen}
-      aria-label={detailsOpen ? 'Hide details' : 'Show details'}
+      aria-label={detailsOpen ? t('Hide details') : t('Show details')}
       onclick={toggleDetails}
-      use:tooltip={detailsOpen ? 'Hide details' : 'Show details'}><Icon name="more" size={18} stroke={3.5} /></button
+      use:tooltip={detailsOpen ? t('Hide details') : t('Show details')}><Icon name="more" size={18} stroke={3.5} /></button
     >
   {/snippet}
   <p class="status" class:live={running} aria-live="polite">
@@ -436,7 +443,7 @@
         aria-haspopup="dialog"
         aria-expanded={edit === 'start'}
         onclick={() => openEdit('start')}
-        use:tooltip={'Change the start time'}>{startedLabel}</button
+        use:tooltip={t('Change the start time')}>{startedLabel}</button
       ><span class="sep">·</span><button
         type="button"
         class="edit"
@@ -445,17 +452,17 @@
         aria-haspopup="dialog"
         aria-expanded={edit === 'job'}
         onclick={() => openEdit('job')}
-        use:tooltip={'Change the job'}><strong>{$timer.job_shift || '—'}</strong></button
-      ><span class="sep">·</span>{#if $pausedSince !== null}<span class="num">{pausedLabel}</span>{:else}<span class="dots">running</span>{/if}</span
+        use:tooltip={t('Change the job')}><strong>{$timer.job_shift || '—'}</strong></button
+      ><span class="sep">·</span>{#if $pausedSince !== null}<span class="num">{pausedLabel}</span>{:else}<span class="dots">{t('running')}</span>{/if}</span
       >{@render moreBtn()}
     {:else if running}
       {#if $pausedSince !== null}<span class="num" in:fade={{ duration: 160 }}>{pausedLabel}</span>{/if}
       {@render moreBtn()}
     {:else if dialTime}
-      Starts {dialYesterday ? 'yesterday at' : 'at'} <strong class="num">{dialTime}</strong><span class="sep">·</span><button
+      <Rich text={dialYesterday ? t('Starts yesterday at {time}') : t('Starts at {time}')}>{#snippet time()}<strong class="num">{dialTime}</strong>{/snippet}</Rich><span class="sep">·</span><button
         type="button"
         class="link"
-        onclick={() => (dialStart = null)}>Back to now{#if dialResetIn <= 10 && !dialDragging}<span class="num" aria-hidden="true"> ({dialResetIn}s)</span>{/if}</button
+        onclick={() => (dialStart = null)}>{t('Back to now')}{#if dialResetIn <= 10 && !dialDragging}<span class="num" aria-hidden="true"> {t('({n}s)', { n: dialResetIn })}</span>{/if}</button
       >
     {:else}
       {idleGreeting(new Date($wallClock), $timer.day_off)}{#if weekLine}{@render moreBtn()}{/if}
@@ -466,9 +473,9 @@
   {#if stillWorking}
     <div class="still" role="status" transition:fade={{ duration: 200 }}>
       <Icon name="warning" size={16} />
-      <span><strong>Still working?</strong> {stillWorkingText($elapsedSeconds, target)}</span>
-      <button type="button" class="link" disabled={$busy} onclick={() => openEdit('stop')}>Stop at…</button>
-      <button type="button" class="link" onclick={() => stillWorkingDismissed.set($timer.start_iso)}>Keep going</button>
+      <span><strong>{t('Still working?')}</strong> {stillWorkingText($elapsedSeconds, target)}</span>
+      <button type="button" class="link" disabled={$busy} onclick={() => openEdit('stop')}>{t('Stop at…')}</button>
+      <button type="button" class="link" onclick={() => stillWorkingDismissed.set($timer.start_iso)}>{t('Keep going')}</button>
     </div>
   {/if}
 
@@ -484,11 +491,11 @@
           onclick={() => void stopShift('button')}
           oncontextmenu={onStopContext}
           onkeydown={onStopKey}
-          use:tooltip={'Right-click to stop at an earlier time'}
+          use:tooltip={t('Right-click to stop at an earlier time')}
         >
           <span class="cta-bg" aria-hidden="true"></span>
           <Icon name="stop" size={20} />
-          <span>STOP</span>
+          <span>{t('STOP')}</span>
           <Kbd keys="F5" />
         </button>
       </div>
@@ -503,7 +510,7 @@
         in:fly={{ y: 8, duration: 260 }}
       >
         <Icon name={paused ? 'play' : 'pause'} size={15} />
-        <span>{paused ? 'Resume' : 'Pause'}</span>
+        <span>{paused ? t('Resume') : t('Pause')}</span>
         <Kbd keys="F6" />
       </button>
       <span class="sr-only">{formatClock($elapsedSeconds)}</span>
@@ -512,15 +519,15 @@
         {#if blocked}
           <div class="blocked" role="note">
             <Icon name="warning" size={16} />
-            <span>An unfinished shift needs a decision first.</span>
-            <button type="button" class="link" onclick={() => void offerRecovery()}>Review</button>
+            <span>{t('An unfinished shift needs a decision first.')}</span>
+            <button type="button" class="link" onclick={() => void offerRecovery()}>{t('Review')}</button>
           </div>
         {/if}
         <div class="job">
-          <Combobox id="timer-job" label="Job / shift" bind:value={$jobDraft} options={jobOptions} placeholder="Job / shift" />
+          <Combobox id="timer-job" label={t('Job / shift')} bind:value={$jobDraft} options={jobOptions} placeholder={t('Job / shift')} />
         </div>
         {#if recent.length}
-          <div class="recent" role="group" aria-label="Recent jobs">
+          <div class="recent" role="group" aria-label={t('Recent jobs')}>
             {#each recent as job (job)}
               <button
                 type="button"
@@ -537,17 +544,17 @@
           <button class="cta start" type="button" disabled={$busy} onclick={() => void startShift('now')}>
             <span class="cta-bg" aria-hidden="true"></span>
             <Icon name="play" size={20} />
-            <span>START NOW</span>
+            <span>{t('START NOW')}</span>
             <Kbd keys="F5" />
           </button>
-          <div class="split" role="group" aria-label="Start at a set time">
+          <div class="split" role="group" aria-label={t('Start at a set time')}>
             <button
               type="button"
               class="at"
               disabled={$busy}
               onclick={() => void startShift('at', $timer.default_start_time)}
               oncontextmenu={openPicker}
-              use:tooltip={'Start from your default time (right-click to pick)'}
+              use:tooltip={t('Start from your default time (right-click to pick)')}
             >
               <span aria-hidden="true">⏰</span>
               <span class="num">{$timer.default_start_time}</span>
@@ -557,7 +564,7 @@
               class="drop"
               bind:this={pickerBtn}
               disabled={$busy}
-              aria-label="Pick a start time"
+              aria-label={t('Pick a start time')}
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
               onclick={() => openPicker()}
@@ -577,8 +584,8 @@
 </section>
 
 {#if pickerOpen}
-  <Popover anchor={pickerBtn} onclose={() => (pickerOpen = false)} placement="bottom-end" label="Pick a start time">
-    <TimePicker value={$timer.default_start_time} label="Start time" onpick={startAt} />
+  <Popover anchor={pickerBtn} onclose={() => (pickerOpen = false)} placement="bottom-end" label={t('Pick a start time')}>
+    <TimePicker value={$timer.default_start_time} label={t('Start time')} onpick={startAt} />
   </Popover>
 {/if}
 
@@ -590,7 +597,7 @@
     <Menu
       anchor={menuAt && menuPoint ? menuPoint : stopBtn}
       items={stopMenuItems}
-      label="Stop options"
+      label={t('Stop options')}
       placement="bottom-start"
       onselect={onStopMenuPick}
       onclose={closeStopMenu}
@@ -605,7 +612,7 @@
       <label for="timer-edit">{e.field}</label>
       <div class="edit-row">
         {#if edit === 'job'}
-          <TextInput id="timer-edit" size="sm" bind:el={editInput} bind:value={editDraft} list="timer-edit-jobs" placeholder="Job / shift" />
+          <TextInput id="timer-edit" size="sm" bind:el={editInput} bind:value={editDraft} list="timer-edit-jobs" placeholder={t('Job / shift')} />
           <datalist id="timer-edit-jobs">
             {#each withCurrent($shifts, $timer.job_shift) as s (s)}<option value={s}></option>{/each}
           </datalist>
@@ -617,7 +624,7 @@
             bind:el={editInput}
             bind:value={editDraft}
             invalid={!!editError}
-            placeholder="HH:MM"
+            placeholder={t('HH:MM')}
             aria-describedby={editError ? 'timer-edit-err' : undefined}
             oninput={() => (editError = '')}
           />
@@ -772,6 +779,13 @@
     text-transform: uppercase;
     letter-spacing: 0.16em;
     color: var(--text-subtle);
+  }
+  /* a small ring: one line each, or the label climbs onto the ring */
+  @container (max-width: 170px) {
+    .ring-label {
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
   }
   .clock {
     /* Sized to the ring so the digits stay inside the inner circle. */

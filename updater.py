@@ -9,6 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from i18n import _
 from services import net
 
 _DOWNLOAD_TIMEOUT = 30  # seconds
@@ -174,7 +175,8 @@ def _download_to(url: str, dest_path: str, timeout: int = _DOWNLOAD_TIMEOUT):
     # whenever the release has no .sha256 asset to catch it.
     if expected >= 0 and written != expected:
         raise UpdateError(
-            f"Download was incomplete ({written} of {expected} bytes) — update aborted.")
+            _("Download was incomplete ({written} of {expected} bytes) — update aborted.",
+              written=written, expected=expected))
 
 
 def _fetch_expected_sha256(sha256_url: str) -> str:
@@ -185,7 +187,7 @@ def _fetch_expected_sha256(sha256_url: str) -> str:
     # Format: "<hex digest>" or "<hex digest>  <filename>"
     token = text.strip().split()[0].lower()
     if len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
-        raise UpdateError("Checksum file is malformed.")
+        raise UpdateError(_("Checksum file is malformed."))
     return token
 
 
@@ -211,15 +213,15 @@ def apply_update(download_url: str, sha256_url: str | None = None):
         return
 
     if not _is_safe_download_url(download_url):
-        raise UpdateError("Update download URL is not trusted — update aborted.")
+        raise UpdateError(_("Update download URL is not trusted — update aborted."))
     # every release ships <installer>.exe.sha256; one without it can't be
     # verified, so it is never run
     if not sha256_url:
-        raise UpdateError(
+        raise UpdateError(_(
             "This release has no checksum file, so the installer can't be "
-            "verified — update aborted. Download it from the releases page instead.")
+            "verified — update aborted. Download it from the releases page instead."))
     if not _is_safe_download_url(sha256_url):
-        raise UpdateError("Checksum URL is not trusted — update aborted.")
+        raise UpdateError(_("Checksum URL is not trusted — update aborted."))
 
     fd, tmp = tempfile.mkstemp(prefix=_TEMP_PREFIX, suffix=".exe")
     os.close(fd)
@@ -228,9 +230,9 @@ def apply_update(download_url: str, sha256_url: str | None = None):
         expected = _fetch_expected_sha256(sha256_url)
         actual = _file_sha256(tmp)
         if expected != actual:
-            raise UpdateError(
+            raise UpdateError(_(
                 "Installer checksum mismatch — the download may be "
-                "corrupted or tampered with. Update aborted.")
+                "corrupted or tampered with. Update aborted."))
     except Exception:
         try:
             os.remove(tmp)

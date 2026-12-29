@@ -15,6 +15,7 @@
 
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { t } from '../i18n';
   import Icon from './Icon.svelte';
   import Popover from './Popover.svelte';
   import { createTypeahead, isPrintableKey, typeaheadIndex } from './typeahead';
@@ -27,7 +28,7 @@
     items,
     onselect,
     onclose,
-    label = 'Menu',
+    label = t('Menu'),
     placement = 'bottom-end',
   }: {
     anchor: HTMLElement | null | undefined;

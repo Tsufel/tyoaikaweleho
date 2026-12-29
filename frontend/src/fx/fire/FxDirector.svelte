@@ -41,6 +41,7 @@
 
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { t } from '../../lib/i18n';
   import { isMock } from '../../lib/api';
   import { animationsActive } from '../../lib/stores/app';
   import { lulz, lulzSound, motion } from '../../lib/stores/motion';
@@ -172,7 +173,7 @@
           id: `dev${tier}`,
           at: 0,
           tier,
-          label: `TIER ${tier}`,
+          label: t('TIER {n}', { n: tier }),
           blue: tier === 4,
           level: 0,
         };

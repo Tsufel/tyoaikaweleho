@@ -11,6 +11,7 @@ from bisect import bisect_right
 from datetime import date, datetime, timedelta
 
 from holidays import is_holiday
+from i18n import NBSP, finnish
 
 
 # A shift longer than this asks for confirmation before it's saved
@@ -402,7 +403,9 @@ def add_hours(t: str, hours: int) -> str:
 
 
 def format_duration(minutes: int) -> str:
-    """480 → '8h 00m'."""
+    """480 → '8h 00m', '8 h 00 min'."""
+    if finnish():
+        return f"{minutes // 60}{NBSP}h {minutes % 60:02d}{NBSP}min"
     return f"{minutes // 60}h {minutes % 60:02d}m"
 
 
@@ -420,7 +423,8 @@ def nearest_slot(t: str | None) -> int | None:
 
 
 def format_rate(rate: float) -> str:
-    """20.0 → '20', 20.5 → '20.5' (how Settings shows the pay rate)."""
+    """20.0 → '20', 20.5 → '20.5' (the text in Settings' pay rate field, so
+    the point stays in Finnish too)."""
     text = repr(float(rate))
     return text[:-2] if text.endswith(".0") else text
 

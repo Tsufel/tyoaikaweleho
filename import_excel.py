@@ -4,6 +4,7 @@ from datetime import datetime, date, time as dt_time, timedelta
 from openpyxl import load_workbook
 
 import storage
+from i18n import _
 from utils import (apply_break_rule, entry_minutes, gross_minutes, parse_date_input,
                    parse_time_input)
 
@@ -247,7 +248,7 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
                 if brk is not None and brk < gross_minutes(entry):
                     entry.break_minutes = brk
                 elif brk != 0:
-                    bad_breaks.append(f"{number} on {ws.title}" if len(wb.worksheets) > 1
+                    bad_breaks.append(_("{row} on {sheet}", row=number, sheet=ws.title) if len(wb.worksheets) > 1
                                       else str(number))
             new_entries.append(entry)
             existing_keys.add(key)

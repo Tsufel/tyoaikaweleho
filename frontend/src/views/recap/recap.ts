@@ -1,5 +1,6 @@
 import type { StatsData } from '../../lib/api/types';
-import { formatDuration, formatMoney, fromIsoDate, isoWeek, weekKey } from '../../lib/time';
+import { t, tn } from '../../lib/i18n';
+import { formatDuration, formatMoney, fromIsoDate, isoWeek, weekdayOn, weekKey } from '../../lib/time';
 import { formatRange, presetRange, type DateRange } from '../stats/ranges';
 
 /** localStorage key: the ISO week key of the last week recapped ("2026-W44"). */
@@ -48,29 +49,25 @@ export interface Recap {
   note: string;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /** The card's text for one week of get_stats, or null when nothing was worked. */
 export function buildRecap(week: RecapWeek, data: Pick<StatsData, 'totals' | 'longest'>, payRate: number): Recap | null {
-  const t = data.totals;
-  if (!(t.shifts > 0) || !(t.minutes > 0)) return null;
+  const { totals } = data;
+  if (!(totals.shifts > 0) || !(totals.minutes > 0)) return null;
   const stats: RecapStat[] = [
-    { label: 'Worked', value: formatDuration(t.minutes) },
-    { label: 'Shifts', value: String(t.shifts) },
-    { label: 'Days', value: String(t.worked_days) },
+    { label: t('Worked'), value: formatDuration(totals.minutes) },
+    { label: t('Shifts'), value: String(totals.shifts) },
+    { label: t('Days'), value: String(totals.worked_days) },
   ];
-  if (payRate > 0) stats.push({ label: 'Earned', value: formatMoney(t.earnings) });
+  if (payRate > 0) stats.push({ label: t('Earned'), value: formatMoney(totals.earnings) });
   const longest = data.longest;
   const note =
-    longest && t.shifts > 1
-      ? `Longest shift ${formatDuration(longest.minutes)}, on ${dayName(longest.entry.date)}.`
-      : `${plural(t.shifts, 'shift', 'shifts')} done. Nice one.`;
-  return { title: `Week ${week.week} in review`, range: formatRange(week.range), stats, note };
+    longest && totals.shifts > 1
+      ? t('Longest shift {time}, on {day}.', { time: formatDuration(longest.minutes), day: dayName(longest.entry.date) })
+      : tn(totals.shifts, '1 shift done. Nice one.', '{n} shifts done. Nice one.');
+  return { title: t('Week {n} in review', { n: week.week }), range: formatRange(week.range), stats, note };
 }
-
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function dayName(iso: string): string {
   const d = fromIsoDate(iso);
-  return d ? DAY_NAMES[d.getDay()] : iso;
+  return d ? weekdayOn(d) : iso;
 }

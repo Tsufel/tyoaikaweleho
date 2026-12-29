@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { emitFx } from '../../fx/fire/fxBus';
+  import { t } from '../../lib/i18n';
   import { medalImg } from '../../lib/medalImage';
   import { fade, fly, reduced } from '../../lib/motion';
   import { animationsActive, lulz, motion } from '../../lib/stores/app';
@@ -67,7 +68,7 @@
     shownId = id;
     left = SHOW_MS;
     returnFocus = null;
-    announce = `Achievement unlocked: ${a.title}`;
+    announce = t('Achievement unlocked: {title}', { title: a.title });
     markShown(a);
     if ($lulz) {
       emitFx({
@@ -113,12 +114,12 @@
       class="unlock glass glass-strong tier-{current.tier}"
       class:still={$motion === 'reduced'}
       role="group"
-      aria-label="Achievement unlocked"
+      aria-label={t('Achievement unlocked')}
       onfocusin={focusIn}
       in:fly|global={{ y: -24, duration: 420 }}
       out:fade|global={{ duration: 220 }}
     >
-      <button type="button" class="hit" onclick={view} aria-label="Achievement unlocked: {current.title}. View achievements">
+      <button type="button" class="hit" onclick={view} aria-label={t('Achievement unlocked: {title}. View achievements', { title: current.title })}>
         <span class="medal" aria-hidden="true">
           <span class="glow"></span>
           {#if !reduced()}
@@ -128,13 +129,13 @@
           <span class="shine" style="--mask: url({medalUrl({ ...current, hidden: false })})"></span>
         </span>
         <span class="text">
-          <span class="kicker">Achievement unlocked{more ? ` · +${more} more` : ''}</span>
+          <span class="kicker">{more ? t('Achievement unlocked · +{n} more', { n: more }) : t('Achievement unlocked')}</span>
           <span class="title">{current.title}</span>
           <span class="desc">{current.desc}</span>
           <span class="chip">{TIER_LABEL[current.tier]}</span>
         </span>
       </button>
-      <button type="button" class="close" aria-label="Dismiss" onclick={done}>×</button>
+      <button type="button" class="close" aria-label={t('Dismiss')} onclick={done}>×</button>
     </div>
   {/key}
 {/if}

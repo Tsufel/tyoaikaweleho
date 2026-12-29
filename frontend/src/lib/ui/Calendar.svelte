@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { t } from '../i18n';
   import { MONTHS, WEEKDAYS_MIN, fromIsoDate, toIsoDate } from '../time';
+  import { upperFirst } from '../i18n';
   import Icon from './Icon.svelte';
 
   /** Monday-first month grid. Arrows move by day/week, PgUp/PgDn by month,
@@ -68,15 +70,15 @@
 
 <div class="cal">
   <div class="head">
-    <button type="button" class="nav" aria-label="Previous month" onclick={() => addMonth(-1)}>
+    <button type="button" class="nav" aria-label={t('Previous month')} onclick={() => addMonth(-1)}>
       <Icon name="chevron-left" size={16} />
     </button>
-    <span class="title" aria-live="polite">{MONTHS[month]} {year}</span>
-    <button type="button" class="nav" aria-label="Next month" onclick={() => addMonth(1)}>
+    <span class="title" aria-live="polite">{upperFirst(MONTHS[month])} {year}</span>
+    <button type="button" class="nav" aria-label={t('Next month')} onclick={() => addMonth(1)}>
       <Icon name="chevron-right" size={16} />
     </button>
   </div>
-  <div bind:this={grid} class="grid" role="grid" aria-label="{MONTHS[month]} {year}" tabindex="-1" onkeydown={onKeydown}>
+  <div bind:this={grid} class="grid" role="grid" aria-label="{upperFirst(MONTHS[month])} {year}" tabindex="-1" onkeydown={onKeydown}>
     <div class="row" role="row">
       {#each WEEKDAYS_MIN as w (w)}<span class="wd" role="columnheader">{w}</span>{/each}
     </div>

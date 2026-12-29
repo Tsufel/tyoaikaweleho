@@ -1,5 +1,6 @@
 import type { Absence, AbsenceKind } from './api/types';
 import { holidayName } from './holidays';
+import { t, tn } from './i18n';
 import { fromIsoDate, parseDateInput, toIsoDate } from './time';
 
 // Time off (docs/V2_TIME_BALANCE_PLAN.md): words, ranges and workdays for the
@@ -7,13 +8,13 @@ import { fromIsoDate, parseDateInput, toIsoDate } from './time';
 // controller are authoritative; this copy previews what they will say.
 
 export const ABSENCE_KINDS: { kind: AbsenceKind; label: string }[] = [
-  { kind: 'holiday', label: 'Holiday' },
-  { kind: 'sick', label: 'Sick leave' },
-  { kind: 'flex', label: 'Flex day' },
-  { kind: 'other', label: 'Other day off' },
+  { kind: 'holiday', label: t('Holiday') },
+  { kind: 'sick', label: t('Sick leave') },
+  { kind: 'flex', label: t('Flex day') },
+  { kind: 'other', label: t('Other day off') },
 ];
 
-export const kindLabel = (kind: AbsenceKind) => ABSENCE_KINDS.find((k) => k.kind === kind)?.label ?? 'Time off';
+export const kindLabel = (kind: AbsenceKind) => ABSENCE_KINDS.find((k) => k.kind === kind)?.label ?? t('Time off');
 
 /** storage.ABSENCE_DAYS_MAX, controller.ABSENCE_YEARS_BACK and _AHEAD */
 export const ABSENCE_DAYS_MAX = 366;
@@ -50,17 +51,17 @@ export const dayOff = (absences: readonly Absence[], iso: string): AbsenceKind |
  *  part once. Without the year where the screen already says it. */
 export function rangeText(a: Pick<Absence, 'from' | 'to'>, withYear = true): string {
   const f = fromIsoDate(a.from);
-  const t = fromIsoDate(a.to);
-  if (!f || !t) return `${a.from}–${a.to}`;
-  const sameYear = f.getFullYear() === t.getFullYear();
+  const l = fromIsoDate(a.to);
+  if (!f || !l) return `${a.from}–${a.to}`;
+  const sameYear = f.getFullYear() === l.getFullYear();
   const year = (d: Date) => (withYear || !sameYear ? d.getFullYear() : '');
-  const last = `${t.getDate()}.${t.getMonth() + 1}.${year(t)}`;
+  const last = `${l.getDate()}.${l.getMonth() + 1}.${year(l)}`;
   if (a.from === a.to) return last;
   if (!sameYear) return `${f.getDate()}.${f.getMonth() + 1}.${year(f)}–${last}`;
-  return f.getMonth() === t.getMonth() ? `${f.getDate()}.–${last}` : `${f.getDate()}.${f.getMonth() + 1}.–${last}`;
+  return f.getMonth() === l.getMonth() ? `${f.getDate()}.–${last}` : `${f.getDate()}.${f.getMonth() + 1}.–${last}`;
 }
 
-export const workdaysText = (n: number) => `${n} ${n === 1 ? 'workday' : 'workdays'}`;
+export const workdaysText = (n: number) => tn(n, '1 workday', '{n} workdays');
 
 /** "Holiday 5.–16.7.2027" */
 export const absenceText = (a: Pick<Absence, 'from' | 'to' | 'kind'>, withYear = true) =>
@@ -109,16 +110,16 @@ const yearsFrom = (d: Date, n: number) => {
 /** What's wrong with the dates (worded like the controller), or null. */
 export function datesError(d: AbsenceDates, today: Date = new Date()): { field: 'from' | 'to'; message: string } | null {
   const { from, to } = d;
-  if (!from) return { field: 'from', message: 'Enter the first day (e.g. 5.7.2027).' };
+  if (!from) return { field: 'from', message: t('Enter the first day (e.g. 5.7.2027).') };
   if (from < yearsFrom(today, -ABSENCE_YEARS_BACK))
-    return { field: 'from', message: `Time off can start at most ${ABSENCE_YEARS_BACK} years back. Check the year.` };
+    return { field: 'from', message: t('Time off can start at most {n} years back. Check the year.', { n: ABSENCE_YEARS_BACK }) };
   const latest = yearsFrom(today, ABSENCE_YEARS_AHEAD);
-  const ahead = `Time off can be planned at most ${ABSENCE_YEARS_AHEAD} years ahead. Check the year.`;
+  const ahead = t('Time off can be planned at most {n} years ahead. Check the year.', { n: ABSENCE_YEARS_AHEAD });
   if (from > latest) return { field: 'from', message: ahead };
-  if (!to || to < from) return { field: 'to', message: 'Enter a last day on or after the first (e.g. 16.7.2027).' };
+  if (!to || to < from) return { field: 'to', message: t('Enter a last day on or after the first (e.g. 16.7.2027).') };
   if (to > latest) return { field: 'to', message: ahead };
   if (toIsoDate(addDays(fromIsoDate(from)!, ABSENCE_DAYS_MAX - 1)) < to)
-    return { field: 'to', message: `Time off can be at most ${ABSENCE_DAYS_MAX} days at a time.` };
+    return { field: 'to', message: t('Time off can be at most {n} days at a time.', { n: ABSENCE_DAYS_MAX }) };
   return null;
 }
 
@@ -126,7 +127,7 @@ export function datesError(d: AbsenceDates, today: Date = new Date()): { field: 
 export const overlapping = <T extends Absence>(rows: readonly T[], d: AbsenceDates, besides?: string): T | null =>
   rows.find((a) => a.id !== besides && !!d.from && !!d.to && a.from <= d.to && d.from <= a.to) ?? null;
 
-export const takenText = (a: Absence) => `${absenceText(a)} is already on those days.`;
+export const takenText = (a: Absence) => t('{absence} is already on those days.', { absence: absenceText(a) });
 
 // ── The sheet ────────────────────────────────────────────────────
 

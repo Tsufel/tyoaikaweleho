@@ -763,3 +763,119 @@ def test_run_sets_up_the_web_server_before_start(tmp_storage, monkeypatch, tmp_p
     assert seen["revalidated"] is True
     assert seen["backlog"] == app.LISTEN_BACKLOG
     assert seen["cleared"] == ([(app.__version__, seen["storage_path"])] if clears else [])
+
+
+# ── the app's language ───────────────────────────────────────────────────────
+
+def test_page_url():
+    assert app.page_url(r"C:\webui\index.html", "en") == r"C:\webui\index.html"
+    assert app.page_url(r"C:\webui\index.html", "fi") == r"C:\webui\index.html?lang=fi"
+    assert app.page_url("http://localhost:5173/", "fi") == "http://localhost:5173/?lang=fi"
+    assert app.page_url("http://localhost:5173/?mock", "fi") == "http://localhost:5173/?mock&lang=fi"
+
+
+@pytest.mark.parametrize("fail", [_corrupt, _locked])
+def test_ui_language_is_english_when_data_json_is_unreadable(tmp_storage, monkeypatch, fail):
+    storage.set_ui_prefs({"language": "fi"})
+    assert app.ui_language() == "fi"
+    monkeypatch.setattr(storage, "get_ui_prefs", fail)
+    assert app.ui_language() == "en"
+
+
+@pytest.mark.parametrize("language, smoke, query", [
+    ("en", False, ""), ("fi", False, "?lang=fi"), ("fi", True, "")])
+def test_run_opens_the_page_in_the_saved_language(tmp_storage, monkeypatch, tmp_path,
+                                                  language, smoke, query):
+    import i18n
+    import webview
+    storage.set_ui_prefs({"language": language})
+    index = tmp_path / "index.html"
+    index.write_text("<p>ui</p>", encoding="utf-8")
+    monkeypatch.setattr(app.win32, "webview2_version", lambda: "130.0")
+    monkeypatch.setattr(app.win32, "message_box", lambda *a, **k: None)
+    monkeypatch.setattr(app, "frontend_index", lambda: str(index))
+    monkeypatch.setattr(app, "_say", lambda *a, **k: None)
+    for name in ("serve_revalidated", "widen_listen_backlog", "clear_web_cache_on_update"):
+        monkeypatch.setattr(app, name, lambda *a: None)
+    urls = []
+    monkeypatch.setattr(webview, "create_window",
+                        lambda title, url, **k: urls.append(url) or _StubWindow())
+    monkeypatch.setattr(webview, "start", lambda *a, **k: None)
+    app.run(smoke=smoke)
+    assert urls == [f"{index}{query}"]
+    assert i18n.language() == ("fi" if query else "en")
+
+
+def test_real_web_server_opens_the_finnish_page(monkeypatch, tmp_path):
+    """pywebview takes the query for part of the file name: the server's root
+    and the window's address must still come out right."""
+    import bottle
+    from wsgiref.simple_server import WSGIServer
+    from webview.http import BottleServer
+    from webview.window import Window
+    monkeypatch.setattr(bottle, "static_file", bottle.static_file)  # put back after
+    monkeypatch.setattr(BottleServer, "common_path", None, raising=False)
+    monkeypatch.setattr(WSGIServer, "request_queue_size", WSGIServer.request_queue_size)
+    app.serve_revalidated()
+    (tmp_path / "index.html").write_text("<p>ui</p>", encoding="utf-8")
+    url = app.page_url(str(tmp_path / "index.html"), "fi")
+    addr, common, _ = BottleServer.start_server([url], None)
+
+    class W:
+        _url_prefix, _common_path = addr, common
+
+    opened = Window._resolve_url(W, url)
+    assert opened == addr + "index.html?lang=fi"
+    r = _get(opened)
+    assert (r.status, r.read(), r.headers["Cache-Control"]) == (200, b"<p>ui</p>", "no-store")
+
+
+def test_language_change_reaches_python(make_shell):
+    import i18n
+    shell = make_shell()
+    shell.prefs_changed({"tray_icon": True, "close_to_tray": False, "language": "fi"})
+    assert i18n.language() == "fi"
+    shell.prefs_changed({"tray_icon": True, "close_to_tray": False, "language": "en"})
+    assert i18n.language() == "en"
+
+
+@pytest.mark.parametrize("paused, title, state, reminder", [
+    (False, "3:00 · ", "3:00 · alkoi 09:00", "Vieläkö töissä?"),
+    (True, "Tauolla · ", "Tauolla · 1:00 · alkoi 09:00", "Vieläkö tauolla?")])
+def test_language_change_keeps_the_timer(make_shell, tmp_timer, monkeypatch, paused, title,
+                                         state, reminder):
+    """Settings → Language with the clock running: the same shift goes on, and
+    the title, the tray, the notifications and the messages change language."""
+    from timer import WorkTimer
+    from webapp.api import Api
+    from webapp.controller import ShiftController
+    now = [datetime(2026, 9, 23, 9, 0)]
+    c = ShiftController(timer=WorkTimer(), clock=lambda: now[0])
+    shell = make_shell(tray_icon=True)
+    shell._c = c
+    real = Api(c, shell=shell)
+    rules = {**storage.get_reminders(), "long": True, "long_hours": 2}
+    assert real.timer_start("now", job_shift="Sales")["ok"]
+    if paused:
+        now[0] = datetime(2026, 9, 23, 10, 0)
+        assert real.timer_pause()["ok"]
+    now[0] = datetime(2026, 9, 23, 12, 0)
+    monkeypatch.setattr(app, "datetime", type("Now", (), {"now": staticmethod(lambda: now[0])}))
+    session = tmp_timer / "session.json"
+    before = real.get_timer()["timer"], c.clock(), session.read_bytes()
+    english = (app.title_for(c.clock(), now[0]), app.tray.menu_items(c.clock(), now[0]))
+
+    assert real.save_ui_prefs({"language": "fi"})["ok"]
+    assert (real.get_timer()["timer"], c.clock(), session.read_bytes()) == before
+    assert before[0]["running"] and bool(before[0]["pauses"]) is paused
+    assert shell.window.titles[-1] == title + app.TITLE
+    items = app.tray.menu_items(c.clock(), now[0])
+    assert items["state"] == state and items["stop"] == "Lopeta ja tallenna"
+    assert app.tray.tooltip(c.clock(), now[0]).startswith(state)
+    due = shell._reminders.due(now[0], c.clock(), rules, c.has_shift_on, c.is_day_off)
+    assert [r["title"] for r in due] == [reminder]
+    assert real.timer_start("now")["error"]["message"] == "Vuoro on jo käynnissä."
+
+    assert real.save_ui_prefs({"language": "en"})["ok"]
+    assert (real.get_timer()["timer"], c.clock(), session.read_bytes()) == before
+    assert (shell.window.titles[-1], app.tray.menu_items(c.clock(), now[0])) == english

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n';
   import { parseTimeInput } from '../time';
   import Icon from './Icon.svelte';
   import Popover from './Popover.svelte';
@@ -13,7 +14,7 @@
     id,
     label,
     invalid = false,
-    placeholder = 'HH:MM',
+    placeholder = t('HH:MM'),
     disabled = false,
     size = 'md',
     el = $bindable(),
@@ -36,15 +37,15 @@
   let btn = $state<HTMLButtonElement>();
 
   function normalise() {
-    const t = parseTimeInput(value);
-    if (t && t !== value) value = t;
+    const time = parseTimeInput(value);
+    if (time && time !== value) value = time;
     onchange?.(value);
   }
 
-  function pick(t: string) {
-    value = t;
+  function pick(time: string) {
+    value = time;
     open = false;
-    onchange?.(t);
+    onchange?.(time);
     el?.focus();
   }
 
@@ -78,7 +79,7 @@
       bind:this={btn}
       type="button"
       class="clock"
-      aria-label="Choose time"
+      aria-label={t('Choose time')}
       aria-haspopup="listbox"
       aria-expanded={open}
       {disabled}
@@ -91,7 +92,7 @@
 
 {#if open}
   <Popover anchor={btn} onclose={() => (open = false)} placement="bottom-end" role="none">
-    <TimePicker value={parseTimeInput(value)} onpick={pick} label={label ? `${label}: pick a time` : 'Pick a time'} />
+    <TimePicker value={parseTimeInput(value)} onpick={pick} label={label ? t('{label}: pick a time', { label }) : t('Pick a time')} />
   </Popover>
 {/if}
 

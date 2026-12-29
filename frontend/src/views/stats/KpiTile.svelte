@@ -128,6 +128,12 @@
     color: var(--text);
     line-height: 1.15;
   }
+  /* six tiles in a row: '117 h 00 min' is wider than '117h 00m' */
+  @media (min-width: 1280px) {
+    :global(:root[lang='fi']) .value {
+      font-size: clamp(1.2rem, 1.5vw, 1.75rem);
+    }
+  }
   .value-row {
     display: flex;
     align-items: baseline;

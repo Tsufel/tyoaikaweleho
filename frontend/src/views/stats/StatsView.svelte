@@ -29,7 +29,9 @@
   import { timer } from '../../lib/stores/timer';
   import { medalImg } from '../../lib/medalImage';
   import { fade, fly, stagger } from '../../lib/motion';
-  import { formatDuration, formatMoney, fromIsoDate, toIsoDate } from '../../lib/time';
+  import { dayMonth, formatDuration, formatHours, formatMoney, formatRate, fromIsoDate, toIsoDate } from '../../lib/time';
+  import { finnish, t, tn } from '../../lib/i18n';
+  import Rich from '../../lib/i18n/Rich.svelte';
   import { Button, CalendarPopover, GlassCard, Icon, Segmented, Spinner, tooltip } from '../../lib/ui';
   import AreaChart from '../../charts/AreaChart.svelte';
   import BarChart from '../../charts/BarChart.svelte';
@@ -146,7 +148,7 @@
           : null;
       error = null;
     } else {
-      error = r.status === 'error' ? r.error.message : (r.message ?? 'Could not load stats.');
+      error = r.status === 'error' ? r.error.message : (r.message ?? t('Could not load stats.'));
     }
   }
 
@@ -158,7 +160,7 @@
     if (!r.ok) {
       if (preset === 'all') {
         loading = false;
-        error = r.status === 'error' ? r.error.message : (r.message ?? 'Could not load stats.');
+        error = r.status === 'error' ? r.error.message : (r.message ?? t('Could not load stats.'));
       }
       return;
     }
@@ -190,9 +192,9 @@
     offs.push(onEvent('timer:changed', refresh));
     let wasRunning = get(timer).running;
     offs.push(
-      timer.subscribe((t) => {
-        if (wasRunning && !t.running) refresh();
-        wasRunning = t.running;
+      timer.subscribe((s) => {
+        if (wasRunning && !s.running) refresh();
+        wasRunning = s.running;
       }),
     );
   });
@@ -211,21 +213,21 @@
   );
   const empty = $derived(!!data && data.totals.shifts === 0);
   const unit = $derived(data?.granularity ?? granularity);
-  const unitWord = $derived(unit === 'day' ? 'day' : unit === 'week' ? 'week' : 'month');
+  const hoursPerUnit = $derived(t(unit === 'day' ? 'Hours per day' : unit === 'week' ? 'Hours per week' : 'Hours per month'));
   const metTarget = $derived(
     data ? data.buckets.filter((b, i) => targets[i] > 0 && b.minutes / 60 >= targets[i]).length : 0,
   );
   // Days: out of the days worked (weekends have no target of their own); weeks/months: those with weekdays.
   const targetBuckets = $derived(
-    !data ? 0 : unit === 'day' ? data.buckets.filter((b) => b.minutes > 0).length : targets.filter((t) => t > 0).length,
+    !data ? 0 : unit === 'day' ? data.buckets.filter((b) => b.minutes > 0).length : targets.filter((h) => h > 0).length,
   );
 
   let showTable = $state(false);
   let jobMetric = $state<'hours' | 'shifts'>(memory.jobMetric);
   const slices = $derived(data ? shiftSlices(data.by_shift, $shifts, jobMetric) : []);
   const JOB_METRICS: { value: 'hours' | 'shifts'; label: string }[] = [
-    { value: 'hours', label: 'Hours' },
-    { value: 'shifts', label: 'Shifts' },
+    { value: 'hours', label: t('Hours') },
+    { value: 'shifts', label: t('Shifts') },
   ];
 
   // ── earnings running total ─────────────────────────────────────
@@ -251,17 +253,36 @@
     if (!data || !earn || earn.previousAt === null || !prev) return null;
     const diff = Math.round((earn.now - earn.previousAt) * 100) / 100;
     const who = prev.period.phrase;
-    const when = earn.over ? '' : ' at this point';
-    if (diff === 0) return { tone: 'even', amount: '', text: `Level with ${who}${when}` };
-    if (earn.over) return { tone: diff > 0 ? 'up' : 'down', amount: formatMoney(Math.abs(diff)), text: `${diff > 0 ? 'more' : 'less'} than ${who}` };
-    return { tone: diff > 0 ? 'up' : 'down', amount: formatMoney(Math.abs(diff)), text: `${diff > 0 ? 'ahead of' : 'behind'} ${who}${when}` };
+    if (diff === 0) return { tone: 'even', amount: '', text: t(earn.over ? 'Level with {who}' : 'Level with {who} at this point', { who }) };
+    const text = earn.over
+      ? t(diff > 0 ? 'more than {who}' : 'less than {who}', { who })
+      : t(diff > 0 ? 'ahead of {who} at this point' : 'behind {who} at this point', { who });
+    return { tone: diff > 0 ? 'up' : 'down', amount: formatMoney(Math.abs(diff)), text };
   });
   const runningTotals = $derived(data ? cumulative(data.buckets.map((b) => b.earnings)) : []);
 
   const oneRate = $derived($settings.pay_rates.length <= 1);
   const extras = $derived($settings.supplements.length > 0);
+  const rateNote = $derived.by(() => {
+    if (!data) return '';
+    if (oneRate) {
+      return t(
+        extras ? 'Earnings use your pay rate, {rate}, and your supplements.' : 'Earnings use your pay rate, {rate}.',
+        { rate: formatRate(data.pay_rate) },
+      );
+    }
+    return t(
+      extras
+        ? 'Each shift earns the pay rate of its own date, and your supplements.'
+        : 'Each shift earns the pay rate of its own date.',
+    );
+  });
   /** The rate of the shifts shown, when they all have the same one. */
   const shownRate = $derived(data?.longest?.entry.rate ?? data?.pay_rate ?? 0);
+  const rateSub = $derived.by(() => {
+    if (data?.mixed_rates) return t(extras ? 'at each shift’s own rate + supplements' : 'at each shift’s own rate');
+    return t(extras ? 'at {rate} + supplements' : 'at {rate}', { rate: formatRate(shownRate) });
+  });
 
   // ── change from the previous period, at the same point ─────────
   const deltas = $derived.by((): Record<'minutes' | 'earnings' | 'avg' | 'days', KpiDelta | null> | null => {
@@ -270,19 +291,19 @@
     const before = previousTotalsAt(data.start, data.end, toIsoDate(new Date()), dayLevel, prev.data.totals);
     if (!before) return null;
     const who = prev.period.phrase;
-    const when = toIsoDate(new Date()) > data.end ? '' : ' at this point';
-    const t = data.totals;
-    const earnDiff = earningsChange(t, before, oneRate && !extras ? data.pay_rate : null);
+    const when = toIsoDate(new Date()) > data.end ? '' : ` ${t('at this point')}`;
+    const now = data.totals;
+    const earnDiff = earningsChange(now, before, oneRate && !extras ? data.pay_rate : null);
     // from whole minutes, not from averages the backend rounded: the same hours read "Same"
     const avgDiff =
-      t.worked_days > 0 && before.worked_days > 0
-        ? Math.round(t.minutes / t.worked_days - before.minutes / before.worked_days)
+      now.worked_days > 0 && before.worked_days > 0
+        ? Math.round(now.minutes / now.worked_days - before.minutes / before.worked_days)
         : null;
     return {
-      minutes: kpiDelta(t.minutes, before.minutes, formatDuration, who, when),
+      minutes: kpiDelta(now.minutes, before.minutes, formatDuration, who, when),
       earnings: kpiDelta(earnDiff, 0, formatMoney, who, when),
       avg: avgDiff !== null ? kpiDelta(avgDiff, 0, formatDuration, who, when) : null,
-      days: kpiDelta(t.worked_days, before.worked_days, (n) => `${n} ${n === 1 ? 'day' : 'days'}`, who, when),
+      days: kpiDelta(now.worked_days, before.worked_days, (n) => tn(n, '1 day', '{n} days'), who, when),
     };
   });
 
@@ -293,6 +314,7 @@
 
   const dateText = (iso: string) => {
     const d = fromIsoDate(iso);
+    if (d && finnish) return dayMonth(d, true);
     return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : iso;
   };
 
@@ -311,7 +333,7 @@
     await showEntry(l.entry);
   }
 
-  const shiftsWord = (n: number) => `${n} ${n === 1 ? 'shift' : 'shifts'}`;
+  const shiftsWord = (n: number) => tn(n, '1 shift', '{n} shifts');
 </script>
 
 <div class="stats">
@@ -325,8 +347,8 @@
       <button
         type="button"
         class="chev lg-gel"
-        aria-label="Previous period"
-        use:tooltip={'Previous period'}
+        aria-label={t('Previous period')}
+        use:tooltip={t('Previous period')}
         disabled={!!rangeError || preset === 'all'}
         onclick={() => stepPeriod(-1)}
       >
@@ -336,16 +358,16 @@
         variant="ghost"
         size="sm"
         disabled={preset !== 'custom' && offset === 0}
-        tooltip="Back to the current period"
+        tooltip={t('Back to the current period')}
         onclick={() => (preset === 'custom' ? pickPreset('month') : (offset = 0))}
       >
-        Now
+        {t('Now')}
       </Button>
       <button
         type="button"
         class="chev lg-gel"
-        aria-label="Next period"
-        use:tooltip={'Next period'}
+        aria-label={t('Next period')}
+        use:tooltip={t('Next period')}
         disabled={!!rangeError || preset === 'all'}
         onclick={() => stepPeriod(1)}
       >
@@ -354,13 +376,13 @@
     </div>
 
     <div class="controls">
-      <Segmented value={preset} options={PRESETS} label="Range" size="sm" onchange={pickPreset} />
-      <Segmented bind:value={granularity} options={granOptions} label="Group by" size="sm" />
+      <Segmented value={preset} options={PRESETS} label={t('Range')} size="sm" onchange={pickPreset} />
+      <Segmented bind:value={granularity} options={granOptions} label={t('Group by')} size="sm" />
     </div>
 
     {#if preset === 'custom'}
       <div class="custom" transition:fly={{ y: -6 }}>
-        <span class="lbl" id="stats-from">From</span>
+        <span class="lbl" id="stats-from">{t('From')}</span>
         <button
           bind:this={startBtn}
           type="button"
@@ -372,7 +394,7 @@
         >
           <Icon name="calendar" size={15} /><span id="stats-from-v">{dateText(custom.start)}</span>
         </button>
-        <span class="lbl" id="stats-to">to</span>
+        <span class="lbl" id="stats-to">{t('to##date')}</span>
         <button
           bind:this={endBtn}
           type="button"
@@ -393,35 +415,35 @@
     <GlassCard class="state" tag="section">
       <Icon name="error" size={28} />
       <p>{error}</p>
-      <Button variant="primary" icon="refresh" onclick={refresh}>Try again</Button>
+      <Button variant="primary" icon="refresh" onclick={refresh}>{t('Try again')}</Button>
     </GlassCard>
   {:else if !data}
     <div class="kpis" aria-hidden="true">
       {#each Array(6) as _, i (i)}<div class="tile-skel glass"></div>{/each}
     </div>
-    <div class="center"><Spinner size={28} label="Loading stats" /></div>
+    <div class="center"><Spinner size={28} label={t('Loading stats')} /></div>
   {:else}
     <p class="note" in:fade>
       <Icon name="info" size={14} />
       <span>
-        {#if oneRate}
-          Earnings use your pay rate, {formatMoney(data.pay_rate)}/h{extras ? ', and your supplements' : ''}.
-        {:else}
-          Each shift earns the pay rate of its own date{extras ? ', and your supplements' : ''}.
-        {/if}
+        {rateNote}
         {#if data.open_entries > 0}
-          {shiftsWord(data.open_entries)} without an end time {data.open_entries === 1 ? 'is' : 'are'} left out.
+          {tn(
+            data.open_entries,
+            '1 shift without an end time is left out.',
+            '{n} shifts without an end time are left out.',
+          )}
         {/if}
       </span>
-      {#if loading}<Spinner size={14} label="Updating" />{/if}
+      {#if loading}<Spinner size={14} label={t('Updating')} />{/if}
       {#if error}<span class="err" role="alert">{error}</span>{/if}
     </p>
 
-    <section class="kpis" aria-label="Summary" class:busy={loading}>
+    <section class="kpis" aria-label={t('Summary')} class:busy={loading}>
       <div in:fly={{ y: 14, delay: stagger(0, 50) }}>
         <KpiTile
           icon="clock"
-          label="Total hours"
+          label={t('Total hours')}
           value={data.totals.minutes}
           format={formatDuration}
           tone="violet"
@@ -433,33 +455,33 @@
       <div in:fly={{ y: 14, delay: stagger(1, 50) }}>
         <KpiTile
           icon="euro"
-          label="Earnings"
+          label={t('Earnings')}
           value={data.totals.earnings}
           format={formatMoney}
           tone="cyan"
           delay={60}
           delta={deltas?.earnings}
         >
-          {#snippet sub()}{data!.mixed_rates ? 'at each shift’s own rate' : `at ${formatMoney(shownRate)}/h`}{extras ? ' + supplements' : ''}{/snippet}
+          {#snippet sub()}{rateSub}{/snippet}
         </KpiTile>
       </div>
       <div in:fly={{ y: 14, delay: stagger(2, 50) }}>
         <KpiTile
           icon="chart"
-          label="Avg per worked day"
+          label={t('Avg per worked day')}
           value={data.avg_per_worked_day.minutes}
           format={formatDuration}
           tone="magenta"
           delay={120}
           delta={deltas?.avg}
         >
-          {#snippet sub()}{formatMoney(data!.avg_per_worked_day.earnings)} per day{/snippet}
+          {#snippet sub()}{t('{money} per day', { money: formatMoney(data!.avg_per_worked_day.earnings) })}{/snippet}
         </KpiTile>
       </div>
       <div in:fly={{ y: 14, delay: stagger(3, 50) }}>
         <KpiTile
           icon="flame"
-          label="Longest shift"
+          label={t('Longest shift')}
           value={data.longest?.minutes ?? 0}
           format={formatDuration}
           tone="amber"
@@ -477,7 +499,7 @@
       <div in:fly={{ y: 14, delay: stagger(4, 50) }}>
         <KpiTile
           icon="calendar"
-          label="Days worked"
+          label={t('Days worked')}
           value={data.totals.worked_days}
           format={(n) => String(Math.round(n))}
           tone="teal"
@@ -486,9 +508,16 @@
         >
           {#snippet sub()}
             {#if targetBuckets > 0 && !empty}
-              {metTarget} of {targetBuckets} {unit === 'day' ? 'worked days' : `${unitWord}s`} at target
+              {t(
+                unit === 'day'
+                  ? '{met} of {n} worked days at target'
+                  : unit === 'week'
+                    ? '{met} of {n} weeks at target'
+                    : '{met} of {n} months at target',
+                { met: metTarget, n: targetBuckets },
+              )}
             {:else}
-              {data!.totals.worked_days === 1 ? 'day' : 'days'} with hours
+              {t(data!.totals.worked_days === 1 ? 'day with hours' : 'days with hours')}
             {/if}
           {/snippet}
         </KpiTile>
@@ -496,7 +525,7 @@
       <div in:fly={{ y: 14, delay: stagger(5, 50) }}>
         <KpiTile
           icon="trophy"
-          label="Achievements"
+          label={t('Achievements')}
           value={unlockedCount($achievements)}
           format={(n) => `${Math.round(n)} / ${achTotal}`}
           tone="amber"
@@ -506,7 +535,7 @@
             <span class="ach">
               {#each latestAch as a (a.id)}<img use:medalImg={medalUrl(a)} alt={a.title} title={a.title} />{/each}
               <button type="button" class="link" onclick={() => void openAchievements()}>
-                {latestAch.length ? 'View all' : 'See what to unlock'}
+                {t(latestAch.length ? 'View all' : 'See what to unlock')}
               </button>
             </span>
           {/snippet}
@@ -518,16 +547,16 @@
       <div in:fly={{ y: 16, delay: stagger(5, 50) }}>
         <GlassCard class="state empty" tag="section" aria-labelledby="stats-empty">
           <span class="empty-orb" aria-hidden="true"><Icon name="chart" size={30} /></span>
-          <h3 id="stats-empty">No shifts in this period</h3>
+          <h3 id="stats-empty">{t('No shifts in this period')}</h3>
           <p>
-            Shifts you clock with the timer or add by hand show up here.
-            {preset === 'all' ? 'Press START on the timer or add a shift.' : 'Try another range, or All time for every shift.'}
+            {t('Shifts you clock with the timer or add by hand show up here.')}
+            {t(preset === 'all' ? 'Press START on the timer or add a shift.' : 'Try another range, or All time for every shift.')}
           </p>
           <div class="empty-actions">
             {#if preset !== 'all'}
-              <Button variant="primary" icon="chart" onclick={() => pickPreset('all')}>Show all time</Button>
+              <Button variant="primary" icon="chart" onclick={() => pickPreset('all')}>{t('Show all time')}</Button>
             {/if}
-            <Button variant="secondary" icon="timer" onclick={() => void navigate('main')}>Go to timer</Button>
+            <Button variant="secondary" icon="timer" onclick={() => void navigate('main')}>{t('Go to timer')}</Button>
           </div>
         </GlassCard>
       </div>
@@ -536,10 +565,10 @@
         <div class="span-2" in:fly={{ y: 16, delay: stagger(5, 50) }}>
           <GlassCard tag="section" padding="18px 20px 14px" aria-labelledby="stats-hours">
             <div class="card-head">
-              <h3 id="stats-hours">Hours per {unitWord}</h3>
+              <h3 id="stats-hours">{hoursPerUnit}</h3>
               <span class="legend-inline">
-                <span class="key bar-key" aria-hidden="true"></span>Hours
-                {#if targetBuckets > 0}<span class="key target-key" aria-hidden="true"></span>Target ({targetHours}h/day){/if}
+                <span class="key bar-key" aria-hidden="true"></span>{t('Hours')}
+                {#if targetBuckets > 0}<span class="key target-key" aria-hidden="true"></span>{t('Target ({hours}/day)', { hours: formatHours(targetHours) })}{/if}
               </span>
               <Button
                 variant="ghost"
@@ -548,14 +577,14 @@
                 aria-pressed={showTable}
                 onclick={() => (showTable = !showTable)}
               >
-                {showTable ? 'Chart' : 'Table'}
+                {t(showTable ? 'Chart' : 'Table')}
               </Button>
             </div>
             {#if showTable}
               <div class="table-wrap" in:fade>
                 <table>
                   <thead>
-                    <tr><th scope="col">{unitWord[0].toUpperCase() + unitWord.slice(1)}</th><th scope="col">Hours</th><th scope="col">Earnings</th><th scope="col">Running total</th><th scope="col">Shifts</th></tr>
+                    <tr><th scope="col">{t(unit === 'day' ? 'Day' : unit === 'week' ? 'Week' : 'Month')}</th><th scope="col">{t('Hours')}</th><th scope="col">{t('Earnings')}</th><th scope="col">{t('Running total')}</th><th scope="col">{t('Shifts')}</th></tr>
                   </thead>
                   <tbody>
                     {#each data.buckets as b, i (b.key)}
@@ -570,7 +599,7 @@
                   </tbody>
                   <tfoot>
                     <tr>
-                      <th scope="row">Total</th>
+                      <th scope="row">{t('Total')}</th>
                       <td class="num">{formatDuration(data.totals.minutes)}</td>
                       <td class="num">{formatMoney(data.totals.earnings)}</td>
                       <td class="num">{formatMoney(data.totals.earnings)}</td>
@@ -583,7 +612,7 @@
               <BarChart
                 buckets={data.buckets}
                 {targets}
-                label="Hours per {unitWord}, {formatRange(range)}"
+                label="{hoursPerUnit}, {formatRange(range)}"
                 granularity={data.granularity}
                 onopen={openBucket}
               />
@@ -594,7 +623,7 @@
         <div in:fly={{ y: 16, delay: stagger(6, 50) }}>
           <GlassCard tag="section" padding="18px 20px 14px" aria-labelledby="stats-earn">
             <div class="card-head">
-              <h3 id="stats-earn">Earnings, running total</h3>
+              <h3 id="stats-earn">{t('Earnings, running total')}</h3>
               <span class="big num">{formatMoney(data.totals.earnings)}</span>
             </div>
             {#if earn && (earnCompare || earn.projected !== null)}
@@ -609,14 +638,18 @@
                   </span>
                 {/if}
                 {#if earn.projected !== null}
-                  <span class="pace-note">On pace for <b class="num">{formatMoney(earn.projected)}</b> by {shortDate(data.end)}</span>
+                  <span class="pace-note">
+                    <Rich text={t('On pace for {money} by {date}')} date={shortDate(data.end)}>
+                      {#snippet money()}<b class="num">{formatMoney(earn!.projected!)}</b>{/snippet}
+                    </Rich>
+                  </span>
                 {/if}
               </p>
             {/if}
             {#if earn}
               <span class="legend-inline earn-legend" aria-hidden="true">
-                <span class="key line-key"></span>Earned
-                {#if paceDrawn}<span class="key pace-key"></span>Pace{/if}
+                <span class="key line-key"></span>{t('Earned')}
+                {#if paceDrawn}<span class="key pace-key"></span>{t('Pace')}{/if}
                 {#if earn.previous && prev && data.buckets.length > 1}<span class="key prev-key"></span>{prev.period.name}{/if}
               </span>
               <AreaChart
@@ -624,7 +657,7 @@
                 model={earn}
                 previousName={prev?.period.name}
                 granularity={data.granularity}
-                label="Running total of earnings, {formatRange(range)}"
+                label={t('Running total of earnings, {range}', { range: formatRange(range) })}
               />
             {/if}
           </GlassCard>
@@ -633,13 +666,13 @@
         <div in:fly={{ y: 16, delay: stagger(7, 50) }}>
           <GlassCard tag="section" padding="18px 20px" aria-labelledby="stats-jobs">
             <div class="card-head">
-              <h3 id="stats-jobs">By job / shift</h3>
-              <Segmented bind:value={jobMetric} options={JOB_METRICS} label="Measure jobs by" size="sm" />
+              <h3 id="stats-jobs">{t('By job / shift')}</h3>
+              <Segmented bind:value={jobMetric} options={JOB_METRICS} label={t('Measure jobs by')} size="sm" />
             </div>
             <DonutChart
               {slices}
               metric={jobMetric}
-              label="{jobMetric === 'shifts' ? 'Shifts' : 'Hours'} by job or shift"
+              label={t(jobMetric === 'shifts' ? 'Shifts by job or shift' : 'Hours by job or shift')}
             />
           </GlassCard>
         </div>
@@ -729,6 +762,16 @@
       grid-template-areas:
         'title controls nav'
         'custom custom custom';
+    }
+  }
+  /* the longer Finnish choices leave the title no room on one row */
+  @media (min-width: 1100px) and (max-width: 1279.98px) {
+    :global(:root[lang='fi']) .bar {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        'title nav'
+        'controls controls'
+        'custom custom';
     }
   }
   .title {

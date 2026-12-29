@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../../lib/i18n';
   import type { ConfirmRendererProps } from '../../lib/stores/confirm';
   import Button from '../../lib/ui/Button.svelte';
   import Modal from '../../lib/ui/Modal.svelte';
@@ -18,8 +19,8 @@
   }
 
   const DESC: Record<string, string> = {
-    now: 'The shift starts at the current time.',
-    earlier: 'Back-dates the start; the elapsed time counts from then.',
+    now: t('The shift starts at the current time.'),
+    earlier: t('Back-dates the start; the elapsed time counts from then.'),
   };
   const cards = $derived(request.options.filter((o) => o.id !== 'cancel'));
 </script>
@@ -48,7 +49,7 @@
   </div>
   {#snippet footer()}
     {#if request.options.some((o) => o.id === 'cancel')}
-      <Button variant="ghost" data-choice="cancel" onclick={() => pick('cancel')}>Cancel</Button>
+      <Button variant="ghost" data-choice="cancel" onclick={() => pick('cancel')}>{t('Cancel')}</Button>
     {/if}
   {/snippet}
 </Modal>
