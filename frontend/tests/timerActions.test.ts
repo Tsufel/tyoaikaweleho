@@ -8,6 +8,8 @@ const fakeApi = vi.hoisted(() => ({
   timer_stop: vi.fn(),
   timer_stop_at: vi.fn(),
   timer_adjust: vi.fn(),
+  timer_pause: vi.fn(),
+  timer_resume: vi.fn(),
   close_app: vi.fn(),
   get_timer: vi.fn(),
   bootstrap: vi.fn(),
@@ -314,10 +316,115 @@ describe('stop at / adjust (§6.3a)', () => {
     expect(get(toasts).at(-1)?.message).toBe('changed');
   });
 
+  it('a refused start goes back to the caller, without a dialog', async () => {
+    setTimer(running);
+    const refused = { ok: false, status: 'invalid', field: 'time', message: 'paused at 11:30', timer: running };
+    fakeApi.timer_adjust.mockResolvedValueOnce(refused);
+    expect(await actions.adjustShift('11:45', null)).toEqual(refused);
+    expect(get(dialogs)).toEqual([]);
+  });
+
   it('adjust does nothing while idle', async () => {
     setTimer(idle);
     await actions.adjustShift('08:30', null);
     expect(fakeApi.timer_adjust).not.toHaveBeenCalled();
+  });
+});
+
+describe('pause', () => {
+  const paused: TimerState = { ...running, pauses: [[Date.now() - 600_000, null]] };
+
+  it('F6 pauses a running shift and resumes a paused one', async () => {
+    setTimer(running);
+    fakeApi.timer_pause.mockResolvedValueOnce({ ok: true, status: 'ok', timer: paused });
+    fakeApi.timer_resume.mockResolvedValueOnce({ ok: true, status: 'ok', timer: running });
+    await actions.togglePause();
+    expect(get(timer)).toEqual(paused);
+    await actions.togglePause();
+    expect(get(timer)).toEqual(running);
+    expect(fakeApi.timer_pause).toHaveBeenCalledOnce();
+    expect(fakeApi.timer_resume).toHaveBeenCalledOnce();
+  });
+
+  it('F6 says what it did only where the timer is out of sight', async () => {
+    const pane = document.body.appendChild(document.createElement('div'));
+    pane.id = 'pane-timer';
+    fakeApi.timer_pause.mockResolvedValue({ ok: true, status: 'ok', timer: paused });
+    fakeApi.timer_resume.mockResolvedValue({ ok: true, status: 'ok', timer: running });
+    setTimer(running);
+    const before = get(toasts).length;
+    await actions.togglePause();
+    expect(get(toasts).length).toBe(before);
+    pane.classList.add('hidden');   // narrow window, on Shifts
+    await actions.togglePause();
+    expect(get(toasts).at(-1)?.message).toBe('Timer running again');
+    pane.remove();   // Stats
+    await actions.togglePause();
+    expect(get(toasts).at(-1)?.message).toBe('Timer paused');
+    fakeApi.timer_pause.mockReset();
+    fakeApi.timer_resume.mockReset();
+  });
+
+  it('the clock-out fire goes by the time on the ring, without the pauses', async () => {
+    const from = running.start_epoch_ms!;
+    const min = 60_000;
+    setTimer({ ...running, pauses: [[from + 180 * min, from + 240 * min]] });
+    fakeApi.timer_stop.mockResolvedValueOnce({ ok: true, status: 'saved', entry: { id: 'p', date: '2026-10-29', minutes: 420, gross_minutes: 510, break_minutes: 90 }, timer: idle });
+    await actions.stopShift('button');
+    expect(fx).toEqual([{ kind: 'blast', minutes: 450 }]);
+  });
+
+  it('does nothing while idle', async () => {
+    setTimer(idle);
+    await actions.togglePause();
+    expect(fakeApi.timer_pause).not.toHaveBeenCalled();
+    expect(fakeApi.timer_resume).not.toHaveBeenCalled();
+  });
+
+  it('a shift that ended meanwhile is told and re-read', async () => {
+    setTimer(running);
+    fakeApi.get_timer.mockResolvedValueOnce({ ok: true, status: 'ok', timer: idle });
+    fakeApi.timer_pause.mockResolvedValueOnce({ ok: false, status: 'error', error: { code: 'not_running', message: 'No shift is running.' } });
+    await actions.pauseShift();
+    expect(get(timer).running).toBe(false);
+    expect(get(toasts).at(-1)?.message).toBe('No shift is running.');
+  });
+
+  it('a stop that ended at the pause says so', async () => {
+    setTimer(paused);
+    fakeApi.timer_stop.mockResolvedValueOnce({ ok: true, status: 'saved', entry: { id: 'p', date: '2026-10-29', minutes: 60, gross_minutes: 60, break_minutes: 0 }, timer: idle, ended_at_pause: true });
+    await actions.stopShift('button');
+    expect(get(toasts).at(-1)?.message).toContain('Ended when you paused');
+  });
+});
+
+describe('stop asked for by the tray', () => {
+  it('runs the normal stop', async () => {
+    setTimer(running);
+    fakeApi.timer_stop.mockResolvedValueOnce(needs('stop_shift', ['stop', 'keep'], 'stop', 'keep'));
+    fakeApi.timer_stop.mockResolvedValueOnce({ ok: false, status: 'cancelled', timer: running });
+    script = ['keep'];
+    await actions.requestStop();
+    expect(fakeApi.timer_stop.mock.calls[0][0]).toBe('button');
+    expect(shown.map((d) => d.kind)).toEqual(['stop_shift']);
+  });
+
+  it('asks only once while a stop is already under way', async () => {
+    setTimer(running);
+    let answer!: (r: unknown) => void;
+    fakeApi.timer_stop.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const first = actions.stopShift('button');
+    await actions.requestStop();
+    expect(fakeApi.timer_stop).toHaveBeenCalledOnce();
+    answer({ ok: false, status: 'cancelled', timer: running });
+    await first;
+  });
+
+  it('does nothing when the shift has ended by then', async () => {
+    setTimer(idle);
+    fakeApi.get_timer.mockResolvedValueOnce({ ok: true, status: 'ok', timer: idle });
+    await actions.requestStop();
+    expect(fakeApi.timer_stop).not.toHaveBeenCalled();
   });
 });
 

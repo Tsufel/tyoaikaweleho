@@ -199,8 +199,8 @@ export interface Rounding {
   step: RoundStep;
 }
 
-/** A timer save whose times the rounding changed: `before` is the shift with
- *  its exact times; Keep exact = `revert_entry(before, token)`. */
+/** A timer save whose times or break the rounding changed: `before` is the
+ *  shift with its exact ones; Keep exact = `revert_entry(before, token)`. */
 export interface RoundedSave {
   before: WorkEntry;
   token: string;
@@ -266,6 +266,26 @@ export interface BreakRule {
   deduct_minutes: number;
 }
 
+/** Settings → Reminders: Windows notifications, each shown once. */
+export interface Reminders {
+  /** The timer has run for long_hours, or a pause has lasted an hour. */
+  long: boolean;
+  /** A whole number, 1–23. */
+  long_hours: number;
+  /** No shift started on a chosen day. */
+  start: boolean;
+  start_time: HHMM;
+  /** Monday = 0; unique, in order, at least one while start is on. */
+  start_days: number[];
+}
+
+/** Start with Windows; the registry's own state. */
+export interface Autostart {
+  /** The packaged Windows app only. */
+  available: boolean;
+  on: boolean;
+}
+
 export type EditableField = 'time_in' | 'time_out';
 
 export interface WeekGroup {
@@ -295,6 +315,9 @@ export interface MonthData {
 
 // ── Timer & recovery ─────────────────────────────────────────────
 
+/** A pause of the running shift, epoch ms; no end while it's still on. */
+export type Pause = [start_ms: number, end_ms: number | null];
+
 export interface TimerState {
   running: boolean;
   start_iso: IsoDateTime | null;
@@ -305,6 +328,8 @@ export interface TimerState {
   default_start_time: HHMM;
   pay_rate: number;
   recovery_pending: boolean;
+  /** In order; paused = the last one has no end. [] when none or idle. */
+  pauses: Pause[];
 }
 
 export type StartMode = 'now' | 'at';
@@ -316,15 +341,24 @@ export interface Recovery {
   start_epoch_ms: number;
   job_shift: string;
   elapsed_minutes: number;
-  /** Elapsed >= 8 h: suggested_end is the 8-hour mark. */
+  /** suggested_end is a guess, the 8-hour mark: elapsed >= 8 h, or >= 24 h for a paused shift. */
   over_limit: boolean;
+  /** A paused shift: when the pause began. */
   suggested_end: HHMM;
+  pauses: Pause[];
 }
 
 export type TimerResult = Result<{ timer: TimerState }>;
 /** overlap_warning: the saved shift overlaps other entries (show as a warning).
- *  rounded: Settings → Round shift times changed the saved times. */
-export type StopResult = Result<{ timer: TimerState; entry?: EntryRow; overlap_warning?: string; rounded?: RoundedSave }>;
+ *  rounded: Settings → Round shift times changed the saved times or break.
+ *  ended_at_pause: the shift was paused, so it ends when the pause began. */
+export type StopResult = Result<{
+  timer: TimerState;
+  entry?: EntryRow;
+  overlap_warning?: string;
+  rounded?: RoundedSave;
+  ended_at_pause?: boolean;
+}>;
 export type RecoveryResult = Result<{
   timer: TimerState;
   entry?: EntryRow;
@@ -361,6 +395,10 @@ export interface UiPrefs {
   pet_skin: PetSkinId;
   /** In-app UI zoom, percent: 80–150 in steps of 10 (lib/zoom.ts). Default 100. */
   zoom: number;
+  /** An icon by the Windows clock. Default true. */
+  tray_icon: boolean;
+  /** The window's X leaves the app by the clock; needs tray_icon. Default false. */
+  close_to_tray: boolean;
 }
 
 export type PetKind = 'off' | 'familiar' | 'wizard';
@@ -414,6 +452,8 @@ export interface Settings {
   /** The rate history by date, one row or more; `pay_rate` is today's. */
   pay_rates: PayRateRow[];
   break_rule: BreakRule;
+  reminders: Reminders;
+  autostart: Autostart;
   ui_prefs: UiPrefs;
 }
 
@@ -438,6 +478,8 @@ export interface SettingsDraft {
   pay_rates?: PayRateRow[];
   /** Left out = unchanged. */
   break_rule?: BreakRule;
+  /** Left out = unchanged. */
+  reminders?: Reminders;
   ui_prefs: UiPrefs;
 }
 
@@ -680,6 +722,9 @@ export interface Api {
     confirm?: ConfirmList,
   ): Promise<TimerResult>;
   timer_stop(source: StopSource, confirm?: ConfirmList): Promise<StopResult>;
+  /** Pausing twice, or resuming a running clock, is ok. */
+  timer_pause(): Promise<TimerResult>;
+  timer_resume(): Promise<TimerResult>;
   timer_discard(confirm?: ConfirmList): Promise<TimerResult>;
   // get_recovery: re-offer recovery without re-running bootstrap
   get_recovery(): Promise<GetRecoveryResult>;
@@ -720,6 +765,7 @@ export interface Api {
   get_settings(): Promise<SettingsResult>;
   save_settings(draft: SettingsDraft): Promise<SettingsResult>;
   save_ui_prefs(prefs: Partial<UiPrefs>): Promise<Result<{ settings: Settings }>>;
+  set_autostart(on: boolean): Promise<Result<{ settings: Settings }>>;
   add_job_shift(name: string): Promise<Result<{ added: boolean; shifts: string[] }>>;
 
   // your data: folder, backups, restore (Settings → Your data)
@@ -789,7 +835,9 @@ export interface EventMap {
   'dlc:update': { version: string };
   'dlc:status': DlcStatus;
   'timer:changed': TimerState;
-  'data:changed': { reason: 'import' | 'ocr' | 'recovery' | 'restore' | 'restore_backup' };
+  /** Stop from the tray needs an answer: run the page's normal STOP. */
+  'timer:stop-requested': {};
+  'data:changed': { reason: 'import' | 'ocr' | 'recovery' | 'restore' | 'restore_backup' | 'timer' };
 }
 
 export type EventName = keyof EventMap;
@@ -803,6 +851,7 @@ export interface EventDetail<N extends EventName = EventName> {
 
 export type CommandName =
   | 'timer.toggle'
+  | 'timer.pause'
   | 'entry.add'
   | 'entry.edit'
   | 'entry.delete'

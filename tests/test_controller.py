@@ -438,13 +438,15 @@ def test_discard_stale(env):
 
 # ── stop at / adjust the running shift ───────────────────────────────────────
 
-def test_running_start_follows_the_timer(env):
+def test_clock_follows_the_timer(env):
     ctrl, clock = env
-    assert ctrl.running_start() is None
+    assert ctrl.clock() is None
     token = _started(ctrl, clock)
-    assert ctrl.running_start() == T0
+    now = ctrl.clock()
+    assert now["start"] == T0 and now["pauses"] == []
+    assert now["job_shift"] == ctrl.timer_state()["job_shift"]
     ctrl.timer_discard(_answer("discard_shift", "discard", token))
-    assert ctrl.running_start() is None
+    assert ctrl.clock() is None
 
 
 def test_stop_at_saves_the_given_end(env, tmp_timer):
@@ -1106,7 +1108,7 @@ def test_get_settings_defaults(env):
     assert s["ui_prefs"] == {"lulz": False, "reduce_effects": False, "lulz_sound": False,
                              "liquid_glass": False, "target_hours": 8.0, "pet": "off",
                              "pet_name": "", "pet_hint_seen": False, "pet_skin": "classic",
-                             "zoom": 100}
+                             "zoom": 100, "tray_icon": True, "close_to_tray": False}
 
 
 def test_save_settings(env):

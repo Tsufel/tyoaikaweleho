@@ -81,7 +81,7 @@ def _emitted() -> dict[str, list[ast.Call]]:
 
 
 def _event_map() -> dict[str, str]:
-    return dict(re.findall(r"^  '([\w:]+)': (.*);$", _ts_block("EventMap"), re.M))
+    return dict(re.findall(r"^  '([\w:-]+)': (.*);$", _ts_block("EventMap"), re.M))
 
 
 def test_emitted_events_are_the_event_map():

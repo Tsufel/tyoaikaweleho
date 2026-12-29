@@ -4,6 +4,7 @@ import type {
   DlcStatus,
   ExportFormat,
   PayRateRow,
+  Reminders,
   RoundMode,
   RoundStep,
   Settings,
@@ -12,8 +13,9 @@ import type {
 } from '../../lib/api/types';
 import { BREAK_RULE_DEFAULT, breakRuleError } from '../../lib/breaks';
 import { PAY_RATES_START, rateOn, withoutRepeats, withRateFrom } from '../../lib/pay';
+import { REMINDERS_DEFAULT, remindersError } from '../../lib/reminders';
 import { SHORTCUT_GROUPS } from '../../lib/shortcutList';
-import { parseDateInput, parsePayRate, toIsoDate } from '../../lib/time';
+import { parseDateInput, parsePayRate, parseTimeInput, toIsoDate } from '../../lib/time';
 
 /** Which shifts a changed pay rate counts for. */
 export type PayFrom = 'today' | 'date' | 'all';
@@ -45,6 +47,13 @@ export interface SettingsForm {
   break_shift: string;
   /** Minutes. */
   break_deduct: string;
+  remind_long: boolean;
+  /** Whole hours. */
+  remind_hours: string;
+  remind_start: boolean;
+  remind_time: string;
+  /** Monday = 0. */
+  remind_days: number[];
 }
 
 export type FormField =
@@ -56,7 +65,8 @@ export type FormField =
   | 'employee_name'
   | 'manager_name'
   | 'rounding'
-  | 'break_rule';
+  | 'break_rule'
+  | 'reminders';
 
 export const TARGET_MIN = 1;
 export const TARGET_MAX = 24;
@@ -139,8 +149,36 @@ export function breakRuleOf(f: SettingsForm): BreakRule {
   return !rule.enabled && breakRuleError(rule) ? { ...BREAK_RULE_DEFAULT } : rule;
 }
 
+// ── Reminders ────────────────────────────────────────────────────
+
+/** The form's reminders. As with the break, what can't be read isn't let
+ *  through, unless its reminder is off and the field isn't on screen. */
+export function remindersOf(f: SettingsForm): Reminders {
+  const hours = /^\d{1,2}$/.test(f.remind_hours.trim()) ? Number(f.remind_hours) : NaN;
+  const hoursOk = hours >= 1 && hours <= 23;
+  return {
+    long: !!f.remind_long,
+    long_hours: f.remind_long || hoursOk ? hours : REMINDERS_DEFAULT.long_hours,
+    start: !!f.remind_start,
+    start_time: parseTimeInput(f.remind_time) ?? (f.remind_start ? f.remind_time.trim() : REMINDERS_DEFAULT.start_time),
+    start_days: [...f.remind_days].sort((a, b) => a - b),
+  };
+}
+
+/** The reminder field a refused save is about. */
+export function reminderFault(f: SettingsForm): 'hours' | 'time' | 'days' {
+  const r = remindersOf(f);
+  if (remindersError({ ...REMINDERS_DEFAULT, long_hours: r.long_hours })) return 'hours';
+  return r.start && !r.start_days.length && parseTimeInput(f.remind_time) ? 'days' : 'time';
+}
+
+export function toggleDay(days: readonly number[], day: number): number[] {
+  return days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort((a, b) => a - b);
+}
+
 export function formFromSettings(s: Settings, today: string = toIsoDate(new Date())): SettingsForm {
   const rule = s.break_rule ?? BREAK_RULE_DEFAULT;
+  const remind = s.reminders ?? REMINDERS_DEFAULT;
   const rows = s.pay_rates?.length ? s.pay_rates : [{ from: PAY_RATES_START, rate: s.pay_rate }];
   // not s.pay_rate alone: a planned raise may have started since it was loaded
   const rate = rateOn(rows, today);
@@ -161,6 +199,11 @@ export function formFromSettings(s: Settings, today: string = toIsoDate(new Date
     break_enabled: !!rule.enabled,
     break_shift: hoursText(rule.min_shift_minutes),
     break_deduct: String(rule.deduct_minutes),
+    remind_long: remind.long,
+    remind_hours: String(remind.long_hours),
+    remind_start: remind.start,
+    remind_time: remind.start_time,
+    remind_days: [...remind.start_days],
   };
 }
 
@@ -183,6 +226,11 @@ export function snapshot(f: SettingsForm): string {
     !!f.break_enabled,
     f.break_shift.trim(),
     f.break_deduct.trim(),
+    !!f.remind_long,
+    f.remind_hours.trim(),
+    !!f.remind_start,
+    f.remind_time.trim(),
+    f.remind_days,
   ]);
 }
 
@@ -205,6 +253,7 @@ export function draftFromForm(f: SettingsForm, live: Settings): SettingsDraft {
     manager_name: f.manager_name.trim(),
     rounding: { enabled: !!f.round_enabled, mode: f.round_mode, step: Number(f.round_step) as RoundStep },
     break_rule: breakRuleOf(f),
+    reminders: remindersOf(f),
     ui_prefs: { ...live.ui_prefs, target_hours: f.target_hours },
   };
 }
@@ -233,6 +282,7 @@ export function fieldOf(name: string | undefined): FormField | null {
     case 'manager_name':
     case 'rounding':
     case 'break_rule':
+    case 'reminders':
       return name;
     default:
       return null;

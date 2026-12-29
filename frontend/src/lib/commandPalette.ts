@@ -4,6 +4,7 @@ import { hasCommand } from './shortcuts';
 import { SHORTCUT_LABELS } from './shortcutList';
 import { route } from './stores/app';
 import { month } from './stores/entries';
+import { timer } from './stores/timer';
 import { undoAvailable } from './stores/toasts';
 
 // ── The command palette (Ctrl+K) ────────────────────────────────
@@ -28,6 +29,7 @@ const MAIN_STATS: Route[] = ['main', 'stats'];
 
 export const PALETTE_ITEMS: PaletteItem[] = [
   { cmd: 'timer.toggle', label: 'Start or stop the timer', keywords: 'clock shift', routes: MAIN_STATS },
+  { cmd: 'timer.pause', label: 'Pause or resume the timer', keywords: 'break lunch', routes: MAIN_STATS, when: () => get(timer).running },
   { cmd: 'entry.add', label: 'Add a shift', keywords: 'new entry hours', routes: MAIN },
   // the filter box only shows when the month has shifts
   { cmd: 'entry.filter', label: 'Filter the month', keywords: 'search find', routes: MAIN, when: () => (get(month)?.entries.length ?? 0) > 0 },

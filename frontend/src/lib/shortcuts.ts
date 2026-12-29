@@ -78,6 +78,9 @@ export function bindingFor(e: KeyboardEvent): Binding | null {
   if (!ctrl && !e.shiftKey && k === 'F5') {
     return { cmd: 'timer.toggle', typing: true, routes: ['main', 'stats'], alwaysPrevent: true };
   }
+  if (!ctrl && !e.shiftKey && k === 'F6') {
+    return { cmd: 'timer.pause', typing: true, routes: ['main', 'stats'], alwaysPrevent: true };
+  }
   // the cheat sheet: '?' is Shift+/ (or Shift++ on a Finnish keyboard)
   if (!ctrl && k === '?') return { cmd: 'help.shortcuts', routes: ALL_ROUTES };
   if (!ctrl && !e.shiftKey && k === 'F1') {

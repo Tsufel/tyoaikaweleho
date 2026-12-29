@@ -19,7 +19,7 @@ const spies = vi.hoisted(() => {
     queueMicrotask(() => a.onfinish?.());
     return a as unknown as Animation;
   };
-  return { stopShiftAt: vi.fn(), adjustShift: vi.fn(), stopShift: vi.fn() };
+  return { stopShiftAt: vi.fn(), adjustShift: vi.fn(), stopShift: vi.fn(), togglePause: vi.fn() };
 });
 
 vi.mock('../src/lib/api/bridge', () => ({ api: {}, ready: Promise.resolve(), isMock: true }));
@@ -28,9 +28,11 @@ vi.mock('../src/views/timer/timerActions', async (importOriginal) => ({
   stopShiftAt: spies.stopShiftAt,
   adjustShift: spies.adjustShift,
   stopShift: spies.stopShift,
+  togglePause: spies.togglePause,
 }));
 
 const { setTimer, IDLE_TIMER } = await import('../src/lib/stores/timer');
+const { busy } = await import('../src/views/timer/timerActions');
 const { default: TimerView } = await import('../src/views/timer/TimerView.svelte');
 
 const running: TimerState = {
@@ -126,7 +128,7 @@ describe('STOP bar', () => {
     render(TimerView);
     await stopMenu();
     const items = screen.getAllByRole('menuitem').map((b) => b.textContent?.trim());
-    expect(items).toEqual(['Stop now F5', 'Stop at an earlier time…', 'Change the start time…', 'Change the job…']);
+    expect(items).toEqual(['Stop now F5', 'Stop at an earlier time…', 'Pause F6', 'Change the start time…', 'Change the job…']);
     expect(spies.stopShift).not.toHaveBeenCalled();
   });
 
@@ -227,5 +229,83 @@ describe('running shift editors', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Support' }));
     await submit(' Kitchen ');
     expect(spies.adjustShift).toHaveBeenCalledWith(null, 'Kitchen');
+  });
+});
+
+describe('pause', () => {
+  const at = (h: number, m: number) => new Date(2026, 9, 29, h, m).getTime();
+  const paused: TimerState = { ...running, pauses: [[at(11, 30), null]] };
+  const pauseButton = (name: RegExp) =>
+    screen.getAllByRole('button', { name }).find((b) => b.getAttribute('aria-keyshortcuts') === 'F6')!;
+
+  it('has no pause button while idle', () => {
+    setTimer(IDLE_TIMER);
+    render(TimerView);
+    expect(document.querySelector('[aria-keyshortcuts="F6"]')).toBeNull();
+  });
+
+  it('the button under STOP pauses, and turns into Resume', async () => {
+    render(TimerView);
+    await fireEvent.click(pauseButton(/Pause/));
+    expect(spies.togglePause).toHaveBeenCalledOnce();
+    setTimer(paused);
+    await tick();
+    expect(pauseButton(/Resume/)).toBeTruthy();
+    expect(document.querySelector('.pill')!.textContent).toContain('Paused');
+    expect(screen.getByText('Paused since', { exact: false }).textContent).toContain('11:30');
+  });
+
+  it('the stop menu offers it too', async () => {
+    setTimer(paused);
+    render(TimerView);
+    await stopMenu('Resume');
+    expect(spies.togglePause).toHaveBeenCalledOnce();
+  });
+
+  it('names the day once midnight has passed, though the clock stands still', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      vi.setSystemTime(at(22, 0));
+      setTimer(paused);
+      render(TimerView);
+      await showDetails();
+      const line = () => document.querySelector('.timer')!.textContent!;
+      expect(line()).toContain('Paused since 11:30');
+      vi.setSystemTime(at(32, 0));
+      vi.advanceTimersByTime(1100);
+      await tick();
+      expect(line()).toContain('Started 09:00 (yesterday)');
+      expect(line()).toContain('Paused since Thu 11:30');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([['Pause', () => pauseButton(/Pause/)], ['STOP', stopBar]])('%s gets its focus back after a call', async (_, button) => {
+    render(TimerView);
+    button().focus();
+    busy.set(true);
+    await tick();
+    button().blur();   // Chromium does this to a disabled button
+    busy.set(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(button()));
+  });
+
+  it('Stop at an earlier time starts from when the pause began', async () => {
+    setTimer(paused);
+    render(TimerView);
+    await stopMenu('Stop at an earlier time');
+    expect((await screen.findByRole('dialog')).querySelector('input')!.value).toBe('11:30');
+  });
+
+  it('a start after the pause began is refused next to its field', async () => {
+    const message = "The shift was paused at 11:30, so it has to start before that.";
+    spies.adjustShift.mockResolvedValueOnce({ ok: false, status: 'invalid', field: 'time', message, timer: paused });
+    setTimer(paused);
+    render(TimerView);
+    await stopMenu('Change the start time');
+    await submit('11:45');
+    await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toContain(message));
+    expect(screen.getByRole('dialog')).toBeTruthy();
   });
 });

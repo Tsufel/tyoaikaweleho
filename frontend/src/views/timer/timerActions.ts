@@ -5,9 +5,11 @@ import type { ConfirmList, EntryRow, HHMM, StartMode, StopResult, StopSource, Ti
 import { alert, reportError } from '../../lib/stores/confirm';
 import { showEntry } from '../../lib/stores/entries';
 import { lulz } from '../../lib/stores/motion';
-import { savedShiftToast } from '../../lib/stores/keepExact';
+import { endedNote, savedShiftToast } from '../../lib/stores/keepExact';
+import { focusTopModal } from '../../lib/stores/modals';
 import { offerRecovery } from '../../lib/stores/recovery';
-import { refreshTimer, setTimer, timer } from '../../lib/stores/timer';
+import { isPaused, refreshTimer, setTimer, timer } from '../../lib/stores/timer';
+import { pausedMs } from '../../lib/pauses';
 import { toast } from '../../lib/stores/toasts';
 import { hhmm } from '../../lib/time';
 import { savedToastText } from './timerLogic';
@@ -100,17 +102,26 @@ export function stopShiftAt(end: HHMM): Promise<StopResult | undefined> {
 
 /** Shared tail of STOP and STOP at: fx, toast, show the saved entry. */
 async function afterStop(r: StopResult): Promise<StopResult> {
+  const was = get(timer);
   if (r.timer) setTimer(r.timer);
   else await refreshTimer();
   if (r.status === 'saved') {
     savedEntry.set(r.entry ?? null);
     burst.update((n) => n + 1);
-    emitFx({ kind: 'blast', minutes: r.entry?.gross_minutes ?? null });
+    // what the ring showed: the shift's own pauses off, an automatic break not
+    const gross = r.entry?.gross_minutes ?? null;
+    const from = was.start_epoch_ms;
+    const paused = gross == null || from == null ? 0 : pausedMs(was.pauses, from, from + gross * 60_000) / 60_000;
+    emitFx({ kind: 'blast', minutes: gross == null ? null : gross - paused });
     if (r.entry) {
       const { minutes: mins, break_minutes: brk } = r.entry;
       const rate = r.entry.rate ?? r.timer?.pay_rate ?? 0;
-      if (r.overlap_warning) savedShiftToast(savedToastText(mins, 0, false, brk), r.rounded, 'warning', 12000, r.overlap_warning);
-      else savedShiftToast(savedToastText(mins, rate, get(lulz), brk), r.rounded, 'success', 4000);
+      const paused = r.ended_at_pause;
+      if (r.overlap_warning) {
+        savedShiftToast(endedNote(savedToastText(mins, 0, false, brk), paused), r.rounded, r.entry, 'warning', 12000, r.overlap_warning);
+      } else {
+        savedShiftToast(endedNote(savedToastText(mins, rate, get(lulz), brk), paused), r.rounded, r.entry, 'success', paused ? 6000 : 4000);
+      }
       await showEntry(r.entry);
     }
   } else if (r.status === 'discarded') {
@@ -127,7 +138,58 @@ async function afterStop(r: StopResult): Promise<StopResult> {
   return r;
 }
 
-/** Fix the running shift's start (HH:MM) and/or job (§6.3a). */
+/** Pause the clock (lunch), or start it again. */
+export function pauseShift(): Promise<TimerResult | undefined> {
+  return setPaused(true);
+}
+export function resumeShift(): Promise<TimerResult | undefined> {
+  return setPaused(false);
+}
+
+function setPaused(on: boolean): Promise<TimerResult | undefined> {
+  return guarded(async () => {
+    const r = await (on ? api.timer_pause() : api.timer_resume());
+    if (r.timer) setTimer(r.timer);
+    if (r.status === 'error') {
+      if (!r.timer) await refreshTimer();
+      if (r.error.code === 'not_running') toast(r.error.message, { tone: 'warning', ms: 5000 });
+      else await reportError(r, on ? 'Could not pause the timer' : 'Could not resume the timer');
+    }
+    return r;
+  });
+}
+
+/** The timer pane is on screen (not on Stats, nor folded away in a narrow window). */
+function timerShown(): boolean {
+  const pane = document.getElementById('pane-timer');
+  return !!pane && !pane.classList.contains('hidden');
+}
+
+/** F6: nothing to do while no shift is running. It works on every page, so
+ *  it says what it did where the timer isn't there to show it. */
+export async function togglePause(): Promise<void> {
+  if (!get(timer).running) return;
+  const on = !get(isPaused);
+  const r = await setPaused(on);
+  if (r?.status === 'ok' && !timerShown()) toast(on ? 'Timer paused' : 'Timer running again', { tone: 'info', ms: 4000 });
+}
+
+/** The tray's Stop needs an answer (timer:stop-requested): the same as the
+ *  STOP button. An open dialog comes first; with a stop already under way
+ *  that dialog is its question. */
+export async function requestStop(): Promise<void> {
+  const open = focusTopModal();
+  if (get(busy)) return;
+  if (open) {
+    toast('Finish this first, then stop the shift.', { tone: 'info', ms: 5000 });
+    return;
+  }
+  if (!get(timer).running) await refreshTimer();
+  if (get(timer).running) await stopShift('button');
+}
+
+/** Fix the running shift's start (HH:MM) and/or job (§6.3a). A refused start
+ *  is for the caller to show, next to its field. */
 export function adjustShift(time: HHMM | null, job: string | null): Promise<TimerResult | undefined> {
   return guarded(async () => {
     const startIso = get(timer).start_iso;
@@ -135,7 +197,7 @@ export function adjustShift(time: HHMM | null, job: string | null): Promise<Time
     const r = await runFlow((c) => api.timer_adjust(startIso, time, job, c));
     if (r.timer) setTimer(r.timer);
     if (r.status === 'invalid') {
-      await alert('Invalid start time', r.message, 'error');
+      if (r.field !== 'time') await alert('Invalid shift name', r.message, 'error');
     } else if (r.status === 'error') {
       if (r.error.code === 'stale' || r.error.code === 'not_running') {
         await refreshTimer();

@@ -45,7 +45,7 @@
   import { animationsActive } from '../../lib/stores/app';
   import { lulz, lulzSound, motion } from '../../lib/stores/motion';
   import { settings } from '../../lib/stores/settings';
-  import { elapsedSeconds, timer } from '../../lib/stores/timer';
+  import { elapsedSeconds, isPaused, timer } from '../../lib/stores/timer';
   import { fireIntensity } from '../../views/timer/timerLogic';
   import { SHAKE, shakeKeyframes } from './choreo';
   import FxOverlay from './FxOverlay.svelte';
@@ -147,14 +147,15 @@
   }
 
   // Milestones: one tracker sample per elapsed tick; stopping resets it.
-  // Crackle bed: only while the shift runs and the ring is on screen.
+  // Crackle bed: only while the shift runs and the ring is on screen. A paused
+  // shift goes quiet but isn't a stop: its milestones aren't played again.
   $effect(() => {
     const running = $timer.running;
     const elapsed = $elapsedSeconds;
     const m = tracker.update(elapsed, running, targetHours);
     // handlers read stores of their own: keep them out of this effect's dependencies
     if (m) untrack(() => emitFx({ kind: 'milestone', m }));
-    const onScreen = running && origin().ring;
+    const onScreen = running && !$isPaused && origin().ring;
     sound.setBed(onScreen ? fireIntensity(elapsed, targetHours) : 0, onScreen);
   });
 

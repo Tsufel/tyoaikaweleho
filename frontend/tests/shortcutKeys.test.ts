@@ -75,6 +75,21 @@ describe('global keys', () => {
     expect(e.defaultPrevented).toBe(true); // never reloads the page
   });
 
+  it('F6 pauses on main and stats, typing or not, and never reaches the page', () => {
+    const fn = bind('timer.pause');
+    press('F6');
+    route.set('stats');
+    press('F6', {}, el('input', { type: 'text' }));
+    expect(fn).toHaveBeenCalledTimes(2);
+    route.set('settings');
+    expect(press('F6').defaultPrevented).toBe(true);
+    route.set('main');
+    const modal = pushModal(() => {});
+    press('F6');
+    modal.release();
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
   it('Ctrl+N is blocked while a modal is open but still prevents a new window', () => {
     const add = bind('entry.add');
     const modal = pushModal(() => {});

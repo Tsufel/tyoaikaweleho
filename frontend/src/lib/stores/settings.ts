@@ -4,6 +4,7 @@ import { onEvent } from '../api/events';
 import type { DlcStatus, Settings, UiPrefs } from '../api/types';
 import { BREAK_RULE_DEFAULT } from '../breaks';
 import { PAY_RATES_START } from '../pay';
+import { REMINDERS_DEFAULT } from '../reminders';
 import { toast } from './toasts';
 
 export const DEFAULT_UI_PREFS: UiPrefs = {
@@ -17,6 +18,8 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   pet_hint_seen: false,
   pet_skin: 'classic',
   zoom: 100,
+  tray_icon: true,
+  close_to_tray: false,
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -33,6 +36,8 @@ export const DEFAULT_SETTINGS: Settings = {
   rounding: { enabled: false, mode: 'nearest', step: 30 },
   pay_rates: [{ from: PAY_RATES_START, rate: 20 }],
   break_rule: { ...BREAK_RULE_DEFAULT },
+  reminders: { ...REMINDERS_DEFAULT },
+  autostart: { available: false, on: false },
   ui_prefs: { ...DEFAULT_UI_PREFS },
 };
 
@@ -92,6 +97,33 @@ export async function saveUiPrefs(prefs: Partial<UiPrefs>): Promise<boolean> {
   if (ok) return true;
   toast(r.message ?? (r.status === 'error' ? r.error.message : 'Could not save the setting'), { tone: 'error', ms: 6000 });
   return false;
+}
+
+let autostartSeq = 0; // a re-read must not undo a toggle made meanwhile
+
+/** Read Start with Windows again: Task Manager can change it behind the app. */
+export async function refreshAutostart(): Promise<void> {
+  const seq = autostartSeq;
+  const r = await api.get_settings();
+  if (r.ok && seq === autostartSeq) settings.set({ ...get(settings), autostart: r.settings.autostart });
+}
+
+/** Start with Windows. Shown at once; what Windows holds wins when it fails. */
+export async function setAutostart(on: boolean): Promise<boolean> {
+  autostartSeq++;
+  const show = (autostart: Settings['autostart']) => settings.set({ ...get(settings), autostart });
+  const before = get(settings).autostart;
+  show({ ...before, on });
+  let saved: Settings['autostart'] | undefined;
+  try {
+    const r = await api.set_autostart(on);
+    if (r.ok) saved = r.settings.autostart;
+    else toast(r.message ?? (r.status === 'error' ? r.error.message : 'Could not change Start with Windows'), { tone: 'error', ms: 6000 });
+  } finally {
+    autostartSeq++;
+    show(saved ?? before);
+  }
+  return !!saved;
 }
 
 onEvent('dlc:status', (s) => dlc.set(s));

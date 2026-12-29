@@ -23,8 +23,11 @@ _MONITOR_DEFAULTTOPRIMARY = 1
 _SW_HIDE = 0
 _SW_SHOWMINIMIZED = 2
 _SW_SHOWMAXIMIZED = 3
+_SW_SHOWMINNOACTIVE = 7
 _SW_RESTORE = 9
 _WPF_RESTORETOMAXIMIZED = 0x2
+_IMAGE_ICON = 1
+_LR_LOADFROMFILE = 0x10
 _ASFW_ANY = -1
 _SYNCHRONIZE = 0x00100000
 _EVENT_MODIFY_STATE = 0x0002
@@ -89,6 +92,11 @@ def _user32():
         dll.IsWindowVisible.restype = wintypes.BOOL
         dll.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
         dll.ShowWindow.restype = wintypes.BOOL
+        dll.LoadImageW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, wintypes.UINT,
+                                   ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        dll.LoadImageW.restype = wintypes.HANDLE
+        dll.DestroyIcon.argtypes = [wintypes.HANDLE]
+        dll.DestroyIcon.restype = wintypes.BOOL
         dll.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
         dll.AllowSetForegroundWindow.restype = wintypes.BOOL
         dll.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
@@ -338,6 +346,54 @@ def bring_to_front(hwnd):
         u.SetForegroundWindow(hwnd)
     except (AttributeError, OSError):
         pass
+
+
+def show_minimized(hwnd, maximized: bool) -> bool:
+    """Put a hidden window on the taskbar only, without taking the focus; it
+    comes back to its normal rect, or maximised. False when it couldn't."""
+    if not (IS_WINDOWS and hwnd):
+        return False
+    try:
+        u = _user32()
+        wp = _WINDOWPLACEMENT()
+        wp.length = ctypes.sizeof(wp)
+        if not u.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+            return False
+        wp.flags = _WPF_RESTORETOMAXIMIZED if maximized else 0
+        wp.showCmd = _SW_SHOWMINNOACTIVE
+        return bool(u.SetWindowPlacement(hwnd, ctypes.byref(wp)))
+    except (AttributeError, OSError):
+        return False
+
+
+def load_icon(path: str, size: int) -> int | None:
+    """HICON of an .ico file at *size* px; free it with destroy_icon."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        return _user32().LoadImageW(None, path, _IMAGE_ICON, size, size, _LR_LOADFROMFILE)
+    except (AttributeError, OSError):
+        return None
+
+
+def destroy_icon(handle: int):
+    """Free an HICON from load_icon or Bitmap.GetHicon."""
+    if not (IS_WINDOWS and handle):
+        return
+    try:
+        _user32().DestroyIcon(handle)
+    except (AttributeError, OSError):
+        pass
+
+
+def is_hidden(hwnd) -> bool:
+    """Not even on the taskbar (a minimised window is not hidden)."""
+    if not (IS_WINDOWS and hwnd):
+        return False
+    try:
+        return not _user32().IsWindowVisible(hwnd)
+    except (AttributeError, OSError):
+        return False
 
 
 def window_state(hwnd) -> dict:

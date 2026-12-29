@@ -5,17 +5,20 @@ import os
 import shutil
 import sys
 import threading
+import time
 import traceback
 from datetime import datetime
 
 import storage
+import updater
 from services import net
 from utils import get_app_dir
 from version import __version__
-from webapp import win32
+from webapp import tray, win32
 from webapp.api import Api
 from webapp.controller import ShiftController
 from webapp.events import EventBus
+from webapp.reminders import Reminders
 
 TITLE = "Työaikaweleho"
 BG_DARK, BG_LIGHT = "#0b0b1a", "#f6f5fb"
@@ -25,7 +28,13 @@ SMOKE_TIMEOUT_S = 30.0
 PLACEMENT_LOCK_TIMEOUT_S = 2.0
 _QUIT_DELAY_S = 0.05
 _HUNG_RENDERER_S = 5.0
-TITLE_TICK_S = 15.0
+TICK_S = 15.0               # window title, tray icon and reminders
+WINDOW_WAIT_S = 20.0
+# tray_icon off: how long the icon stays for a notification
+NOTE_ICON_S = 30.0
+NOTE_ICON_AFTER_S = 2.0     # once Windows says the notification is gone
+QUIT_WAIT_S = 2.0           # Quit in the tray menu: for a hidden page to finish
+DAMAGED_WAIT_S = 600.0      # before the reminders read a damaged data.json again
 
 WEBVIEW2_MISSING = (
     "Työaikaweleho needs the Microsoft Edge WebView2 Runtime, which was not "
@@ -64,13 +73,20 @@ def _is_dark(appearance: str) -> bool:
     return _system_dark()
 
 
-def title_for(start: datetime | None, now: datetime) -> str:
-    """Window title: a running shift's elapsed H:MM first, so it shows on the
-    taskbar button; just the app name while idle."""
-    if start is None:
+def title_for(clock: dict | None, now: datetime) -> str:
+    """Window title: a running shift's worked H:MM first (pauses left out),
+    so it shows on the taskbar button; just the app name while idle.
+    *clock* is controller.clock()."""
+    state = tray.state_of(clock)
+    if state == tray.IDLE:
         return TITLE
-    minutes = max(0, int((now - start).total_seconds() // 60))
-    return f"{minutes // 60}:{minutes % 60:02d} · {TITLE}"
+    if state == tray.PAUSED:
+        return f"Paused · {TITLE}"
+    return f"{tray.h_mm(tray.worked_seconds(clock, now))} · {TITLE}"
+
+
+def icon_path() -> str:
+    return os.path.join(get_app_dir(), "icon.ico")
 
 
 def frontend_index() -> str:
@@ -189,10 +205,11 @@ def webview_storage_path() -> str:
 
 class _Shell:
     """Window plumbing the Api calls into. Runs on js_api worker threads,
-    except the window event handlers noted below."""
+    except the window event handlers noted below. The tray icon lives on the
+    GUI thread: everything that touches self._tray goes through _on_gui."""
 
     def __init__(self, controller: ShiftController, bus: EventBus, smoke: bool,
-                 dark: bool):
+                 dark: bool, start_hidden: bool = False):
         self.window = None
         self._c = controller
         self._bus = bus
@@ -200,7 +217,13 @@ class _Shell:
         self._dark = dark
         self._hwnd = None
         self._placement = None
+        # a copy of ui_prefs: on_closing can't read data.json
+        self._prefs = {"tray_icon": True, "close_to_tray": False}
         if not smoke:
+            try:
+                self._prefs = storage.get_ui_prefs()
+            except (OSError, ValueError):
+                pass   # the same trouble is logged just below
             try:
                 self._placement = storage.get_window_placement()
             except (OSError, ValueError) as exc:
@@ -213,7 +236,22 @@ class _Shell:
         self._quitting = False
         self.ready = threading.Event()
         self.renderer_ok = True
-        self._title_stop = threading.Event()
+        self._tick_stop = threading.Event()
+        # --tray: nothing shows the window until someone asks for it. Except
+        # with an unfinished shift (the PC restarted during it): the page asks
+        # what to do with it, and no reminder comes until that's answered.
+        self._start_hidden = (start_hidden and not smoke
+                              and not controller.session_pending())
+        self.tray_action = None                # api._tray_action, set by run()
+        self._tray: tray.TrayIcon | None = None
+        self._action_busy = threading.Lock()   # one tray action at a time
+        self._note_until: float | None = None  # tray_icon off: icon up for a note
+        self._note_shown = 0.0
+        self._told_where = False               # "still here" is said once a run
+        self._reminders = Reminders()
+        self._remind_after = 0.0
+        self._logged: set = set()
+        self._title = TITLE
 
     # window events ---------------------------------------------------
 
@@ -234,14 +272,34 @@ class _Shell:
     def on_closing(self):
         # GUI thread, synchronous: must not call evaluate_js or block long
         if self._quitting or self._smoke:
+            self._drop_tray()
             return True
-        if (self._close_guard and self._bus.ready and not self._system_close()
-                and not self._bus.stalled(_HUNG_RENDERER_S)):
-            self._bus.emit("close:requested")
-            return False
+        if self._system_close():
+            # someone can still cancel a shutdown, and then the app goes on,
+            # so nothing ends here: on_closed does that
+            self.save_placement()
+            return True
+        if not self._bus.stalled(_HUNG_RENDERER_S):
+            if (self._prefs.get("close_to_tray") and self._prefs.get("tray_icon")
+                    and self._tray is not None):
+                self.window.native.Hide()
+                self._spawn(self._after_hide)
+                return False
+            if self._close_guard and self._bus.ready:
+                self._bus.emit("close:requested")
+                return False
         self.save_placement()
         self._quitting = True
+        self._drop_tray()
         return True
+
+    def _after_hide(self):
+        self.save_placement()
+        self.on_visibility()
+        if not self._told_where:
+            self._told_where = True
+            self.notify("Still open in the tray",
+                        "Click the icon to bring the window back. Quit is in its menu.")
 
     def _system_close(self) -> bool:
         """Windows shutdown/logoff, Restart Manager or Task Manager: never
@@ -258,8 +316,11 @@ class _Shell:
             return False
 
     def on_closed(self):
-        self._title_stop.set()
+        self._quitting = True
+        self._tick_stop.set()
         self._bus.close()
+        # normally gone since on_closing; a last try, whatever thread this is
+        self._drop_tray()
 
     def on_visibility(self):
         if self._revealed:
@@ -271,20 +332,70 @@ class _Shell:
         """frontend_ready: start delivering events and show the window."""
         self._bus.set_ready()
         self.ready.set()
-        if not self._smoke:
+        if self._start_hidden:
+            self._bus.emit("window:visibility",
+                           {"visible": False, "focused": False, "maximized": False})
+        elif not self._smoke:
             self.show()
 
-    def show(self):
+    def show(self, minimized: bool = False):
+        """The first time the window shows, where it was last closed."""
         with self._reveal_lock:
             if self._revealed or self._quitting or self.window is None:
                 return
             self._revealed = True
         rect, maximized = win32.restore_rect(self._placement)
         win32.set_normal_rect(self._hwnd, rect)
-        if maximized:
-            self.window.maximize()
-        self.window.show()
+        if not (minimized and self._show_minimized(maximized)):
+            if maximized:
+                self.window.maximize()
+            self.window.show()
+            win32.bring_to_front(self._hwnd)
+        self._start_hidden = False
+        self.on_visibility()
+
+    def _show_minimized(self, maximized: bool) -> bool:
+        """Show the window for the first time, on the taskbar only. WinForms
+        has to do it: with SetWindowPlacement alone it goes on thinking the
+        form is hidden, and the window opens blank from the taskbar."""
+        done = []
+
+        def run():
+            try:
+                from System.Windows.Forms import FormWindowState
+                native = self.window.native
+                win32.show_minimized(self._hwnd, maximized)
+                native.WindowState = FormWindowState.Minimized
+                native.Show()
+                done.append(True)
+            except Exception as exc:
+                self._log_once("show minimised", exc)
+
+        try:
+            from System import Action
+            self.window.native.Invoke(Action(run))
+        except Exception as exc:
+            self._log_once("show minimised", exc)
+        return bool(done)
+
+    def show_unless_tray(self):
+        """The watchdog: the page never said it's ready."""
+        if not self._start_hidden:
+            self.show()
+
+    def open_window(self):
+        """Bring the window up: hidden, minimised or not shown yet."""
+        if self._quitting or self._smoke or self.window is None:
+            return
+        if not self._revealed:
+            self.show()
+            return
+        if win32.is_hidden(self._hwnd):
+            self.window.show()
+        # a minimised window comes back maximised if it was
         win32.bring_to_front(self._hwnd)
+        self.on_visibility()
+        self._bus.emit("app:activate")
 
     def save_placement(self):
         if self._smoke or not self._revealed:
@@ -311,10 +422,59 @@ class _Shell:
 
     def quit(self):
         self._quitting = True
-        self._title_stop.set()
+        self._tick_stop.set()
         window = self.window
         if window is not None:
+            self._on_gui(self._drop_tray)
             threading.Timer(_QUIT_DELAY_S, window.destroy).start()
+
+    def request_quit(self):
+        """Quit in the tray menu: really close, not to the tray. The page asks
+        its usual question while a shift runs, and saves a half-typed edit."""
+        if self._quitting:
+            return
+        running = self._c.clock() is not None
+        if ((self._revealed or running) and self._close_guard
+                and self._bus.ready and not self._bus.stalled(_HUNG_RENDERER_S)):
+            if running:
+                self.open_window()
+            self._bus.emit("close:requested")
+            # idle there's normally nothing to see; if the page can't finish
+            # (an edit it can't save), show why
+            if not running and not self._tick_stop.wait(QUIT_WAIT_S):
+                self.open_window()
+            return
+        # nothing to ask, or no page to ask it: session.json keeps the shift
+        self.save_placement()
+        self.quit()
+
+    def prefs_changed(self, ui_prefs: dict):
+        self._prefs = dict(ui_prefs)
+        if self._smoke or self._quitting or self.window is None:
+            return
+        self._on_gui(self._sync_tray)
+        if not self._prefs.get("tray_icon") and self._is_hidden():
+            self._spawn(self.open_window)   # or nothing could bring it back
+
+    def notify(self, title: str, text: str):
+        """A Windows notification, from any thread. Clicking it opens the
+        window."""
+        if self._smoke or self._quitting or self.window is None:
+            return
+        self._on_gui(lambda: self._show_note(title, text))
+
+    def before_exit(self):
+        """For the updater, which ends the process with os._exit: take the
+        icon away first, or it stays until the mouse passes over it."""
+        gone = threading.Event()
+
+        def drop():
+            self._drop_tray()
+            gone.set()
+
+        if self.window is not None:
+            self._on_gui(drop)
+            gone.wait(1.0)
 
     # helpers ---------------------------------------------------------
 
@@ -322,34 +482,183 @@ class _Shell:
         win32.set_title_bar(self._hwnd, dark, BG_DARK if dark else BG_LIGHT,
                             TEXT_DARK if dark else TEXT_LIGHT)
 
-    def title_loop(self, clock=datetime.now):
-        """Light ticker: the running shift's elapsed time in the window title.
-        Reads the timer only (no disk); sets the title only when it changes."""
-        shown = TITLE
-        while not self._quitting:
+    def _is_hidden(self) -> bool:
+        return win32.is_hidden(self._hwnd) if self._revealed else self._start_hidden
+
+    @staticmethod
+    def _spawn(func, *args):
+        threading.Thread(target=func, args=args, name="weleho-shell", daemon=True).start()
+
+    def _on_gui(self, func):
+        """Run *func* on the GUI thread, without waiting for it."""
+        def run():
+            # an error here would reach .NET's message loop and end the app
             try:
-                title = title_for(self._c.running_start(), clock())
-                if title != shown and self.window is not None:
-                    self.window.set_title(title)
-                    shown = title
-            except Exception:
-                storage.append_error_log("[app] window title\n" + traceback.format_exc())
+                func()
+            except Exception as exc:
+                self._log_once("gui", exc)
+
+        try:
+            native = self.window.native
+            if native.InvokeRequired:
+                from System import Action
+                native.BeginInvoke(Action(run))
+            else:
+                run()
+        except Exception as exc:
+            if not self._quitting:   # else the window is gone, and the icon too
+                self._log_once("gui", exc)
+
+    def _log_once(self, where: str, exc: Exception):
+        """Every tick may fail the same way: once in error.log is enough."""
+        key = (where, type(exc).__name__, str(exc))
+        if key not in self._logged:
+            self._logged.add(key)
+            storage.append_error_log(
+                f"[app] {where}\n" + "".join(traceback.format_exception(exc)))
+
+    # tray icon (GUI thread) ------------------------------------------
+
+    def _sync_tray(self):
+        """Make or drop the icon to match Settings, and bring it up to date."""
+        want = self._prefs.get("tray_icon") or self._note_until is not None
+        if not want or self._quitting:
+            self._drop_tray()
+        elif self._tray is None:
+            icon = tray.TrayIcon(icon_path(), self._c.clock, self._tray_click,
+                                 self._note_closed)
+            try:
+                icon.create()
+            except Exception as exc:
+                icon.dispose()
+                self._log_once("tray icon", exc)
                 return
-            if self._title_stop.wait(TITLE_TICK_S):
+            self._tray = icon
+        else:
+            self._tray.update()
+
+    def _drop_tray(self):
+        icon, self._tray = self._tray, None
+        if icon is not None:
+            icon.dispose()
+
+    def _start_tray(self):
+        self._sync_tray()
+        if self._start_hidden and not (self._tray and self._prefs.get("tray_icon")):
+            # no icon to open it from: on the taskbar at least
+            self._spawn(self.show, True)
+
+    def _show_note(self, title: str, text: str):
+        if not self._prefs.get("tray_icon"):
+            self._note_until = time.monotonic() + NOTE_ICON_S
+        self._note_shown = time.monotonic()
+        self._sync_tray()
+        if self._tray is not None:
+            self._tray.balloon(title, text)
+
+    def _note_closed(self):
+        now = time.monotonic()
+        # right after a new note this is the one it replaced
+        if self._note_until is not None and now - self._note_shown > 1:
+            self._note_until = now + NOTE_ICON_AFTER_S
+
+    def _tray_click(self, name: str):
+        if name == "open":
+            self._spawn(self.open_window)
+        elif name == "quit":
+            self._spawn(self.request_quit)
+        else:
+            self._spawn(self._run_action, name)
+
+    # worker threads --------------------------------------------------
+
+    def _run_action(self, name: str):
+        if not self._action_busy.acquire(blocking=False):
+            return   # a second click while the first is still at it
+        try:
+            result = self.tray_action(name)
+            self.tick()
+            note = tray.result_note(name, result)
+            if note is not None:
+                self.notify(*note)
+        except Exception as exc:
+            self._log_once(f"tray {name}", exc)
+        finally:
+            self._action_busy.release()
+
+    def tick(self, now: datetime | None = None):
+        """Title and tray icon for the clock as it is now."""
+        now = now or datetime.now()
+        for where, step in (("window title", self._tick_title),
+                            ("tray icon", self._tick_tray)):
+            try:
+                step(now)
+            except Exception as exc:
+                self._log_once(where, exc)
+
+    def _tick_title(self, now: datetime):
+        title = title_for(self._c.clock(), now)
+        if title != self._title and self.window is not None:
+            self.window.set_title(title)
+            self._title = title
+
+    def _tick_tray(self, _now: datetime):
+        if self._smoke or self._quitting or self.window is None:
+            return
+        if self._note_until is not None and time.monotonic() > self._note_until:
+            self._note_until = None
+        self._on_gui(self._sync_tray)
+
+    def _tick_reminders(self, now: datetime):
+        if self._smoke or time.monotonic() < self._remind_after:
+            return
+        lock = self._c._lock   # as every other read of data.json
+        if not lock.acquire(timeout=PLACEMENT_LOCK_TIMEOUT_S):
+            return
+        try:
+            due = self._reminders.due(now, self._c.clock(), storage.get_reminders(),
+                                      self._c.has_shift_on)
+        except storage.DataFileCorrupt:
+            # each read of it writes to error.log
+            self._remind_after = time.monotonic() + DAMAGED_WAIT_S
+            raise
+        finally:
+            lock.release()
+        for r in due:
+            self.notify(r["title"], r["text"])
+
+    def tick_loop(self, clock=datetime.now):
+        """Title, tray icon and reminders. One that fails is skipped until
+        the next tick; nothing but closing ends the loop."""
+        while not self._quitting:
+            now = clock()
+            self.tick(now)
+            try:
+                self._tick_reminders(now)
+            except Exception as exc:
+                self._log_once("reminders", exc)
+            if self._tick_stop.wait(TICK_S):
                 return
+
+    def start_background(self):
+        """The loop's thread: the tray icon needs the window's GUI thread, so
+        it waits for that first."""
+        if self.window.events.shown.wait(WINDOW_WAIT_S):
+            self._on_gui(self._start_tray)
+        self.tick_loop()
 
     def activation_loop(self, handle):
         while win32.wait_activate(handle):
             if self._quitting:
                 return
-            if self._revealed:
-                win32.bring_to_front(self._hwnd)
-                self._bus.emit("app:activate")
-            else:
-                self.show()
+            try:
+                self.open_window()
+            except Exception as exc:
+                self._log_once("activate", exc)
 
 
-def run(dev_url: str | None = None, smoke: bool = False) -> int:
+def run(dev_url: str | None = None, smoke: bool = False, start_hidden: bool = False) -> int:
+    """*start_hidden* is --tray: only the tray icon shows at first."""
     import webview
 
     if win32.IS_WINDOWS and win32.webview2_version() is None:
@@ -381,8 +690,10 @@ def run(dev_url: str | None = None, smoke: bool = False) -> int:
     dark = _is_dark(appearance)
     controller = ShiftController()
     bus = EventBus()
-    shell = _Shell(controller, bus, smoke, dark)
+    shell = _Shell(controller, bus, smoke, dark, start_hidden)
     api = Api(controller, bus, shell, dev=bool(dev_url))
+    shell.tray_action = api._tray_action
+    updater.before_exit = shell.before_exit
 
     window = webview.create_window(
         TITLE, url, js_api=api,
@@ -423,9 +734,9 @@ def run(dev_url: str | None = None, smoke: bool = False) -> int:
         if handle:
             threading.Thread(target=shell.activation_loop, args=(handle,),
                              name="weleho-activate", daemon=True).start()
-        threading.Thread(target=shell.title_loop, name="weleho-title",
+        threading.Thread(target=shell.start_background, name="weleho-tick",
                          daemon=True).start()
-        watchdog = threading.Timer(REVEAL_WATCHDOG_S, shell.show)
+        watchdog = threading.Timer(REVEAL_WATCHDOG_S, shell.show_unless_tray)
         watchdog.daemon = True
         watchdog.start()
         try:
@@ -433,7 +744,7 @@ def run(dev_url: str | None = None, smoke: bool = False) -> int:
         except Exception:
             storage.append_error_log("[app] background checks\n" + traceback.format_exc())
 
-    icon = os.path.join(get_app_dir(), "icon.ico")
+    icon = icon_path()
     try:
         register_web_mime_types()
         serve_revalidated()

@@ -57,6 +57,11 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
+[Registry]
+; "Start with Windows" is set in the app's Settings (webapp/autostart.py), never
+; here: "none" writes nothing. The entry is only so uninstalling removes it.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Tyoaikaweleho"; Flags: uninsdeletevalue dontcreatekey
+
 [Run]
 ; Launch the app after the installer finishes (user can uncheck this)
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
@@ -115,6 +120,22 @@ begin
          mbInformation, MB_YESNO, IDNO) = IDYES then
       ShellExec('open', WebView2DownloadUrl, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
   end;
+end;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The app can run with only its tray icon showing. Its files can't be removed
+// while it does, and it would write the data back, so ask to quit it first.
+// The name is MUTEX_NAME in webapp/win32.py. (Not AppMutex: that would also
+// stop the silent in-app update.)
+// ─────────────────────────────────────────────────────────────────────────────
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  while Result and CheckForMutexes('Tyoaikaweleho_SingleInstance_Mutex') do
+    Result := SuppressibleMsgBox(
+      '{#AppName} is still running.' + #13#10#13#10 +
+      'Quit it first: right-click its icon by the clock and choose Quit. Then click Retry.',
+      mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
 end;
 
 // ─────────────────────────────────────────────────────────────────────────────

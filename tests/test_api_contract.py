@@ -12,6 +12,7 @@ import pytest
 import storage
 from services import dlc
 from timer import WorkTimer
+from webapp import controller
 from webapp.api import Api
 from webapp.controller import ShiftController
 from webapp.events import CHANNEL, EventBus
@@ -56,6 +57,33 @@ class FakeShell:
     def quit(self):
         self.calls.append("quit")
 
+    def open_window(self):
+        self.calls.append("open_window")
+
+    def notify(self, title, text):
+        self.calls.append(("notify", title, text))
+
+    def request_quit(self):
+        self.calls.append("request_quit")
+
+    def prefs_changed(self, ui_prefs):
+        self.calls.append(("prefs", ui_prefs))
+
+
+class FakeAutostart:
+    """webapp.autostart without the registry."""
+    def __init__(self):
+        self.on = False
+
+    def available(self):
+        return True
+
+    def is_on(self):
+        return self.on
+
+    def set_on(self, on):
+        self.on = on
+
 
 class RecordingBus:
     def __init__(self):
@@ -86,6 +114,8 @@ def offline(monkeypatch):
     monkeypatch.setattr(dlc, "remove", lambda *a, **k: None)
     monkeypatch.setattr(dlc, "reload", lambda *a, **k: {})
     monkeypatch.setattr(os, "startfile", lambda *a, **k: None, raising=False)
+    autostart = FakeAutostart()
+    monkeypatch.setattr(controller, "_autostart_module", lambda: autostart)
 
 
 @pytest.fixture()
@@ -152,7 +182,7 @@ def test_every_method_returns_json(rig):
         ("get_timer", ()), ("timer_start", ("now", None, None, None)),
         ("timer_stop", ("button", None)), ("timer_discard", (None,)),
         ("get_recovery", ()), ("recovery_resolve", ("discard", None, None)),
-        ("timer_stop_at", ("17:00", None)),
+        ("timer_stop_at", ("17:00", None)), ("timer_pause", ()), ("timer_resume", ()),
         ("timer_adjust", ("2026-09-23T09:00:00", "09:00", None, None)),
         ("list_month", (2026, 9)), ("get_entry", ("missing",)),
         ("save_entry", ({"date": "2026-09-01", "time_in": "08:00", "time_out": "16:00",
@@ -161,7 +191,7 @@ def test_every_method_returns_json(rig):
         ("delete_entry", ("missing", None)), ("restore_entry", ({"bad": 1},)),
         ("revert_entry", ({"bad": 1}, "x")),
         ("get_settings", ()), ("save_settings", ({},)), ("save_ui_prefs", ({"lulz": True},)),
-        ("add_job_shift", ("Night",)),
+        ("set_autostart", (True,)), ("add_job_shift", ("Night",)),
         ("open_data_folder", ()), ("list_backups", ()), ("backup_now", ()),
         ("restore_backup", ("nope", None)),
         # error log; reveal_error_log(True) before any copy is not_found (no Explorer)
@@ -560,3 +590,82 @@ def test_restore_backup_emits_data_changed_only_when_saved(rig):
     assert res["status"] == "saved"
     assert [n for n, _ in bus.events] == ["data:changed", "timer:changed"]
     assert bus.events[0][1] == {"reason": "restore_backup"}
+
+
+# ── settings reach the shell, and the tray's own actions ─────────────────────
+
+def test_saved_settings_are_passed_to_the_shell(rig):
+    api, _w, shell, _b, _t = rig
+    prefs = _check(api.save_ui_prefs({"tray_icon": False}))["settings"]["ui_prefs"]
+    assert shell.calls == [("prefs", prefs)] and prefs["tray_icon"] is False
+    shell.calls.clear()
+    assert _check(api.save_ui_prefs({"tray_icon": "no"}))["status"] == "invalid"
+    assert _check(api.save_settings({}))["status"] == "invalid"
+    assert shell.calls == []
+    draft = {"default_start_time": "09:00", "pay_rate": "20"}
+    assert _check(api.save_settings(draft))["status"] == "saved"
+    assert shell.calls == [("prefs", prefs)]
+
+
+def test_a_shell_error_does_not_undo_a_saved_setting(rig, monkeypatch):
+    api, _w, shell, _b, _t = rig
+    monkeypatch.setattr(shell, "prefs_changed", lambda prefs: 1 / 0)
+    assert _check(api.save_ui_prefs({"tray_icon": False}))["status"] == "saved"
+
+
+def test_tray_start_pause_resume_stop(rig):
+    api, _w, shell, bus, _t = rig
+    clock = api._c._clock
+    for name, minute in (("start", 0), ("pause", 20), ("resume", 30)):
+        clock.now = datetime(2026, 9, 23, 10, minute)
+        r = _check(api._tray_action(name))
+        assert r["status"] == "ok"
+        assert bus.events == [("timer:changed", r["timer"])] and r["timer"]["running"]
+        bus.events.clear()
+    clock.now = datetime(2026, 9, 23, 12, 0)
+    r = _check(api._tray_action("stop"))
+    assert r["status"] == "saved" and r["entry"]["break_minutes"] == 10
+    assert bus.events == [("timer:changed", r["timer"]), ("data:changed", {"reason": "timer"})]
+    assert shell.calls == []   # the window stays where it was
+
+
+def test_tray_stop_that_must_ask_opens_the_window(rig):
+    api, _w, shell, bus, _t = rig
+    api._tray_action("start")
+    bus.events.clear()
+    api._c._clock.now = datetime(2026, 9, 24, 8, 0)
+    r = _check(api._tray_action("stop"))
+    assert r["confirm"]["kind"] == "long_shift" and r["timer"]["running"]
+    assert shell.calls == ["open_window"] and bus.events == [("timer:stop-requested", {})]
+
+
+def test_tray_start_with_a_shift_to_recover_opens_the_window(rig):
+    api, _w, shell, bus, _t = rig
+    api._c.timer_start("now")
+    api._c._timer = WorkTimer()   # as after a restart
+    r = _check(api._tray_action("start"))
+    assert r["error"]["code"] == "recovery_pending" and shell.calls == ["open_window"]
+    assert bus.events == [("timer:changed", r["timer"])]
+
+
+def test_tray_action_that_fails_shows_the_real_state(rig, monkeypatch):
+    api, _w, shell, bus, _t = rig
+    api._tray_action("start")
+    bus.events.clear()
+    api._c._clock.now = datetime(2026, 9, 23, 12, 0)
+
+    def locked(entry):
+        raise OSError("locked")
+    monkeypatch.setattr(storage, "save_entry", locked)
+    r = _check(api._tray_action("stop"))
+    assert r["error"]["code"] == "save_failed" and shell.calls == ["open_window"]
+    assert bus.events == [("timer:changed", r["timer"])] and r["timer"]["running"]
+    monkeypatch.setattr(api._c, "timer_pause", lambda: 1 / 0)
+    bus.events.clear()
+    assert _check(api._tray_action("pause"))["error"]["code"] == "internal"
+    assert bus.events == [("timer:changed", r["timer"])]
+
+
+def test_tray_action_it_does_not_know(rig):
+    api, _w, _s, bus, _t = rig
+    assert _check(api._tray_action("explode"))["status"] == "invalid" and bus.events == []

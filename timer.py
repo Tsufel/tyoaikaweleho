@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from datetime import datetime
 from enum import Enum
@@ -17,6 +18,11 @@ def _epoch(dt: datetime) -> float:
     return dt.timestamp()
 
 
+def _from_epoch(seconds: float) -> datetime:
+    """The naive local time of *seconds* since the epoch (fold included)."""
+    return datetime.fromtimestamp(seconds)
+
+
 def elapsed_between(start: datetime, end: datetime) -> float:
     """Real seconds from *start* to *end*, both naive local times. Goes by
     the epoch, so the night the clocks go back (or forward) doesn't lose
@@ -25,6 +31,57 @@ def elapsed_between(start: datetime, end: datetime) -> float:
         return _epoch(end) - _epoch(start)
     except (OverflowError, OSError, ValueError):
         return (end - start).total_seconds()
+
+
+# A pause's times past this are junk (year 3000), and would overflow later on
+_MAX_EPOCH = 32503680000
+
+
+def _is_epoch(value) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and 0 <= value <= _MAX_EPOCH and math.isfinite(value))
+
+
+def clean_pauses(raw, start_epoch: float | None = None) -> list[list]:
+    """The [start, end] pairs of *raw* that make sense: numbers, in order,
+    not overlapping. Only the last may be open (end None). The bad ones are
+    dropped, so a damaged session.json never costs the shift itself. With
+    *start_epoch*, an open pause from before the shift goes too: stopping
+    there would end the shift before it began."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    pairs = []
+    for pair in raw:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            continue
+        begin, end = pair
+        if not _is_epoch(begin):
+            continue
+        if end is None:
+            if start_epoch is not None and begin < start_epoch:
+                continue
+        elif not _is_epoch(end) or end < begin:
+            continue
+        pairs.append([float(begin), None if end is None else float(end)])
+    out = []
+    for i, (begin, end) in enumerate(pairs):
+        if end is None and i != len(pairs) - 1:
+            continue
+        if out and begin < out[-1][1]:
+            continue
+        out.append([begin, end])
+    return out
+
+
+def paused_seconds(pauses, start_epoch: float, end_epoch: float) -> float:
+    """Seconds of [start, end] spent paused; an open pause runs to the end.
+    Pauses are clipped here and not when stored, so moving the start later
+    and back again loses nothing."""
+    total = 0.0
+    for begin, end in pauses or ():
+        until = end_epoch if end is None else min(end, end_epoch)
+        total += max(0.0, until - max(begin, start_epoch))
+    return total
 
 
 class TimerState(Enum):
@@ -37,12 +94,18 @@ class WorkTimer:
         self.state = TimerState.IDLE
         self._start_dt: datetime | None = None
         self._job_shift: str = "GPSR"
+        # [start, end] in epoch seconds, the last end None while paused.
+        # Always replaced as a whole, never changed in place: the window
+        # title and the reminders read it without a lock.
+        self._pauses: list[list] = []
 
-    def start(self, job_shift: str, start_time: datetime | None = None):
+    def start(self, job_shift: str, start_time: datetime | None = None,
+              pauses: list | None = None):
         if self.state == TimerState.RUNNING:
             return
         self._start_dt = start_time if start_time is not None else datetime.now()
         self._job_shift = job_shift
+        self._pauses = clean_pauses(pauses)
         self.state = TimerState.RUNNING
         self._save_session()
 
@@ -57,6 +120,35 @@ class WorkTimer:
             self._save_session()
         except OSError:
             self._start_dt, self._job_shift = old
+            raise
+
+    def pause(self, at: datetime):
+        """Pause the running shift from *at*. If session.json can't be
+        written the shift stays running and the OSError is raised."""
+        if self.state != TimerState.RUNNING or self.is_paused:
+            return
+        began = max(_epoch(at), _epoch(self._start_dt))
+        # the PC's clock may have been set back since an earlier pause: keep
+        # only the part of it that's still in the past
+        earlier = [[b, min(e, began)] for b, e in self._pauses if b < began]
+        self._set_pauses(earlier + [[began, None]])
+
+    def resume(self, at: datetime):
+        """End the pause at *at*. If session.json can't be written the shift
+        stays paused and the OSError is raised."""
+        if self.state != TimerState.RUNNING or not self.is_paused:
+            return
+        began, until = self._pauses[-1][0], _epoch(at)
+        ended = [[began, until]] if until > began else []
+        self._set_pauses(self._pauses[:-1] + ended)
+
+    def _set_pauses(self, pauses: list[list]):
+        old = self._pauses
+        self._pauses = pauses
+        try:
+            self._save_session()
+        except OSError:
+            self._pauses = old
             raise
 
     def stop(self) -> dict | None:
@@ -74,24 +166,48 @@ class WorkTimer:
         }
         self.state = TimerState.IDLE
         self._start_dt = None
+        self._pauses = []
         return result
 
     def elapsed_str(self) -> str:
         if self.state != TimerState.RUNNING or self._start_dt is None:
             return "00:00"
-        total = max(0, int(elapsed_between(self._start_dt, datetime.now())))
+        total = max(0, int(self.elapsed_seconds()))
         h = total // 3600
         m = (total % 3600) // 60
         return f"{h:02d}:{m:02d}"
 
     def elapsed_seconds(self) -> float:
+        """Seconds worked so far: pauses are left out."""
         if self.state != TimerState.RUNNING or self._start_dt is None:
             return 0.0
-        return elapsed_between(self._start_dt, datetime.now())
+        now = datetime.now()
+        elapsed = elapsed_between(self._start_dt, now)
+        if self._pauses:
+            elapsed -= paused_seconds(self._pauses, _epoch(self._start_dt), _epoch(now))
+        return elapsed
 
     @property
     def start_dt(self) -> datetime | None:
         return self._start_dt
+
+    @property
+    def pauses(self) -> list[list]:
+        """A copy of the shift's pauses, oldest first."""
+        return [list(p) for p in self._pauses]
+
+    @property
+    def is_paused(self) -> bool:
+        pauses = self._pauses
+        return bool(pauses) and pauses[-1][1] is None
+
+    @property
+    def paused_since(self) -> datetime | None:
+        """When the pause going on now began; None while not paused."""
+        pauses = self._pauses
+        if not pauses or pauses[-1][1] is not None:
+            return None
+        return _from_epoch(pauses[-1][0])
 
     @property
     def job_shift(self) -> str:
@@ -118,6 +234,8 @@ class WorkTimer:
             # isoformat() drops the fold: without this a start in the second
             # pass of the repeated DST hour would come back an hour early
             session["start_fold"] = 1
+        if self._pauses:
+            session["pauses"] = self._pauses
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(session, f)
             f.flush()

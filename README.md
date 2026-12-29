@@ -158,7 +158,12 @@ Tyoaikaweleho.spec   PyInstaller build definition
 Pick the job/shift, then start now or at your default start time (or any
 time from the picker). The ring fills toward your daily target and shows
 elapsed time and earnings; stop to save the shift. Press **F5** to toggle
-start/stop.
+start/stop. Press **F6** to pause for a break and again to carry on: the
+paused time is saved as the shift's unpaid break.
+
+Settings can also remind you when a shift has been running for long, or when
+it's time to start one, keep the app by the clock when you close the window,
+and start it with Windows.
 
 ### Manual entries
 
@@ -177,6 +182,7 @@ breakdown, average per day and your longest shift.
 | Key | Action |
 |-----|--------|
 | F5 | Start / stop the timer |
+| F6 | Pause / resume the timer |
 | Ctrl+N | Add entry |
 | Ctrl+E | Export to Excel |
 | Ctrl+I | Import menu |

@@ -94,7 +94,7 @@ current state (e.g. a different shift is now running) it returns
 | kind | asked by | options (id) | default / cancel |
 |---|---|---|---|
 | `stop_shift` | `timer_stop` source `shortcut` (F5) | `stop` "Yes", `keep` "No" | `stop` / `keep`; icon warning when >14 h |
-| `long_shift` | `timer_stop` source `button`, elapsed >14 h and <24 h | `stop`, `keep` | `stop` / `keep` |
+| `long_shift` | `timer_stop` source `button` or `tray`, elapsed >14 h and <24 h | `stop`, `keep` | `stop` / `keep` |
 | `over_24h` | `timer_stop` any source, elapsed ≥24 h | `save` "Save until HH:MM", `discard` (danger), `keep` "Keep running" | `keep` / `keep` |
 | `discard_shift` | after `over_24h=discard`; `recovery_resolve('discard')`; `timer_discard` | `discard` (danger), `cancel` | `cancel` / `cancel` |
 | `start_ahead` | `timer_start` mode `at`, picked time 0–6 h ahead of now | `now` "Start now (HH:MM)", `earlier` "From yesterday/today HH:MM", `cancel` | `now` / `cancel` |
@@ -124,9 +124,11 @@ The current shift must never be lost:
 1. `timer_start` writes `session.json` **before** returning `ok`.
 2. `session.json` is removed only after the entry is safely in data.json, or
    after an explicit discard (too-short, `discard` choices).
-3. A failed save (`save_failed`) restarts the timer with the **same start and
-   job** and leaves `session.json`; result is `error/save_failed`, the timer
-   payload shows it running, and the user can press STOP again.
+3. A failed save (`save_failed`) restarts the timer with the **same start,
+   job and pauses** and leaves `session.json`; result is `error/save_failed`,
+   the timer payload shows it running (or paused, as it was), and the user can
+   press STOP again. Damaged `pauses` in `session.json` are dropped pair by
+   pair; they never cost the shift.
 4. "Close anyway" leaves `session.json`; next launch offers recovery.
 5. While recovery is pending, `timer_start` returns `error/recovery_pending`
    (a `session.json` naming an entry that was already saved doesn't count:
@@ -159,7 +161,9 @@ The current shift must never be lost:
 |---|---|---|
 | `get_timer()` | — | `R<{timer: T}>` |
 | `timer_start(mode, time?, job_shift?, confirm?)` | `'now'\|'at'`, `HH:MM` (for `at`), `string`, answers | `R<{timer: T}>` status `ok` / `cancelled` / `needs_confirm(start_ahead\|start_backdate)` / `error(already_running\|recovery_pending)` / `invalid(field:'time')` |
-| `timer_stop(source, confirm?)` | `'button'\|'shortcut'\|'close'`, answers | `R<{timer: T, entry?: E, overlap_warning?, rounded?}>` §6.1 |
+| `timer_stop(source, confirm?)` | `'button'\|'shortcut'\|'close'` (and `'tray'`, from Python only), answers | `R<{timer: T, entry?: E, overlap_warning?, rounded?, ended_at_pause?: true}>` §6.1 |
+| `timer_pause()` | — | `R<{timer: T}>` status `ok` (already paused: nothing changes) / `error(not_running\|save_failed)` §6.1a |
+| `timer_resume()` | — | `R<{timer: T}>` status `ok` (not paused: nothing changes) / `error(not_running\|save_failed)` §6.1a |
 | `timer_discard(confirm?)` | answers | `R<{timer: T}>` needs `discard_shift`; → `discarded`; idle → `error(not_running)` |
 | `get_recovery()` | — | `R<{timer: T, recovery: Recovery\|null, data_recovery: DataRecovery\|null}>`. Read-only re-check for §6.3 (the Review link, `recovery_pending`); unlike `bootstrap` it writes nothing. `data_recovery` is a data.json repair since bootstrap, handed over once. |
 | `timer_stop_at(end, confirm?)` | `HH:MM`, answers | `R<{timer: T, entry?: E, overlap_warning?, rounded?}>` §6.3a |
@@ -184,6 +188,7 @@ The current shift must never be lost:
 | `save_settings(draft)` | `SettingsDraft` | `R<{settings: Settings, shifts: string[]}>` §6.9 |
 | `add_job_shift(name)` | `string` | `R<{added: boolean, shifts: string[]}>`; `added:false` + message `"'X' is already in the shift list."` when present (case-insensitive); `invalid` when blank |
 | `save_ui_prefs(prefs)` | `Partial<UiPrefs>` | `R<{settings: Settings}>` — instant toggles (Lulz/Lulz sound/Reduce effects/Liquid glass/UI zoom) that do not go through the Settings Save button |
+| `set_autostart(on)` | `boolean` | `saved{settings: Settings}` / `invalid(field:'autostart')` / `error(save_failed)` (only the installed app can be started with Windows). Written at once, not with the Settings Save button: Windows keeps it, data.json doesn't |
 
 ### Your data (Settings → Your data)
 | method | params | returns |
@@ -265,10 +270,10 @@ Order of checks (port of `TimerPanel.stop` / `toggle`):
    - `discard` → `needs_confirm(discard_shift)`; `discard` → clear session →
      `discarded`, message `"Shift discarded"`; `cancel` → `cancelled`.
    - `save` → time_out = capped end; go to 6.
-5. `source==='button'` and elapsed > 14 h → `needs_confirm(long_shift)`;
+5. `source` `button` or `tray` and elapsed > 14 h → `needs_confirm(long_shift)`;
    `keep` → `cancelled`. (`close` and confirmed `shortcut` skip this.)
 6. Stop, build entry, `storage.save_entry`.
-   - OSError → restart timer with same start/job (session kept) →
+   - OSError → restart timer with same start/job/pauses (session kept) →
      `error(save_failed)` with message "The shift could not be saved and is
      still running. … Close any program that may be locking data.json and
      press STOP again." `timer.running === true`.
@@ -290,7 +295,8 @@ Order of checks (port of `TimerPanel.stop` / `toggle`):
      "Rounded from 09:07–16:41", stays at least 10 s, and its **Keep exact**
      (or Ctrl+Z) calls `revert_entry(before, token)` — `stale` / `not_found`
      as for Undo (§6.6). Manual saves, edits, imports and undo are never
-     rounded.
+     rounded. `rounded` can also come with the times unchanged, when only the
+     break was rounded (§6.1a).
 
 `token` for 1–5 (and `close_running`) = `start_iso@press_iso`: the running
 start plus the moment STOP (or close) was pressed. Answers echo it back, so
@@ -305,6 +311,39 @@ Elapsed time (`elapsed_minutes`, "Xh YYm ago", `start_epoch_ms`) is real
 time via the epoch, so the night the clocks go back counts the repeated hour.
 A start in the repeated hour's second pass is kept in `session.json` with an
 optional `"start_fold": 1` (older files without it load as before).
+
+### 6.1a Pausing — `timer_pause()`, `timer_resume()`
+A running shift can be paused any number of times. `session.json` holds the
+pauses as `"pauses": [[start, end], …]` in epoch seconds, `end` null for the
+one going on; the key is left out while there are none. Both calls write the
+file first: a write failure → `error(save_failed)` and nothing has changed.
+
+**The end while paused** is when the pause began, not when STOP was pressed.
+Every step of §6.1 (elapsed time, under a minute, 14 h, 24 h) goes by that end,
+`stop_shift` reads "Stop the shift started at HH:MM and save it? It ends at
+HH:MM, when it was paused.", and the saved result carries `ended_at_pause:
+true` so the toast can say so. A pause that began after STOP was pressed
+doesn't move the end. `ended_at_pause` isn't set when the end came from
+elsewhere (the 8 h cap, `timer_stop_at`, recovery).
+
+**The break.** The time paused between start and end, in whole minutes
+(nearest), is the shift's `break_minutes`; elapsed times and the limits above
+stay clock time, breaks included. With Automatic break on, the longer of the
+two is saved, never the sum: `break_auto` is true when the automatic one is as
+long or longer, false when the pauses are. A break is always shorter than the
+shift. The same goes for `timer_stop_at` and `recovery_resolve('save')`.
+
+**Rounding** (`Settings.rounding`): when the saved length is whole steps, the
+paused minutes go to the nearest 15 (7 min → none, 8 → 15) before they are
+compared with the automatic break, unless that would leave nothing of the
+shift. `rounded.before` carries the exact times and the exact break, so Keep
+exact brings both back.
+
+**From the tray menu** Python runs the same calls itself (`timer_stop` with
+source `tray`) and tells the page by events (§11): `timer:changed`, plus
+`data:changed {reason:'timer'}` after a save. A stop that must ask opens the
+window and emits `timer:stop-requested`; the page then runs its normal STOP.
+`save_failed` and `recovery_pending` open the window too.
 
 ### 6.2 Timer start — `timer_start(mode, time, job_shift, confirm)`
 - Running → `error(already_running)`; recovery pending → `error(recovery_pending)`.
@@ -327,9 +366,15 @@ The start buttons: "START NOW" (`now`), "⏰ {default_start_time}" (`at` default
 ### 6.3 Crash recovery
 `bootstrap().data.recovery` is non-null when `session.json` holds a valid
 session (an invalid one is cleared silently). It carries `start_iso`,
-`job_shift`, `elapsed_minutes`, `over_limit` (≥8 h), `suggested_end`
-(start+8 h when over limit, else now). The frontend shows `RecoverShiftModal`
-**after** the changelog modal; START is blocked until resolved.
+`job_shift`, `pauses` (as in `TimerState`), `elapsed_minutes`, `over_limit`
+(≥8 h), `suggested_end` (start+8 h when over limit, else now). For a shift that
+was paused, `suggested_end` is when the pause began and `elapsed_minutes`
+counts up to it; `over_limit` is then only true from 24 h, where the start+8 h
+suggestion is back. So `over_limit` always means "`suggested_end` is a guess".
+The frontend shows `RecoverShiftModal`
+**after** the changelog modal; START is blocked until resolved. `resume` keeps
+the pauses (a paused shift comes back paused), `save` takes them as the break
+(§6.1a).
 
 - `resume` (also Esc / closing the modal) → timer runs from the saved start;
   `ok{timer, recovery:null}`; frontend jumps to the start's month. When
@@ -354,7 +399,8 @@ saved with its real end). Unparseable → `invalid(field:'end')`; end = start
 minute → `invalid` ("End time must be after the start (HH:MM)."); an end
 still ahead of now → `invalid` ("T hasn't come yet (it's HH:MM now)."); >14 h
 → `needs_confirm(long_entry)` (token = `start_iso`); then as `timer_stop`'s
-save (§6.1 step 6, `save_failed` keeps it running). Right-click on STOP
+save (§6.1 step 6, `save_failed` keeps it running). The end is taken as given,
+also while paused; the pauses before it are the break. Right-click on STOP
 (or Shift+F10 / the menu key) opens a menu: Stop now, Stop at an earlier
 time… (a small HH:MM field for it, prefilled with now), Change the start
 time… and Change the job… (`timer_adjust`).
@@ -364,7 +410,12 @@ rewrites `session.json` (atomic; a write failure → `error(save_failed)`, old
 values kept). `start_iso` other than the running one → `error(stale)`.
 `time` resolves like `timer_start('at')` to the last HH:MM at or before now;
 one 0–6 h ahead → `invalid(field:'time')`. Moving the start earlier to ≥6 h
-behind now → `needs_confirm(start_backdate)` with `earlier` / `cancel`.
+behind now → `needs_confirm(start_backdate)` with `earlier` / `cancel`; its
+text and `elapsed_minutes` leave pauses out, like the clock.
+While paused, a start in or after the minute the pause began →
+`invalid(field:'time')` ("The shift was paused at HH:MM, so it has to start
+before that."). Finished pauses are kept as they are, and only the part inside
+the shift counts in the end, so moving the start back again loses nothing.
 `job_shift` blank → `"—"`; `null` keeps it. → `ok{timer}`. In TimerView the
 running status line's start time and job are buttons opening the same field.
 The ring's line under the clock reads "62% of 8h · done 16:30", then
@@ -453,7 +504,8 @@ Native close → Python `closing` handler cancels it and emits
 3. `runFlow(api.close_app)`:
    - Not running → placement saved, window destroyed.
    - Running → `needs_confirm(close_running)` ("A shift is running (started
-     HH:MM, Xh YYm ago). …"). `cancel` → `cancelled`. `close` → quit (session
+     HH:MM, Xh YYm ago). …"; while paused "A shift is paused (started HH:MM,
+     paused since HH:MM). …"). `cancel` → `cancelled`. `close` → quit (session
      kept for recovery). `stop_close` → runs §6.1 with source `close` (can
      chain `over_24h`/`discard_shift`); if that ends `saved`/`discarded` → quit;
      `cancelled`/`error` → stay open and return that result.
@@ -471,6 +523,9 @@ number (e.g. 20 or 20,50)."; `invalid(break_rule)` "The break must be 1 to 240
 minutes and shorter than the shift it's for."; `invalid(target_hours)` (must be 1–24);
 `invalid(rounding)` "Rounding must be up, down or to the nearest 15, 30 or 60
 minutes." (exact keys `enabled` bool, `mode`, `step` int; nothing is written);
+`invalid(reminders)` "The reminder time must be a time like 09:00." / "Choose
+at least one day for the reminder." / "Remind after a whole number of hours, 1
+to 23." (exact keys, see §8);
 OSError → `error(save_failed)` "Settings could not be written: …". OK →
 `saved{settings, shifts}`. Back/Esc with unsaved changes asks "Save changes?"
 (frontend, yes/no/cancel); leaving without saving reverts the appearance
@@ -532,16 +587,24 @@ Bootstrap = {
   and `overlap_with: WorkEntry[]`, the entries it overlaps (empty when none);
   the ⚠ names them and jumps to the first.
 - `TimerState {running, start_iso, start_epoch_ms, job_shift, default_job_shift,
-  default_start_time, pay_rate, recovery_pending}` — idle: start fields null.
+  default_start_time, pay_rate, recovery_pending, pauses}` — idle: start fields
+  null, `pauses` empty.
   The JS clock ticks from `start_epoch_ms`; Python is authoritative on stop.
+  `pauses: [startMs, endMs|null][]` in time order, epoch ms like
+  `start_epoch_ms`; the shift is paused when the last one's end is null.
+- `Recovery {start_iso, start_epoch_ms, job_shift, pauses, elapsed_minutes,
+  over_limit, suggested_end}` (§6.3).
 - `Settings {appearance, default_start_time, pay_rate, pay_rate_text,
   pay_rates: [{from: IsoDate, rate}], break_rule:{enabled:false,
   min_shift_minutes:360, deduct_minutes:30},
   default_job_shift, export_format:'Simple'|'Full', export_include_pay,
   export_include_names:false, employee_name:'', manager_name:'',
-  rounding:{enabled:false, mode:'nearest', step:30}, ui_prefs: {lulz:false, reduce_effects:false, lulz_sound:false,
+  rounding:{enabled:false, mode:'nearest', step:30},
+  reminders:{long:true, long_hours:10, start:false, start_time:'09:00',
+  start_days:[0,1,2,3,4]}, autostart:{available, on},
+  ui_prefs: {lulz:false, reduce_effects:false, lulz_sound:false,
   liquid_glass:false, target_hours:8, pet:'off', pet_name:'', pet_hint_seen:false,
-  pet_skin:'classic', zoom:100}}`. `pet_skin` is `'classic'|'cosmic'|'neon'|'gilded'|'legend'`
+  pet_skin:'classic', zoom:100, tray_icon:true, close_to_tray:false}}`. `pet_skin` is `'classic'|'cosmic'|'neon'|'gilded'|'legend'`
   (a look not yet unlocked by the pet's level is drawn as classic).
   `employee_name` / `manager_name` are printed after EMPLOYEE: / MANAGER: (B3 /
   B5) on the Full sheet only while `export_include_names` is on (default off;
@@ -561,6 +624,19 @@ Bootstrap = {
   `min_shift_minutes` or more are saved with an unpaid break of
   `deduct_minutes` (1–240, shorter than the shift). It is read and saved like
   `rounding`, and shifts already saved don't change with it.
+  `reminders` is Settings → Reminders, shown by Python as tray notifications
+  (`webapp/reminders.py`). `long`: once per shift, when the timer has run for
+  `long_hours` (1–23) since the start, breaks included, and once per pause
+  after an hour paused. `start`: on `start_days` (0 = Monday, sorted, at least
+  one while `start` is on), between 15 minutes and 4 hours after `start_time`
+  (`HH:MM`), when no timer runs and no shift is saved for the day. Read and
+  saved like `rounding`.
+  `autostart` is Start with Windows as Windows has it: `available` is false
+  when the app isn't installed (or it can't be read). Changed by
+  `set_autostart`, never by `save_settings`.
+  `tray_icon` (default on) shows the icon by the clock; `close_to_tray`
+  (default off) makes the window's close button hide the app there, and only
+  counts while the icon is on.
   `pet` is `'off'|'familiar'|'wizard'`; `pet_name` is stored trimmed with inner
   whitespace collapsed, at most 24 printable characters (`''` = the default name
   "Tähti" / "Weleho"); a bad name is `invalid(field:'pet_name')`.
@@ -574,7 +650,7 @@ Bootstrap = {
   `lib/zoom.ts`); anything else is `invalid(field:'ui_prefs')`, and a bad stored
   value reads as 100. Frontend and backend ship
   together: `merge_ui_prefs` rejects unknown keys. Bool prefs are read leniently (a non-bool stored
-  value falls back to false) but saved strictly (non-bool → `invalid`).
+  value falls back to the default) but saved strictly (non-bool → `invalid`).
 - `DlcStatus {state:'missing'|'ok'|'incompatible', version, update_version,
   message, ocr_available}` (`ocr_available` = Import ▸ From image enabled).
 - `OcrCandidate {date, job_shift, time_in, time_out, raw_line, confidence:
@@ -697,8 +773,9 @@ payload}}))`, emitted only by the `EventBus` pump thread. Subscribe with
 | `update:failed` | `{message}` |
 | `dlc:update` | `{version}` |
 | `dlc:status` | `DlcStatus` |
-| `timer:changed` | `TimerState` — any timer change not initiated by the awaiting call (e.g. stop during close) |
-| `data:changed` | `{reason: 'import'\|'ocr'\|'recovery'\|'restore'\|'restore_backup'}` — refetch month/stats |
+| `timer:changed` | `TimerState` — any timer change not initiated by the awaiting call (e.g. stop during close, or the tray menu) |
+| `timer:stop-requested` | `{}` — Stop in the tray menu needs an answer: the window is open, run the page's normal STOP |
+| `data:changed` | `{reason: 'import'\|'ocr'\|'recovery'\|'restore'\|'restore_backup'\|'timer'}` — refetch month/stats (`timer`: a shift saved from the tray menu) |
 
 ## 12. Frontend file ownership
 
@@ -801,7 +878,7 @@ foundation-owned stores/registries below; ask the foundation owner for changes.
 - `stores/editGuard.ts`: `registerEditGuard(fn: () => Promise<boolean>)`,
   `commitEdits()`.
 - `shortcuts.ts`: `registerCommand(name, fn)`; foundation binds keys. Names:
-  `timer.toggle` (F5), `entry.add` (Ctrl+N), `entry.edit` (Enter/F2),
+  `timer.toggle` (F5), `timer.pause` (F6), `entry.add` (Ctrl+N), `entry.edit` (Enter/F2),
   `entry.delete` (Delete), `undo` (Ctrl+Z), `export` (Ctrl+E), `import.menu`
   (Ctrl+I), `settings.open` (Ctrl+,), `month.prev` (Ctrl+←/PgUp),
   `month.next` (Ctrl+→/PgDn), `month.current` (Ctrl+Home), `settings.save`
@@ -841,7 +918,7 @@ foundation-owned stores/registries below; ask the foundation owner for changes.
 
 | path | props | exports / notes |
 |---|---|---|
-| `src/views/timer/TimerView.svelte` | — | Hero ring + start/stop; registers `timer.toggle`. Hidden on `settings` route. |
+| `src/views/timer/TimerView.svelte` | — | Hero ring + start/stop/pause; registers `timer.toggle` and `timer.pause`. Hidden on `settings` route. |
 | `src/views/entries/EntriesView.svelte` | — | Header (month nav, Add, Import ▾, status), table, bottom bar (Edit/Delete/Total/Export). Registers `entry.*`, `export`, `import.menu`, `month.*`; registers edit guard. |
 | `src/views/entries/EntryModal.svelte` | `{entry: EntryRow\|null, defaultDate: string, template?: EntryDraft\|null, onclose: (saved: SavedEntry\|null) => void}` (`SavedEntry = {entry: EntryRow, undo: SaveUndo\|null}`, the toast's Undo) | mounted by EntriesView |
 | `src/views/entries/MonthPicker.svelte` | `{year, month, onpick: (y,m)=>void, oncancel}` | mounted by EntriesView |

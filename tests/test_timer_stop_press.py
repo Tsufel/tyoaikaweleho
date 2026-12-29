@@ -162,7 +162,7 @@ def test_start_in_repeated_hour_keeps_its_fold(env, helsinki, tmp_timer):
     rec = ctrl2.recovery()
     assert rec["elapsed_minutes"] == 90
     r = ctrl2.recovery_resolve("resume")
-    assert r["timer"]["running"] and ctrl2.running_start().fold == 1
+    assert r["timer"]["running"] and ctrl2.clock()["start"].fold == 1
 
 
 def test_old_session_without_fold_still_loads(env, tmp_timer):

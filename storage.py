@@ -785,6 +785,46 @@ def get_break_rule() -> dict:
     return dict(BREAK_RULE_DEFAULT) if _break_rule_error(rule) else rule
 
 
+# Settings → Reminders. "long": the timer has run for long_hours (or a pause
+# for an hour); "start": no shift by start_time on one of start_days (Monday
+# = 0). The app can't know anyone's hours, so "start" is off until asked for.
+REMINDERS_DEFAULT = {"long": True, "long_hours": 10,
+                     "start": False, "start_time": "09:00", "start_days": [0, 1, 2, 3, 4]}
+
+
+def _reminders_error(v) -> str | None:
+    """Why *v* can't be stored as reminders, or None when it can."""
+    if not isinstance(v, dict) or set(v) != set(REMINDERS_DEFAULT):
+        return "reminders must be {long, long_hours, start, start_time, start_days}"
+    if not isinstance(v["long"], bool) or not isinstance(v["start"], bool):
+        return "reminders.long and reminders.start must be true or false"
+    if type(v["long_hours"]) is not int or not 1 <= v["long_hours"] <= 23:
+        return "reminders.long_hours must be 1 to 23"
+    at, days = v["start_time"], v["start_days"]
+    if not isinstance(at, str) or parse_time_input(at) != at:
+        return "reminders.start_time must be HH:MM"
+    if (not isinstance(days, list) or not all(type(d) is int and 0 <= d <= 6 for d in days)
+            or days != sorted(set(days))):
+        return "reminders.start_days must be weekdays 0 to 6, in order, once each"
+    if v["start"] and not days:
+        return "reminders.start_days needs at least one day"
+    return None
+
+
+def _copy_reminders(v: dict) -> dict:
+    return {**v, "start_days": list(v["start_days"])}
+
+
+def get_reminders() -> dict:
+    """{long, long_hours, start, start_time, start_days}. A hand-edited value
+    that can't be right reads as the default."""
+    v = _read_raw().get("reminders")
+    if not isinstance(v, dict):
+        return _copy_reminders(REMINDERS_DEFAULT)
+    rules = {k: v.get(k) for k in REMINDERS_DEFAULT}
+    return _copy_reminders(REMINDERS_DEFAULT if _reminders_error(rules) else rules)
+
+
 def get_default_start_time() -> str:
     return _read_raw().get("default_start_time", "09:30")
 
@@ -1073,8 +1113,10 @@ def set_window_placement(placement: dict):
 
 UI_PREF_DEFAULTS = {"lulz": False, "reduce_effects": False, "lulz_sound": False,
                     "liquid_glass": False, "target_hours": 8.0, "pet": "off", "pet_name": "",
-                    "pet_hint_seen": False, "pet_skin": "classic", "zoom": 100}
-_BOOL_PREFS = ("lulz", "reduce_effects", "lulz_sound", "liquid_glass", "pet_hint_seen")
+                    "pet_hint_seen": False, "pet_skin": "classic", "zoom": 100,
+                    "tray_icon": True, "close_to_tray": False}
+_BOOL_PREFS = ("lulz", "reduce_effects", "lulz_sound", "liquid_glass", "pet_hint_seen",
+               "tray_icon", "close_to_tray")
 TARGET_HOURS_RANGE = (1.0, 24.0)
 PETS = ("off", "familiar", "wizard")
 PET_NAME_MAX = 24
@@ -1219,7 +1261,8 @@ def merge_ui_prefs(base, changes: dict) -> dict:
 
 def get_ui_prefs() -> dict:
     """{lulz, reduce_effects, lulz_sound, liquid_glass, target_hours, pet, pet_name,
-    pet_hint_seen, pet_skin, zoom}, defaults for anything unset."""
+    pet_hint_seen, pet_skin, zoom, tray_icon, close_to_tray}, defaults for
+    anything unset."""
     return _clean_ui_prefs(_read_raw().get("ui_prefs"))
 
 
@@ -1301,6 +1344,10 @@ def _check_setting(key: str, value):
         problem = _break_rule_error(value)
         if problem:
             raise ValueError(problem)
+    elif key == "reminders":
+        problem = _reminders_error(value)
+        if problem:
+            raise ValueError(problem)
     elif key == "default_start_time":
         if not isinstance(value, str) or parse_time_input(value) != value:
             raise ValueError("default_start_time must be HH:MM")
@@ -1333,9 +1380,9 @@ def save_settings(values: dict):
     them are stored. Keys are the data.json names (pay_rate,
     default_start_time, default_job_shift, export_format,
     export_include_pay, export_include_names, appearance_mode,
-    employee_name, manager_name, rounding, break_rule, ui_prefs — which may
-    be partial). pay_rates is the whole rate history as a list of rows; a
-    pay_rate on its own is a new rate from today.
+    employee_name, manager_name, rounding, break_rule, reminders, ui_prefs —
+    which may be partial). pay_rates is the whole rate history as a list of
+    rows; a pay_rate on its own is a new rate from today.
     Raises ValueError, writing nothing, for a bad key or value."""
     for key, value in values.items():
         _check_setting(key, value)
@@ -1360,6 +1407,8 @@ def save_settings(values: dict):
             value = " ".join(value.split())
         elif key in ("rounding", "break_rule"):
             value = dict(value)
+        elif key == "reminders":
+            value = _copy_reminders(value)
         data[key] = value
     _save_raw(data)
 

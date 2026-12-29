@@ -3,6 +3,8 @@
   const PATHS = {
     play: 'M7 4.5v15l12-7.5z',
     stop: 'M6.5 6.5h11v11h-11z',
+    pause: 'M8.5 5.5v13M15.5 5.5v13',
+    bell: 'M6 9.5a6 6 0 0 1 12 0c0 5.5 2 7 2 7H4s2-1.5 2-7M10 20h4',
     plus: 'M12 5v14M5 12h14',
     minus: 'M5 12h14',
     x: 'M6 6l12 12M18 6L6 18',

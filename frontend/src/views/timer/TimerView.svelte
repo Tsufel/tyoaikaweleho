@@ -7,7 +7,7 @@
   import { month } from '../../lib/stores/entries';
   import { offerRecovery, pendingRecovery } from '../../lib/stores/recovery';
   import { settings, shifts } from '../../lib/stores/settings';
-  import { elapsedSeconds, liveEarnings, timer } from '../../lib/stores/timer';
+  import { elapsedSeconds, isPaused, liveEarnings, pausedSince, timer } from '../../lib/stores/timer';
   import { formatClock, formatMoney, hhmm, parseTimeInput } from '../../lib/time';
   import { tooltip } from '../../lib/ui/actions';
   import { layoutPoint } from '../../lib/zoom';
@@ -35,6 +35,7 @@
     stillWorkingDismissed,
     stopShift,
     stopShiftAt,
+    togglePause,
     wallClock,
   } from './timerActions';
   import {
@@ -48,6 +49,7 @@
     earningsEquivalent,
     fireBadge,
     haloHue,
+    pausedText,
     recentJobs,
     ringProgress,
     snapStart,
@@ -72,17 +74,17 @@
   let cardEl = $state<HTMLElement>();
   let controlsEl = $state<HTMLDivElement>();
   let stopBtn = $state<HTMLButtonElement>();
+  let pauseBtn = $state<HTMLButtonElement>();
   let pickerOpen = $state(false);
   let celebrate = $state(false);
   let celebrateTimer: ReturnType<typeof setTimeout> | undefined;
 
   const running = $derived($timer.running);
+  const paused = $derived($isPaused);
   const target = $derived($settings.ui_prefs.target_hours || 8);
-  // re-read with every tick so '(yesterday)' appears once midnight passes
-  const startedLabel = $derived.by(() => {
-    void $elapsedSeconds;
-    return startedText($timer.start_iso);
-  });
+  // off the wall clock, so the day appears once midnight passes, paused or not
+  const startedLabel = $derived(startedText($timer.start_iso, new Date($wallClock)));
+  const pausedLabel = $derived($pausedSince === null ? '' : pausedText($pausedSince, new Date($wallClock)));
   /** Start picked on the idle dial (epoch ms), null = now. */
   let dialStart = $state<number | null>(null);
   let dialDragging = $state(false);
@@ -165,9 +167,10 @@
     // the start and job editors are anchored to buttons that just folded away
     if (!detailsOpen && (edit === 'start' || edit === 'job')) edit = null;
   }
-  /** "Still working?" once the shift runs 2 h past the daily target; dismissed per shift. */
+  /** "Still working?" once the shift runs 2 h past the daily target; dismissed
+   *  per shift. A paused shift isn't being worked on, so it isn't asked. */
   const stillWorking = $derived(
-    running && stillWorkingDue($elapsedSeconds, target) && $stillWorkingDismissed !== $timer.start_iso,
+    running && !paused && stillWorkingDue($elapsedSeconds, target) && $stillWorkingDismissed !== $timer.start_iso,
   );
 
   let seenBurst = $burst;
@@ -194,6 +197,7 @@
     if (focused && running) stopBtn?.focus();
   }
 
+
   function openPicker(e?: MouseEvent) {
     e?.preventDefault();
     if (!$busy) pickerOpen = true;
@@ -209,7 +213,7 @@
   };
   let edit = $state<EditKind | null>(null);
   let editDraft = $state('');
-  let editInvalid = $state(false);
+  let editError = $state('');
   let editInput = $state<HTMLInputElement>();
   let startBtn = $state<HTMLButtonElement>();
   let jobBtn = $state<HTMLButtonElement>();
@@ -221,17 +225,25 @@
     // menu, or it would float over that box with items that do nothing
     if ((!running || $busy) && untrack(() => stopMenu || menuAt)) {
       // STOP is disabled while busy, so focus waits for the flow to end
-      if (running && untrack(() => document.activeElement?.closest('[role="menu"]'))) refocusStop = true;
+      if (running && untrack(() => document.activeElement?.closest('[role="menu"]'))) refocus = stopBtn;
       untrack(closeStopMenu);
     }
   });
-  let refocusStop = false;
+  // STOP and Pause are disabled while busy, which drops their focus: give it
+  // back to the one that had it
+  let refocus: HTMLElement | undefined;
   $effect(() => {
-    if ($busy || !refocusStop) return;
-    refocusStop = false;
+    if ($busy) {
+      const a = document.activeElement;
+      if (a && (a === untrack(() => stopBtn) || a === untrack(() => pauseBtn))) refocus = a as HTMLElement;
+      return;
+    }
+    const back = refocus;
+    refocus = undefined;
+    if (!back) return;
     void tick().then(() => {
       const a = document.activeElement;
-      if (!a || a === document.body) stopBtn?.focus();
+      if ((!a || a === document.body) && back.isConnected) back.focus();
     });
   });
 
@@ -242,12 +254,13 @@
   // bumped on each open, so a right-click while the last menu is still fading
   // out mounts a fresh one (placed at the new point, focused) instead of reviving it
   let menuSeq = $state(0);
-  const stopMenuItems: MenuItem[] = [
+  const stopMenuItems = $derived<MenuItem[]>([
     { id: 'stop', label: 'Stop now', icon: 'stop', kbd: 'F5', danger: true },
     { id: 'stop-at', label: 'Stop at an earlier time…', icon: 'clock' },
+    { id: 'pause', label: paused ? 'Resume' : 'Pause', icon: paused ? 'play' : 'pause', kbd: 'F6' },
     { id: 'start', label: 'Change the start time…', icon: 'edit', separator: true },
     { id: 'job', label: 'Change the job…', icon: 'list' },
-  ];
+  ]);
 
   async function openStopMenu(at: { x: number; y: number } | null) {
     if ($busy || !running) return;
@@ -283,19 +296,21 @@
   function onStopMenuPick(id: string) {
     if (id === 'stop') void stopShift('button');
     else if (id === 'stop-at') openEdit('stop');
+    else if (id === 'pause') void togglePause();
     else if (id === 'start' || id === 'job') openEdit(id);
   }
 
   function openEdit(kind: EditKind) {
     if ($busy || !running) return;
+    // a paused shift most likely ended when it was paused
     editDraft =
-      kind === 'stop' ? hhmm(new Date()) : kind === 'start' ? ($timer.start_iso ?? '').slice(11, 16) : $timer.job_shift;
-    editInvalid = false;
+      kind === 'stop' ? hhmm(new Date($pausedSince ?? Date.now())) : kind === 'start' ? ($timer.start_iso ?? '').slice(11, 16) : $timer.job_shift;
+    editError = '';
     edit = kind;
     void tick().then(() => editInput?.select());
   }
 
-  function submitEdit(e: SubmitEvent) {
+  async function submitEdit(e: SubmitEvent) {
     e.preventDefault();
     const kind = edit;
     if (!kind) return;
@@ -307,29 +322,39 @@
     }
     const t = parseTimeInput(editDraft);
     if (!t) {
-      editInvalid = true;
+      editError = 'Use HH:MM, e.g. 16:45';
       editInput?.focus();
       return;
     }
-    edit = null;
-    if (kind === 'stop') void stopShiftAt(t);
-    else void adjustShift(t, null);
+    if (kind === 'stop') {
+      edit = null;
+      void stopShiftAt(t);
+      return;
+    }
+    // stays open until the start is taken, so a refused one can be corrected
+    // here (a question on the way takes the focus, which closes it)
+    const r = await adjustShift(t, null);
+    if (edit !== 'start') return;
+    if (r?.status === 'invalid') {
+      editError = r.message;
+      editInput?.focus();
+    } else edit = null;
   }
 </script>
 
-<section bind:this={cardEl} class="timer glass" class:running class:lulz={$lulz} class:lg-fire={$lulz && running} class:celebrate aria-label="Timer">
+<section bind:this={cardEl} class="timer glass" class:running class:paused class:lulz={$lulz} class:lg-fire={$lulz && running} class:celebrate aria-label="Timer">
   {#if $lulz}
     <div class="fire-box" aria-hidden="true">
       {#await loadFire() then m}
-        {#if m}<m.default {running} elapsedSeconds={$elapsedSeconds} ring={stage} />{/if}
+        {#if m}<m.default running={running && !paused} elapsedSeconds={$elapsedSeconds} ring={stage} />{/if}
       {/await}
     </div>
   {/if}
   <header class="top">
     <span class="eyebrow">Timer</span>
-    <span class="pill" class:on={running}>
+    <span class="pill" class:on={running && !paused} class:hold={paused}>
       <span class="dot" aria-hidden="true"></span>
-      {running ? 'Running' : 'Idle'}
+      {paused ? 'Paused' : running ? 'Running' : 'Idle'}
     </span>
     {#if badge}
       {#key badge.text}
@@ -343,7 +368,7 @@
 
   <div class="stage-slot">
     <div class="stage" bind:this={stage}>
-      <HeroRing {progress} {running} {hue} overHue={blueFire ? 195 : null} rewind={dialRewind} targetHours={target}>
+      <HeroRing {progress} {running} {paused} {hue} overHue={blueFire ? 195 : null} rewind={dialRewind} targetHours={target}>
         {#if running}
           <span class="ring-label">Elapsed</span>
           <span class="clock num" role="timer" aria-label={`Elapsed ${spokenDuration($elapsedSeconds)}`}>
@@ -355,7 +380,7 @@
             >
             <span class="earn-note">~{formatMoney($liveEarnings)} earned so far</span>
           </span>
-          <span class="target num" in:fade={{ duration: 200 }}>{targetText($elapsedSeconds, target, $wallClock)}</span>
+          <span class="target num" in:fade={{ duration: 200 }}>{targetText($elapsedSeconds, target, $wallClock, paused)}</span>
         {:else}
           <button
             type="button"
@@ -410,9 +435,10 @@
         aria-expanded={edit === 'job'}
         onclick={() => openEdit('job')}
         use:tooltip={'Change the job'}><strong>{$timer.job_shift || '—'}</strong></button
-      ><span class="sep">·</span><span class="dots">running</span></span
+      ><span class="sep">·</span>{#if $pausedSince !== null}<span class="num">{pausedLabel}</span>{:else}<span class="dots">running</span>{/if}</span
       >{@render moreBtn()}
     {:else if running}
+      {#if $pausedSince !== null}<span class="num" in:fade={{ duration: 160 }}>{pausedLabel}</span>{/if}
       {@render moreBtn()}
     {:else if dialTime}
       Starts {dialYesterday ? 'yesterday at' : 'at'} <strong class="num">{dialTime}</strong><span class="sep">·</span><button
@@ -455,6 +481,20 @@
           <Kbd keys="F5" />
         </button>
       </div>
+      <button
+        bind:this={pauseBtn}
+        class="pause"
+        class:resume={paused}
+        type="button"
+        disabled={$busy}
+        aria-keyshortcuts="F6"
+        onclick={() => void togglePause()}
+        in:fly={{ y: 8, duration: 260 }}
+      >
+        <Icon name={paused ? 'play' : 'pause'} size={15} />
+        <span>{paused ? 'Resume' : 'Pause'}</span>
+        <Kbd keys="F6" />
+      </button>
       <span class="sr-only">{formatClock($elapsedSeconds)}</span>
     {:else}
       <div class="idle" in:fly={{ y: 8, duration: 260 }}>
@@ -565,15 +605,15 @@
             mono
             bind:el={editInput}
             bind:value={editDraft}
-            invalid={editInvalid}
+            invalid={!!editError}
             placeholder="HH:MM"
-            aria-describedby={editInvalid ? 'timer-edit-err' : undefined}
-            oninput={() => (editInvalid = false)}
+            aria-describedby={editError ? 'timer-edit-err' : undefined}
+            oninput={() => (editError = '')}
           />
         {/if}
         <Button type="submit" size="sm" variant={edit === 'stop' ? 'danger' : 'primary'}>{e.action}</Button>
       </div>
-      {#if editInvalid}<p id="timer-edit-err" class="edit-err">Use HH:MM, e.g. 16:45</p>{/if}
+      {#if editError}<p id="timer-edit-err" class="edit-err" role="alert">{editError}</p>{/if}
     </form>
   </Popover>
 {/if}
@@ -619,6 +659,10 @@
   .pill.on {
     background: color-mix(in srgb, var(--success) 18%, transparent);
     color: var(--success-text);
+  }
+  .pill.hold {
+    background: color-mix(in srgb, var(--amber) 16%, transparent);
+    color: var(--warning-text);
   }
   .dot {
     width: 7px;
@@ -734,6 +778,18 @@
   .running .clock {
     color: color-mix(in srgb, var(--text) 85%, var(--accent));
     filter: drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 45%, transparent));
+  }
+  /* paused: the digits step back with the ring, but stay readable */
+  .paused .clock {
+    color: var(--text-muted);
+    filter: none;
+  }
+  .paused .money {
+    color: var(--text-muted);
+  }
+  .clock,
+  .money {
+    transition: color var(--dur-med) var(--ease-out);
   }
   .face {
     display: flex;
@@ -1007,9 +1063,14 @@
   }
   .cta :global(.kbd),
   .cta :global(kbd) {
-    opacity: 0.75;
     font-size: var(--fs-xs);
     letter-spacing: 0;
+  }
+  /* the grey keycap is unreadable on the coloured bars */
+  .cta :global(kbd) {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.3);
+    color: inherit;
   }
   .cta-bg {
     position: absolute !important;
@@ -1029,6 +1090,55 @@
   .stop-row {
     width: min(100%, 380px);
     display: flex;
+  }
+  /* Quiet under STOP; while paused it is Resume, the one to press. The box
+     is the same either way, so nothing moves. */
+  .pause {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 136px;
+    height: 34px;
+    margin-top: 10px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background var(--dur-med) var(--ease-out),
+      color var(--dur-med) var(--ease-out),
+      box-shadow var(--dur-med) var(--ease-out);
+  }
+  .pause:hover:not(:disabled) {
+    background: var(--neutral-fill);
+    color: var(--text);
+  }
+  .pause.resume,
+  .pause.resume:hover:not(:disabled) {
+    background: linear-gradient(135deg, var(--accent-strong), var(--accent-strong-2));
+    color: var(--on-accent);
+    box-shadow: 0 8px 22px -10px var(--accent);
+  }
+  .pause.resume:hover:not(:disabled) {
+    box-shadow: 0 10px 26px -8px var(--accent);
+  }
+  .pause:disabled {
+    cursor: progress;
+  }
+  .pause:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .pause.resume :global(kbd) {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.3);
+    color: inherit;
   }
   .menu-point {
     position: fixed;
@@ -1152,6 +1262,14 @@
     }
     100% {
       transform: none;
+    }
+  }
+
+  /* the smallest window has no room for the hint under STOP and Pause; it's
+     still there while idle and in a taller window */
+  @media (max-height: 600px) {
+    .timer.running :global(.pet-hint) {
+      display: none;
     }
   }
 

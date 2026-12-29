@@ -15,6 +15,7 @@ const ev = (init: KeyInit) => new KeyboardEvent('keydown', { bubbles: true, canc
 /** Every key the app binds (one or more per command). */
 const KEYS: KeyInit[] = [
   { key: 'F5' },
+  { key: 'F6' },
   { key: 'F1' },
   { key: '?', shiftKey: true },
   { key: 'n', ctrlKey: true },

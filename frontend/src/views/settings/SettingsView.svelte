@@ -6,6 +6,7 @@
   import { api } from '../../lib/api';
   import type { Appearance, ExportFormat, PetKind, RoundMode, RoundStep } from '../../lib/api/types';
   import { BREAK_MAX, breakExample } from '../../lib/breaks';
+  import { WEEKDAYS } from '../../lib/reminders';
   import { fly, stagger } from '../../lib/motion';
   import { roundingExample } from '../../lib/rounding';
   import { registerCommand, runCommand } from '../../lib/shortcuts';
@@ -15,7 +16,7 @@
   import { liquidGlass } from '../../lib/glass/liquidGlass';
   import { glassBlock } from '../../lib/stores/glass';
   import { prefersReducedMotion } from '../../lib/stores/motion';
-  import { applySettings, dlc, saveUiPrefs, settings, shifts } from '../../lib/stores/settings';
+  import { applySettings, dlc, refreshAutostart, saveUiPrefs, setAutostart, settings, shifts } from '../../lib/stores/settings';
   import { refreshTimer } from '../../lib/stores/timer';
   import { toast } from '../../lib/stores/toasts';
   import { parsePayRate } from '../../lib/time';
@@ -43,10 +44,12 @@
     payDateError,
     payPreview,
     payRateWarning,
+    reminderFault,
     SHORTCUTS,
     TARGET_MAX,
     TARGET_MIN,
     TARGET_STEP,
+    toggleDay,
     type CheckState,
     type FormField,
   } from './settingsLogic';
@@ -80,6 +83,9 @@
 
   const breakLine = $derived(breakExample(breakRuleOf(form)));
 
+  /** Which reminder field the error is about; it's shown under that one. */
+  const remindFault = $derived(errors.reminders ? reminderFault(form) : null);
+
   const appearanceOptions: { value: Appearance; label: string; icon: IconName }[] = [
     { value: 'System', label: 'System', icon: 'monitor' },
     { value: 'Light', label: 'Light', icon: 'sun' },
@@ -111,8 +117,15 @@
   }
 
   function showError(f: FormField, message: string) {
+    // focus first: a time field that loses it reports a change, which would
+    // clear the error again
+    if (f === 'reminders') {
+      // three fields share this error: go to the one that's wrong
+      document.getElementById(`set-remind-${reminderFault(form)}`)?.focus();
+    } else {
+      (els[f]?.querySelector?.('input') ?? els[f])?.focus?.();
+    }
     errors = { [f]: message };
-    (els[f]?.querySelector?.('input') ?? els[f])?.focus?.();
   }
 
   async function save(): Promise<boolean> {
@@ -228,6 +241,15 @@
   async function toggleGlass(v: boolean) {
     await saveUiPrefs({ liquid_glass: v });
   }
+  async function toggleTrayIcon(v: boolean) {
+    await saveUiPrefs({ tray_icon: v });
+  }
+  async function toggleCloseToTray(v: boolean) {
+    await saveUiPrefs({ close_to_tray: v });
+  }
+  async function toggleAutostart(v: boolean) {
+    await setAutostart(v);
+  }
   const petOptions: { value: PetKind; label: string }[] = [
     { value: 'off', label: 'Off' },
     { value: 'familiar', label: 'Familiar' },
@@ -256,8 +278,13 @@
     registerCommand('settings.save', () => void save()),
     registerCommand('settings.back', () => back()),
   ];
+  // Task Manager may have changed Start with Windows since it was last read
+  const reread = () => void refreshAutostart();
+  reread();
+  window.addEventListener('focus', reread);
   onDestroy(() => {
     offs.forEach((f) => f());
+    window.removeEventListener('focus', reread);
     appearancePreview.set(null);
   });
 
@@ -268,6 +295,8 @@
   const petKind = $derived($settings.ui_prefs.pet);
   const soundOff = $derived(!lulz || lulzBlocked);
   const glassOn = $derived($settings.ui_prefs.liquid_glass);
+  const trayIcon = $derived($settings.ui_prefs.tray_icon);
+  const autostart = $derived($settings.autostart);
   const checkedAgo = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 </script>
 
@@ -561,9 +590,133 @@
       </div>
     </GlassCard>
 
+    <!-- Reminders -->
+    <GlassCard tag="section" class="card" aria-labelledby="s-remind" padding="20px" radius="lg">
+      <div class="card-in" in:fly={{ y: 12, delay: stagger(3, 50) }}>
+        <h3 id="s-remind"><Icon name="bell" size={16} /> Reminders</h3>
+        <div class="switch-row">
+          <div>
+            <div class="row-title">Remind me when the timer is still running</div>
+            <div class="muted small">Once per shift, and once when a pause has lasted an hour.</div>
+          </div>
+          <Switch
+            label="Remind me when the timer is still running"
+            bind:checked={form.remind_long}
+            onchange={() => clearError('reminders')}
+          />
+        </div>
+        {#if form.remind_long}
+          <div class="break-row">
+            <label for="set-remind-hours">After</label>
+            <div class="break-field">
+              <TextInput
+                id="set-remind-hours"
+                bind:value={form.remind_hours}
+                size="sm"
+                mono
+                inputmode="numeric"
+                maxlength={2}
+                invalid={remindFault === 'hours'}
+                aria-describedby={remindFault === 'hours' ? 'set-remind-error' : undefined}
+                oninput={() => clearError('reminders')}
+              />
+            </div>
+            <span>hours</span>
+          </div>
+          {#if remindFault === 'hours'}{@render remindError()}{/if}
+        {/if}
+
+        <div class="divider"></div>
+        <div class="switch-row">
+          <div>
+            <div class="row-title">Remind me to start</div>
+            <div class="muted small">
+              Only while the app is running, 15 minutes after this time, if you haven't started a shift that day.
+            </div>
+          </div>
+          <Switch label="Remind me to start" bind:checked={form.remind_start} onchange={() => clearError('reminders')} />
+        </div>
+        {#if form.remind_start}
+          <div class="break-row">
+            <label for="set-remind-time">I usually start at</label>
+            <div class="remind-time">
+              <TimeInput
+                id="set-remind-time"
+                size="sm"
+                bind:value={form.remind_time}
+                invalid={remindFault === 'time'}
+                describedby={remindFault === 'time' ? 'set-remind-error' : undefined}
+                onchange={() => clearError('reminders')}
+              />
+            </div>
+          </div>
+          <div class="days" role="group" aria-label="Days" aria-describedby={remindFault === 'days' ? 'set-remind-error' : undefined}>
+            {#each WEEKDAYS as day, i (day)}
+              <button
+                type="button"
+                class="day"
+                id={i === 0 ? 'set-remind-days' : undefined}
+                aria-label={day}
+                aria-pressed={form.remind_days.includes(i)}
+                onclick={() => {
+                  form.remind_days = toggleDay(form.remind_days, i);
+                  clearError('reminders');
+                }}>{day.slice(0, 3)}</button
+              >
+            {/each}
+          </div>
+          {#if remindFault === 'time' || remindFault === 'days'}{@render remindError()}{/if}
+        {/if}
+        {#snippet remindError()}
+          <p id="set-remind-error" class="pay-warning" role="alert"><Icon name="warning" size={13} /> {errors.reminders}</p>
+        {/snippet}
+      </div>
+    </GlassCard>
+
+    <!-- Windows: the icon by the clock and starting with Windows -->
+    <GlassCard tag="section" class="card" aria-labelledby="s-windows" padding="20px" radius="lg">
+      <div class="card-in" in:fly={{ y: 12, delay: stagger(4, 50) }}>
+        <h3 id="s-windows"><Icon name="monitor" size={16} /> Windows</h3>
+        <div class="switch-row">
+          <div>
+            <div class="row-title">Show an icon by the clock</div>
+            <div class="muted small">Start, pause and stop from its menu. Saved instantly.</div>
+          </div>
+          <Switch label="Show an icon by the clock" checked={trayIcon} onchange={toggleTrayIcon} />
+        </div>
+        <div class="switch-row">
+          <div>
+            <div class="row-title">Keep running when I close the window</div>
+            <div class="muted small">
+              {#if trayIcon}
+                Quit from the icon's menu. Saved instantly.
+              {:else}
+                Needs the icon by the clock.
+              {/if}
+            </div>
+          </div>
+          <Switch
+            label="Keep running when I close the window"
+            checked={$settings.ui_prefs.close_to_tray && trayIcon}
+            disabled={!trayIcon}
+            onchange={toggleCloseToTray}
+          />
+        </div>
+        {#if autostart.available}
+          <div class="switch-row">
+            <div>
+              <div class="row-title">Start with Windows</div>
+              <div class="muted small">Starts in the background when you sign in. Saved instantly.</div>
+            </div>
+            <Switch label="Start with Windows" checked={autostart.on} onchange={toggleAutostart} />
+          </div>
+        {/if}
+      </div>
+    </GlassCard>
+
     <!-- Job shifts -->
     <GlassCard tag="section" class="card" aria-labelledby="s-shift" padding="20px" radius="lg">
-      <div class="card-in" in:fly={{ y: 12, delay: stagger(3, 50) }}>
+      <div class="card-in" in:fly={{ y: 12, delay: stagger(5, 50) }}>
         <h3 id="s-shift"><Icon name="list" size={16} /> Job shifts</h3>
         <div bind:this={els.default_job_shift}>
           <Field label="Default job shift" forId="set-job" error={errors.default_job_shift} hint="Preselected when starting the timer.">
@@ -603,7 +756,7 @@
 
     <!-- Export -->
     <GlassCard tag="section" class="card" aria-labelledby="s-out" padding="20px" radius="lg">
-      <div class="card-in" in:fly={{ y: 12, delay: stagger(4, 50) }}>
+      <div class="card-in" in:fly={{ y: 12, delay: stagger(6, 50) }}>
         <h3 id="s-out"><Icon name="download" size={16} /> Excel export</h3>
         <Segmented label="Export format" bind:value={form.export_format} options={exportOptions} />
         <p class="muted small">{exportOptions.find((o) => o.value === form.export_format)?.hint}</p>
@@ -646,7 +799,7 @@
 
     <!-- DLC store -->
     <GlassCard tag="section" class="card dlc" aria-labelledby="s-dlc" padding="20px" radius="lg">
-      <div class="card-in" in:fly={{ y: 12, delay: stagger(5, 50) }}>
+      <div class="card-in" in:fly={{ y: 12, delay: stagger(7, 50) }}>
         <h3 id="s-dlc"><Icon name="puzzle" size={16} /> DLC Store</h3>
         <div class="dlc-item tone-{dv.tone}">
           <span class="dlc-icon" aria-hidden="true"><Icon name="image" size={22} /></span>
@@ -682,11 +835,11 @@
     </GlassCard>
 
     <!-- Your data: folder, backups, restore -->
-    <DataCard index={6} />
+    <DataCard index={8} />
 
     <!-- Shortcuts -->
     <GlassCard tag="section" class="card wide" aria-labelledby="s-keys" padding="20px" radius="lg">
-      <div class="card-in" in:fly={{ y: 12, delay: stagger(6, 50) }}>
+      <div class="card-in" in:fly={{ y: 12, delay: stagger(8, 50) }}>
         <div class="keys-head">
           <h3 id="s-keys"><Icon name="keyboard" size={16} /> Keyboard shortcuts</h3>
           <div class="keys-actions">
@@ -785,8 +938,14 @@
     break-inside: avoid;
     margin-bottom: 16px;
   }
+  /* A margin at the foot of a column is dropped when that column is the
+     longest, so the gap above the full-width card is its own. */
+  .grid > :global(.card:nth-last-child(2)) {
+    margin-bottom: 0;
+  }
   .grid :global(.card.wide) {
     column-span: all;
+    margin-top: 16px;
   }
   .card-in {
     display: flex;
@@ -962,6 +1121,43 @@
   }
   .break-field {
     width: 88px;
+  }
+  .remind-time {
+    width: 128px;
+  }
+  .days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    max-width: 400px;
+  }
+  .day {
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-sm);
+    background: var(--field-bg);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+  .day:hover {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .day[aria-pressed='true'] {
+    border-color: transparent;
+    background: var(--accent-strong);
+    color: var(--on-accent);
+  }
+  .day:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
   }
   .unit {
     padding-right: 8px;

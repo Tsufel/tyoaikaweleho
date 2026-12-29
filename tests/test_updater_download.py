@@ -161,3 +161,22 @@ def test_apply_update_good_hash_launches_verified_file(server):
     assert args[1:] == ["/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
     with open(args[0], "rb") as f:
         assert f.read() == PAYLOAD
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_apply_update_calls_before_exit_even_if_it_fails(server, monkeypatch, fails):
+    routes, launched, _ = server
+    sha = hashlib.sha256(PAYLOAD).hexdigest()
+    routes[DL + "Setup.exe"] = (200, PAYLOAD, None)
+    routes[DL + "Setup.exe.sha256"] = (200, f"{sha}  Setup.exe\n".encode(), None)
+    calls = []
+
+    def hook():
+        calls.append(len(launched))
+        if fails:
+            raise RuntimeError("no tray")
+
+    monkeypatch.setattr(updater, "before_exit", hook)
+    with pytest.raises(_Exited):
+        updater.apply_update(URL, SHA_URL)
+    assert calls == [1]   # after Setup was started

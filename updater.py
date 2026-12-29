@@ -18,6 +18,10 @@ class UpdateError(Exception):
     """Raised when an update download fails validation."""
 
 
+# Called just before the update ends this process, which skips every normal
+# way out. The app sets it to take its tray icon down.
+before_exit = None
+
 _TEMP_PREFIX = "weleho-update-"
 
 
@@ -243,4 +247,9 @@ def apply_update(download_url: str, sha256_url: str | None = None):
     # immediately instead of unwinding through normal Python/Tk teardown —
     # that delay is what lets the installer's file-replace race a handle
     # (e.g. _internal\pyexpat.pyd) still held by our own shutting-down process.
+    if before_exit is not None:
+        try:
+            before_exit()
+        except Exception:
+            pass  # Setup is already waiting for this process to end
     os._exit(0)

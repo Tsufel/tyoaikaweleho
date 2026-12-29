@@ -19,7 +19,10 @@ export interface ShortcutGroup {
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: 'Timer',
-    rows: [{ keys: ['F5'], what: 'Start / stop the timer', cmd: 'timer.toggle' }],
+    rows: [
+      { keys: ['F5'], what: 'Start / stop the timer', cmd: 'timer.toggle' },
+      { keys: ['F6'], what: 'Pause / resume the timer', cmd: 'timer.pause' },
+    ],
   },
   {
     title: 'Shifts',

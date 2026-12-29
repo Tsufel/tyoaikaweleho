@@ -65,6 +65,36 @@ def _wall_minutes(start: datetime, end: datetime) -> int:
     return max(0, int((b - a).total_seconds() // 60))
 
 
+def _end_after(start: datetime, minutes: int) -> datetime:
+    """The moment an entry starting at *start* and *minutes* long ends."""
+    end = start.replace(second=0, microsecond=0) + timedelta(minutes=minutes)
+    if timer_module.elapsed_between(start, end) < 0:
+        end = end.replace(fold=1)   # both in the hour the clocks repeat
+    return end
+
+
+def _pauses_ms(pauses) -> list[list]:
+    return [[round(b * 1000), None if e is None else round(e * 1000)] for b, e in pauses]
+
+
+def _autostart_module():
+    """Start with Windows, imported when it's needed (it reads the registry)."""
+    from webapp import autostart
+    return autostart
+
+
+def _autostart_state() -> dict:
+    """Settings.autostart. Whatever goes wrong reads as "can't be used here"
+    (Settings then hides it); it never stops the settings from loading."""
+    try:
+        autostart = _autostart_module()
+        if autostart.available():
+            return {"available": True, "on": bool(autostart.is_on())}
+    except Exception as exc:  # noqa: BLE001 - see the docstring
+        storage.append_error_log(f"could not read Start with Windows: {exc!r}")
+    return {"available": False, "on": False}
+
+
 def _fingerprint(e) -> str:
     return (f"{e.id}|{e.date}|{e.job_shift}|{e.time_in}|{e.time_out}"
             f"|{e.break_minutes}|{int(e.break_auto)}|{e.note}")
@@ -148,18 +178,38 @@ class ShiftController:
                 "default_start_time": self._setting(storage.get_default_start_time, ""),
                 "pay_rate": rate,
                 "recovery_pending": self._session_pending(),
+                "pauses": _pauses_ms(t.pauses) if running else [],
             }
 
-    def running_start(self) -> datetime | None:
-        """The running shift's start, or None; no disk reads (window title)."""
-        with self._lock:
-            t = self._timer
-            return t.start_dt if t.is_running else None
+    def clock(self) -> dict | None:
+        """{start, pauses, job_shift} of the running shift, or None. Takes no
+        lock and reads no disk: the window title, the tray and the reminders
+        ask for it all the time, and must not wait for a slow save."""
+        t = self._timer
+        start = t.start_dt
+        if start is None or not t.is_running:
+            return None
+        return {"start": start, "pauses": t.pauses, "job_shift": t.job_shift}
 
-    def _start(self, job_shift: str, start: datetime) -> dict | None:
+    def session_pending(self) -> bool:
+        """Whether the page will ask about an unfinished shift when it opens."""
+        with self._lock:
+            return self._session_pending()
+
+    def has_shift_on(self, day: date) -> bool:
+        """Whether a shift is dated *day*. Also True while an unfinished shift
+        waits to be recovered: that one comes first. Raises when data.json
+        can't be read."""
+        with self._lock:
+            if self._session_pending():
+                return True
+            wanted = day.isoformat()
+            return any(e.date == wanted for e in storage.load_all_entries())
+
+    def _start(self, job_shift: str, start: datetime, pauses: list | None = None) -> dict | None:
         """Start the timer; an error result if session.json can't be written."""
         try:
-            self._timer.start(job_shift, start_time=start)
+            self._timer.start(job_shift, start_time=start, pauses=pauses)
         except OSError as exc:
             self._timer = type(self._timer)()
             return R.error("save_failed",
@@ -376,11 +426,15 @@ class ShiftController:
             except Stale:
                 return R.stale(timer=self.timer_state())
             if choice is None:
-                minutes = _elapsed_minutes(t.start_dt, pressed)
+                end, at_pause = self._stop_end(pressed)
+                minutes = _elapsed_minutes(t.start_dt, end)
+                state = (f"A shift is paused (started {t.start_dt:%H:%M}, "
+                         f"paused since {end:%H:%M})." if at_pause else
+                         f"A shift is running (started {t.start_dt:%H:%M}, "
+                         f"{format_duration(minutes)} ago).")
                 return R.needs_confirm(
                     "close_running", "Shift still running",
-                    f"A shift is running (started {t.start_dt:%H:%M}, "
-                    f"{format_duration(minutes)} ago).\n\n"
+                    f"{state}\n\n"
                     "Stop, save & close  →  save the shift, then close\n"
                     "Close anyway  →  the shift will be recovered on next open\n"
                     "Stay open  →  keep working",
@@ -496,10 +550,20 @@ class ShiftController:
             return base, now
         return f"{base}@{_iso(now)}", now
 
+    def _stop_end(self, pressed: datetime) -> tuple[datetime, bool]:
+        """When a STOP pressed at *pressed* ends the shift, and whether that's
+        the start of the pause going on: nothing was worked after it."""
+        since = self._timer.paused_since
+        # by the second, like the press time in the token
+        if since is None or timer_module.elapsed_between(since.replace(microsecond=0), pressed) < 0:
+            return pressed, False
+        return since, True
+
     def _stop(self, source: str, confirm) -> dict:
         t = self._timer
         start, job_shift = t.start_dt, t.job_shift
-        token, now = self._press_token(confirm, start, self._now())
+        token, pressed = self._press_token(confirm, start, self._now())
+        now, at_pause = self._stop_end(pressed)
         elapsed = timer_module.elapsed_between(start, now)
         minutes = max(0, int(elapsed // 60))
         details = {"start_iso": _iso(start), "elapsed_minutes": minutes}
@@ -513,6 +577,8 @@ class ShiftController:
             if choice is None:
                 return R.needs_confirm(
                     "stop_shift", "Stop shift?",
+                    f"Stop the shift started at {start:%H:%M} and save it? It ends "
+                    f"at {now:%H:%M}, when it was paused." if at_pause else
                     f"Stop the shift started at {start:%H:%M} "
                     f"({format_duration(minutes)} ago) and save it?",
                     [opt("stop", "Yes", "primary"), opt("keep", "No", "neutral")],
@@ -526,9 +592,8 @@ class ShiftController:
             self._end_shift()
             return R.discarded("Shift under a minute — not saved", timer=self.timer_state())
 
-        time_out = None
         if wall >= MAX_ENTRY_MINUTES:
-            capped = start + timedelta(hours=8)
+            capped = _end_after(start, 8 * 60)
             choice = answer(confirm, "over_24h", token)
             if choice is None:
                 return R.needs_confirm(
@@ -553,8 +618,8 @@ class ShiftController:
                 return R.cancelled(timer=self.timer_state())
             if choice != "save":
                 return R.cancelled(timer=self.timer_state())
-            time_out = f"{capped:%H:%M}"
-        elif source == "button" and long:
+            now, at_pause = capped, False
+        elif source in ("button", "tray") and long:
             choice = answer(confirm, "long_shift", token)
             if choice is None:
                 return R.needs_confirm(
@@ -568,7 +633,10 @@ class ShiftController:
             if choice != "stop":
                 return R.cancelled(timer=self.timer_state())
 
-        return self._save_stopped(start, job_shift, time_out or now.strftime("%H:%M"))
+        result = self._save_stopped(start, job_shift, now)
+        if at_pause and result["status"] == "saved":
+            result["ended_at_pause"] = True
+        return result
 
     @staticmethod
     def _auto_break(entry):
@@ -581,15 +649,48 @@ class ShiftController:
             entry.break_minutes, entry.break_auto = 0, False
 
     @staticmethod
-    def _timer_entry(start: datetime, job_shift: str, time_out: str) -> tuple:
-        """The entry a timer shift start–time_out is saved as, with its times
+    def _paused_minutes(start: datetime, end: datetime, pauses) -> int:
+        """Minutes of start–end spent paused, to the nearest one."""
+        if not pauses:
+            return 0
+        try:
+            epoch = timer_module._epoch
+            seconds = timer_module.paused_seconds(pauses, epoch(start), epoch(end))
+            return int(seconds / 60 + 0.5)
+        except Exception as exc:  # noqa: BLE001 - never lose the shift over a pause
+            storage.append_error_log(f"pauses could not be read, saved without: {exc!r}")
+            return 0
+
+    @staticmethod
+    def _set_break(entry, paused: int, round_step: int | None = None):
+        """The break of a timer shift: the automatic one, or the *paused*
+        minutes when they're longer (the automatic break is the least that's
+        taken off). A pause that wins is a typed break, so later edits keep
+        it. With *round_step* (rounding is on), the pause of a shift that's a
+        whole step long goes to the nearest 15 minutes, or the paid time
+        wouldn't be whole after all."""
+        ShiftController._auto_break(entry)
+        gross = gross_minutes(entry)
+        if round_step and gross % round_step == 0:
+            rounded = (paused + 7) // 15 * 15
+            if rounded < gross:
+                paused = rounded
+        paused = min(paused, gross - 1)
+        if paused > entry.break_minutes:
+            entry.break_minutes, entry.break_auto = paused, False
+
+    @staticmethod
+    def _timer_entry(start: datetime, job_shift: str, end: datetime, pauses=()) -> tuple:
+        """The entry a timer shift start–end is saved as, with its times
         rounded while Settings → Round shift times is on, and the payload
         that says so: {"rounded": {before, token}}, where *before* is the
-        entry with the exact times and *token* the saved one's fingerprint,
-        so "Keep exact" is a revert_entry(before, token). Rounding never
+        entry with the exact times and break and *token* the saved one's
+        fingerprint, so "Keep exact" is a revert_entry(before, token). The
+        times can be the same when only a pause was rounded. Rounding never
         stops a shift from being saved: an unreadable setting saves it exact.
-        The automatic break goes by the times it's saved with."""
-        t_in = start.strftime("%H:%M")
+        The break goes by the times it's saved with (see _set_break)."""
+        t_in, time_out = start.strftime("%H:%M"), end.strftime("%H:%M")
+        paused = ShiftController._paused_minutes(start, end, pauses)
         entry = storage.WorkEntry(
             id=storage.new_entry_id(), date=start.strftime("%Y-%m-%d"),
             job_shift=job_shift, time_in=t_in, time_out=time_out)
@@ -603,21 +704,23 @@ class ShiftController:
         except Exception as exc:  # noqa: BLE001 - never lose the shift over rounding
             storage.append_error_log(f"rounding failed, saved the exact times: {exc!r}")
             times = None
-        if times is None:
-            ShiftController._auto_break(entry)
-            return entry, {}
         exact = copy.copy(entry)
-        ShiftController._auto_break(exact)
-        entry.time_in, entry.time_out = times
-        ShiftController._auto_break(entry)
+        ShiftController._set_break(exact, paused)
+        if times is not None:
+            entry.time_in, entry.time_out = times
+        ShiftController._set_break(entry, paused,
+                                   rule["step"] if rule and rule["enabled"] else None)
+        if times is None and entry.break_minutes == exact.break_minutes:
+            return entry, {}
         return entry, {"rounded": {"before": stored_entry_dict(exact),
                                    "token": _fingerprint(entry)}}
 
-    def _save_stopped(self, start: datetime, job_shift: str, time_out: str) -> dict:
-        """Stop the running shift and save it as start–time_out (rounded
-        while that's on)."""
+    def _save_stopped(self, start: datetime, job_shift: str, end: datetime) -> dict:
+        """Stop the running shift and save it as start–end (rounded while
+        that's on), the time it was paused as its break."""
         t = self._timer
-        entry, rounded = self._timer_entry(start, job_shift, time_out)
+        pauses = t.pauses
+        entry, rounded = self._timer_entry(start, job_shift, end, pauses)
         t.stop()
         self._mark_saved(entry.id)
         try:
@@ -626,7 +729,7 @@ class ShiftController:
             # session.json is still on disk; keep the shift running so the
             # user can press STOP again
             try:
-                t.start(job_shift, start_time=start)
+                t.start(job_shift, start_time=start, pauses=pauses)
             except OSError:
                 pass
             return R.error("save_failed",
@@ -663,6 +766,29 @@ class ShiftController:
             self._end_shift()
             return R.discarded("Shift discarded", timer=self.timer_state())
 
+    # ── pause ────────────────────────────────────────────────────
+
+    def timer_pause(self) -> dict:
+        """Stop the clock for a break; pausing twice changes nothing."""
+        return self._set_paused(True)
+
+    def timer_resume(self) -> dict:
+        return self._set_paused(False)
+
+    def _set_paused(self, on: bool) -> dict:
+        with self._lock:
+            t = self._timer
+            if not t.is_running:
+                return R.error("not_running", "No shift is running.", timer=self.timer_state())
+            try:
+                (t.pause if on else t.resume)(self._now())
+            except OSError as exc:
+                return R.error("save_failed",
+                               f"The shift could not be {'paused' if on else 'resumed'}:"
+                               f"\n\n{exc}\n\n{_LOCKED_HINT} and try again.",
+                               timer=self.timer_state())
+            return R.ok(timer=self.timer_state())
+
     # ── running shift: stop at a past time, fix the start or job ─────
 
     def timer_stop_at(self, end: str, confirm=None) -> dict:
@@ -697,7 +823,7 @@ class ShiftController:
                                                     timer=self.timer_state())
                 if choice != "save":
                     return R.cancelled(timer=self.timer_state())
-            return self._save_stopped(start, job_shift, t_out)
+            return self._save_stopped(start, job_shift, _end_after(start, minutes))
 
     def timer_adjust(self, start_iso: str, time: str | None = None,
                      job_shift: str | None = None, confirm=None) -> dict:
@@ -730,23 +856,33 @@ class ShiftController:
                 start = resolve_start_time(h, m, now)
                 if start.replace(second=0) == old.replace(second=0, microsecond=0):
                     start = old
-                elif start < old and start_far_behind(start, now):
+                since = t.paused_since
+                # by the minute, as the message says it: a start in the pause's
+                # own minute would leave seconds of work, and STOP drops those
+                if (since is not None and start != old and timer_module.elapsed_between(
+                        start, since.replace(second=0, microsecond=0)) <= 0):
+                    return R.invalid("time", f"The shift was paused at {since:%H:%M}, so it "
+                                             "has to start before that.",
+                                     timer=self.timer_state())
+                if start < old and start_far_behind(start, now):
                     try:
                         choice = answer(confirm, "start_backdate", start_iso)
                     except Stale:
                         return R.stale(timer=self.timer_state())
                     if choice is None:
                         day = "today" if start.date() == now.date() else "yesterday"
+                        # what the clock will show: pauses left out
+                        worked = max(0, _wall_minutes(start, now)
+                                     - self._paused_minutes(start, now, t.pauses))
                         return R.needs_confirm(
                             "start_backdate", "Move the start that far back?",
                             f"It's {now:%H:%M} now. Starting from {tm} {day} puts "
-                            f"{format_duration(_wall_minutes(start, now))} on the timer.",
+                            f"{format_duration(worked)} on the timer.",
                             [opt("earlier", f"From {day} {tm}", "primary"),
                              opt("cancel", f"Keep {old:%H:%M}", "neutral")],
                             default="cancel", cancel="cancel", icon="warning",
                             token=start_iso,
-                            details={"start_iso": _iso(start),
-                                     "elapsed_minutes": _wall_minutes(start, now)},
+                            details={"start_iso": _iso(start), "elapsed_minutes": worked},
                             timer=self.timer_state())
                     if choice != "earlier":
                         return R.cancelled(timer=self.timer_state())
@@ -785,15 +921,26 @@ class ShiftController:
                 self._clear_session()
                 return None
             now = self._now()
-            over_limit = (timer_module.elapsed_between(start, now)
-                          >= RECOVERY_LIMIT.total_seconds())
+            pauses = self._session_pauses(session, start)
+            limit = RECOVERY_LIMIT
+            if pauses and pauses[-1][1] is None:
+                # the work ended when the pause began, a known time: only one
+                # too long to save falls back to the 8-hour mark
+                since = timer_module._from_epoch(pauses[-1][0])
+                now, limit = min(since, now), timedelta(minutes=MAX_ENTRY_MINUTES)
+            over_limit = timer_module.elapsed_between(start, now) >= limit.total_seconds()
             suggested = start + RECOVERY_LIMIT if over_limit else now
             return {
                 "start_iso": _iso(start), "start_epoch_ms": _epoch_ms(start),
                 "job_shift": job_shift if isinstance(job_shift, str) else "?",
                 "elapsed_minutes": _elapsed_minutes(start, now),
                 "over_limit": over_limit, "suggested_end": suggested.strftime("%H:%M"),
+                "pauses": _pauses_ms(pauses),
             }
+
+    @staticmethod
+    def _session_pauses(session: dict, start: datetime) -> list[list]:
+        return timer_module.clean_pauses(session.get("pauses"), timer_module._epoch(start))
 
     # get_recovery: re-offer recovery without re-running bootstrap
     def get_recovery(self) -> dict:
@@ -809,13 +956,14 @@ class ShiftController:
             if rec is None:
                 return R.ok(timer=self.timer_state(), recovery=None)
             # session.json again: rec's start_iso has no fold for a start in
-            # the repeated DST hour
-            start = (_session_start(self._read_session() or {})
-                     or datetime.fromisoformat(rec["start_iso"]))
+            # the repeated DST hour, and its pauses are in whole milliseconds
+            session = self._read_session() or {}
+            start = _session_start(session) or datetime.fromisoformat(rec["start_iso"])
+            pauses = self._session_pauses(session, start)
             token = rec["start_iso"]
 
             if action == "resume":
-                failed = self._start(rec["job_shift"], start)
+                failed = self._start(rec["job_shift"], start, pauses)
                 if failed:
                     failed["recovery"] = rec
                     return failed
@@ -841,7 +989,8 @@ class ShiftController:
                                                         timer=self.timer_state(), recovery=rec)
                     if choice != "save":
                         return R.cancelled(timer=self.timer_state(), recovery=rec)
-                entry, rounded = self._timer_entry(start, rec["job_shift"], t_out)
+                entry, rounded = self._timer_entry(start, rec["job_shift"],
+                                                   _end_after(start, minutes), pauses)
                 self._mark_saved(entry.id)
                 try:
                     storage.save_entry(entry)
@@ -1225,7 +1374,9 @@ class ShiftController:
             **storage.get_sheet_names(),
             "rounding": storage.get_rounding(),
             "break_rule": storage.get_break_rule(),
+            "reminders": storage.get_reminders(),
             "ui_prefs": storage.get_ui_prefs(),
+            "autostart": _autostart_state(),
         }
 
     def get_settings(self) -> dict:
@@ -1282,6 +1433,16 @@ class ShiftController:
                 return R.invalid("break_rule", f"The break must be 1 to {storage.BREAK_MAX} "
                                                "minutes and shorter than the shift it's for.")
             values["break_rule"] = draft["break_rule"]
+        if "reminders" in draft:  # optional: left out = unchanged
+            problem = storage._reminders_error(draft["reminders"])
+            if problem:
+                return R.invalid("reminders",
+                                 "The reminder time must be a time like 09:00."
+                                 if problem.startswith("reminders.start_time") else
+                                 "Choose at least one day for the reminder."
+                                 if problem.startswith("reminders.start_days") else
+                                 "Remind after a whole number of hours, 1 to 23.")
+            values["reminders"] = draft["reminders"]
         prefs = draft.get("ui_prefs")
         if prefs is not None:
             invalid = self._check_prefs(prefs)
@@ -1319,6 +1480,23 @@ class ShiftController:
                 storage.set_ui_prefs(prefs)
             except OSError as exc:
                 return R.error("save_failed", f"Settings could not be written:\n\n{exc}")
+            return R.saved(settings=self._settings())
+
+    def set_autostart(self, on: bool) -> dict:
+        """Start with Windows, on or off. Kept by Windows and not in
+        data.json, so it's written at once and not with the other settings."""
+        if not isinstance(on, bool):
+            return R.invalid("autostart", "Start with Windows can only be on or off.")
+        with self._lock:
+            try:
+                autostart = _autostart_module()
+                if not autostart.available():
+                    return R.error("save_failed", "Start with Windows only works in the "
+                                                  "installed app.")
+                autostart.set_on(on)
+            except (ImportError, OSError) as exc:
+                return R.error("save_failed",
+                               f"Start with Windows could not be changed:\n\n{exc}")
             return R.saved(settings=self._settings())
 
     def add_job_shift(self, name: str) -> dict:

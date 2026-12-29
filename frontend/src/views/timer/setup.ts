@@ -1,10 +1,11 @@
 import type { Component } from 'svelte';
+import { onEvent } from '../../lib/api/events';
 import { registerCommand } from '../../lib/shortcuts';
 import { registerConfirmRenderer, type ConfirmRendererProps } from '../../lib/stores/confirm';
 import CloseModal from '../modals/CloseModal.svelte';
 import StopConfirm, { type StopKind } from '../modals/StopConfirm.svelte';
 import StartAheadConfirm from './StartAheadConfirm.svelte';
-import { toggleTimer } from './timerActions';
+import { requestStop, togglePause, toggleTimer } from './timerActions';
 
 // Imported by TimerView and closeFlow so the renderers and F5 exist on every
 // route (TimerView is not mounted on stats/settings).
@@ -20,6 +21,8 @@ export function installTimer(): void {
   registerConfirmRenderer('start_ahead', StartAheadConfirm);
   registerConfirmRenderer('close_running', CloseModal);
   registerCommand('timer.toggle', () => void toggleTimer());
+  registerCommand('timer.pause', () => void togglePause());
+  onEvent('timer:stop-requested', () => void requestStop());
 }
 
 installTimer();

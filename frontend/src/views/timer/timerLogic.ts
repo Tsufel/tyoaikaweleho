@@ -12,7 +12,7 @@ import {
   weekKey,
 } from '../../lib/time';
 import type { BreakRule, MonthData, WorkEntry } from '../../lib/api/types';
-import { BREAK_RULE_DEFAULT, autoBreak, minutesText } from '../../lib/breaks';
+import { BREAK_RULE_DEFAULT, minutesText, timerBreak } from '../../lib/breaks';
 import { holidayName } from '../../lib/holidays';
 
 export const IDLE_TEXT = 'Press START (F5) to begin tracking';
@@ -115,13 +115,14 @@ export function stillWorkingText(elapsedSeconds: number, targetHours: number): s
 }
 
 /** Line under the running clock: "62% of 8h · done 16:30" while short of the
- *  daily target, then "8h reached" and "0h 45m over 8h" past it. */
-export function targetText(elapsedSeconds: number, targetHours: number, now: number = Date.now()): string {
+ *  daily target, then "8h reached" and "0h 45m over 8h" past it. No finish
+ *  time while paused: it would only slide. */
+export function targetText(elapsedSeconds: number, targetHours: number, now: number = Date.now(), paused = false): string {
   const hours = Math.max(1, targetHours || 8);
   const left = hours * 3600 - Math.max(0, elapsedSeconds);
   if (left > 0) {
     const pct = Math.floor(ringProgress(elapsedSeconds, hours) * 100);
-    return `${pct}% of ${hours}h · done ${hhmm(new Date(now + left * 1000))}`;
+    return `${pct}% of ${hours}h${paused ? '' : ` · done ${hhmm(new Date(now + left * 1000))}`}`;
   }
   const over = Math.floor(-left / 60);
   return over < 1 ? `${hours}h reached` : `${formatDuration(over)} over ${hours}h`;
@@ -192,6 +193,12 @@ export function runningText(startIso: string | null, job: string, now: Date = ne
   return `${startedText(startIso, now)}  ·  ${job || '—'}  ·  running…`;
 }
 
+/** "Paused since 11:30", with the weekday when that wasn't today. */
+export function pausedText(sinceMs: number, now: Date = new Date()): string {
+  const d = new Date(sinceMs);
+  return `Paused since ${toIsoDate(d) === toIsoDate(now) ? '' : `${strftime(d, '%a')} `}${hhmm(d)}`;
+}
+
 /** Elapsed seconds → 'HH:MM:SS' split into glyphs for the rolling clock. */
 export function clockGlyphs(seconds: number): string[] {
   const s = Math.max(0, Math.floor(seconds));
@@ -257,18 +264,20 @@ export function sinceText(minutes: number): string {
 }
 
 /** Hint beside the recovery end time: length and pay, '(+1 day)' past
- *  midnight, a warning for nothing or an unusually long shift. */
+ *  midnight, a warning for nothing or an unusually long shift. `pausedOf` is
+ *  the paused time of the shift when it's saved as that many minutes long. */
 export function recoveryEndNote(
   timeIn: string,
   end: string,
   payRate: number,
   rule: BreakRule = BREAK_RULE_DEFAULT,
+  pausedOf: (minutes: number) => number = () => 0,
 ): { text: string; tone: 'muted' | 'warning' } | null {
   const t = parseTimeInput(end);
   if (!t) return null;
   const minutes = entryMinutes(timeIn, t);
   if (minutes === 0) return { text: `Must be after the start (${timeIn})`, tone: 'warning' };
-  const brk = autoBreak(minutes, rule);
+  const brk = timerBreak(minutes, pausedOf(minutes), rule).break_minutes;
   const paid = minutes - brk;
   let text = `${formatDuration(paid)}${brk ? ` after a ${minutesText(brk)} break` : ''} · ${formatMoney((paid / 60) * (payRate || 0))}`;
   if (isOvernight(timeIn, t)) text += ' (+1 day)';

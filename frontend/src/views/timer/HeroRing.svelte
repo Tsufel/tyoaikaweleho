@@ -9,6 +9,7 @@
   let {
     progress,
     running,
+    paused = false,
     hue,
     targetHours,
     overHue = null,
@@ -17,6 +18,8 @@
   }: {
     progress: number;
     running: boolean;
+    /** A paused shift: the ring keeps its fill but goes dim and still. */
+    paused?: boolean;
     hue: number;
     targetHours: number;
     /** Tint the overtime lap with this hue instead of the warm amber → pink (Lulz blue overtime). */
@@ -51,7 +54,7 @@
   const spin = $derived(-wind.current * shown.current * 360);
 </script>
 
-<div class="ring" class:running style:--h={hue} style:--h2={hue2}>
+<div class="ring" class:running class:paused style:--h={hue} style:--h2={hue2}>
   <div class="halo fx-anim" aria-hidden="true"></div>
   <svg viewBox="0 0 {size} {size}" aria-hidden="true">
     <defs>
@@ -80,7 +83,7 @@
       />
     {/each}
 
-    <g transform="rotate({spin} {c} {c})">
+    <g class="lit" transform="rotate({spin} {c} {c})">
       {#if lap1 > 0.001}
         <circle
           class="arc glow"
@@ -169,6 +172,11 @@
     transform: scale(1.04);
     animation: spin 14s linear infinite;
   }
+  .paused .halo {
+    opacity: 0.16;
+    transform: scale(0.92);
+    animation-play-state: paused;
+  }
   @keyframes spin {
     to {
       rotate: 360deg;
@@ -199,6 +207,15 @@
   .tick.passed {
     stroke: hsl(var(--h2) 95% 75%);
     opacity: 0.95;
+  }
+  .paused .tick.passed {
+    opacity: 0.5;
+  }
+  .lit {
+    transition: opacity var(--dur-slow) var(--ease-out);
+  }
+  .paused .lit {
+    opacity: 0.42;
   }
   .arc {
     fill: none;

@@ -62,6 +62,18 @@ class _NullShell:
     def quit(self):
         pass
 
+    def open_window(self):
+        pass
+
+    def notify(self, title: str, text: str):
+        pass
+
+    def request_quit(self):
+        pass
+
+    def prefs_changed(self, ui_prefs: dict):
+        pass
+
 
 class Api:
     def __init__(self, controller: ShiftController | None = None, bus=None,
@@ -171,6 +183,43 @@ class Api:
         return self._c.timer_stop(source or "button", confirm)
 
     @_guarded
+    def timer_pause(self):
+        return self._c.timer_pause()
+
+    @_guarded
+    def timer_resume(self):
+        return self._c.timer_resume()
+
+    @_guarded
+    def _tray_action(self, name: str) -> dict:
+        """What the tray menu does: "start", "pause", "resume" or "stop". The
+        page didn't ask, so it's told by events; whatever needs an answer or
+        went wrong brings the window up. Returns the controller's result, for
+        the tray's notification. On a worker thread, never the GUI's."""
+        if name == "start":
+            result = self.timer_start("now")
+        elif name == "pause":
+            result = self.timer_pause()
+        elif name == "resume":
+            result = self.timer_resume()
+        elif name == "stop":
+            result = self.timer_stop("tray")
+        else:
+            return R.invalid("action", "Unknown tray action.")
+        if result["status"] == "needs_confirm":
+            # the page runs its normal STOP, which asks the question
+            self._shell.open_window()
+            self._emit("timer:stop-requested", {})
+            return result
+        code = (result.get("error") or {}).get("code")
+        if code in ("save_failed", "recovery_pending", "internal"):
+            self._shell.open_window()
+        self._emit("timer:changed", result.get("timer") or self._c.timer_state())
+        if result["status"] == "saved":
+            self._emit("data:changed", {"reason": "timer"})
+        return result
+
+    @_guarded
     def timer_discard(self, confirm=None):
         return self._c.timer_discard(confirm)
 
@@ -240,11 +289,25 @@ class Api:
 
     @_guarded
     def save_settings(self, draft):
-        return self._c.save_settings(draft)
+        return self._prefs_changed(self._c.save_settings(draft))
 
     @_guarded
     def save_ui_prefs(self, prefs):
-        return self._c.save_ui_prefs(prefs)
+        return self._prefs_changed(self._c.save_ui_prefs(prefs))
+
+    def _prefs_changed(self, result: dict) -> dict:
+        """Tell the shell once settings are saved (the tray icon comes and
+        goes with them). They are saved by then, whatever happens here."""
+        if result.get("status") == "saved" and "settings" in result:
+            try:
+                self._shell.prefs_changed(result["settings"]["ui_prefs"])
+            except Exception:  # noqa: BLE001 - see the docstring
+                storage.append_error_log(f"[prefs_changed]\n{traceback.format_exc()}")
+        return result
+
+    @_guarded
+    def set_autostart(self, on):
+        return self._c.set_autostart(on)
 
     @_guarded
     def add_job_shift(self, name):
@@ -341,7 +404,7 @@ class Api:
 
     @_guarded
     def restore_backup(self, name, confirm=None):
-        result = self._c.restore_backup(name, confirm)
+        result = self._prefs_changed(self._c.restore_backup(name, confirm))
         if result.get("status") == "saved":
             self._emit("data:changed", {"reason": "restore_backup"})
             if "timer" in result:

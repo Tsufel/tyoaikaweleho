@@ -18,6 +18,8 @@ def _parse_args(argv=None):
                    help=f"load the Vite dev server (default {DEV_URL}) with DevTools")
     p.add_argument("--smoke-test", action="store_true",
                    help="start hidden, wait for the UI to load, then exit")
+    p.add_argument("--tray", action="store_true",
+                   help="start in the tray, without the window (Start with Windows)")
     args, _unknown = p.parse_known_args(argv)
     return args
 
@@ -80,6 +82,8 @@ def main(argv=None) -> int:
 
     if not args.smoke_test and not _acquire_single_instance_lock():
         from webapp import win32
+        if args.tray:
+            return 0   # nobody asked for the window: leave the running one alone
         if not win32.focus_existing():
             win32.message_box("Tyoaikaweleho is already running.", "Tyoaikaweleho",
                               win32.MB_ICONINFORMATION)
@@ -90,7 +94,7 @@ def main(argv=None) -> int:
         updater.cleanup_old_exe()   # removes any leftover .old exe from a previous update
 
     from webapp.app import run
-    return run(dev_url=args.dev, smoke=args.smoke_test)
+    return run(dev_url=args.dev, smoke=args.smoke_test, start_hidden=args.tray)
 
 
 if __name__ == "__main__":

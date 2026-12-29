@@ -25,6 +25,26 @@ export function breakByRule(
   return { break_minutes: now.break_minutes >= gross ? 0 : now.break_minutes, break_auto: now.break_auto };
 }
 
+/** The break of a shift from the timer: its paused time, or the automatic
+ *  break when that's longer. Always at least a minute shorter than the shift. */
+export function timerBreak(
+  gross: number,
+  pausedMinutes: number,
+  rule: BreakRule,
+): { break_minutes: number; break_auto: boolean } {
+  const byRule = breakByRule(gross, rule);
+  const paused = Math.min(pausedMinutes, gross - 1);
+  return paused > byRule.break_minutes ? { break_minutes: paused, break_auto: false } : byRule;
+}
+
+/** The paused time as saved with a rounded shift: the nearest 15 minutes, so
+ *  whole steps on the clock stay whole when paid. Unchanged when the shift's
+ *  length isn't a whole step, or nothing of the shift would be left. */
+export function roundPause(gross: number, pausedMinutes: number, step: number): number {
+  const near = Math.round(pausedMinutes / 15) * 15;
+  return gross % step === 0 && near < gross ? near : pausedMinutes;
+}
+
 /** The break a shift is saved with when the user doesn't type one
  *  (ShiftController._settle_break). `stored` is null for a new shift; a
  *  shift whose times didn't change keeps its break. */

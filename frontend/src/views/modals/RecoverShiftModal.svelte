@@ -6,12 +6,13 @@
   import { settings } from '../../lib/stores/settings';
   import { fromIsoDateTime, hhmm, parseTimeInput, toIsoDate } from '../../lib/time';
   import { pendingRecovery } from '../../lib/stores/recovery';
+  import { openPause, pausedMs } from '../../lib/stores/timer';
 
   import Button from '../../lib/ui/Button.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
   import Modal from '../../lib/ui/Modal.svelte';
   import TimeInput from '../../lib/ui/TimeInput.svelte';
-  import { elapsedHM, recoveryDate, recoveryEndNote, sinceText } from '../timer/timerLogic';
+  import { elapsedHM, pausedText, recoveryDate, recoveryEndNote, sinceText } from '../timer/timerLogic';
 
   /** §6.3: an unfinished shift from a crash or "Close anyway". Resume, Save
    *  and Discard go through Python, and a failure hands back a recovery, so App
@@ -31,8 +32,16 @@
   onDestroy(() => clearInterval(tick));
 
   const start = $derived(fromIsoDateTime(recovery.start_iso));
-  const elapsed = $derived(elapsedHM(recovery.start_epoch_ms, now));
-  const note = $derived(start ? recoveryEndNote(hhmm(start), end, rateOn($settings.pay_rates, toIsoDate(start)), $settings.break_rule) : null);
+  const startMs = $derived(recovery.start_epoch_ms);
+  // worked time, as the clock would show it after Resume
+  const elapsed = $derived(elapsedHM(startMs + pausedMs(recovery.pauses, startMs, now), now));
+  const pausedAt = $derived(openPause({ running: true, pauses: recovery.pauses }));
+  /** Paused minutes of the shift when it's saved this many minutes long. */
+  const pausedOf = (minutes: number) =>
+    Math.round(pausedMs(recovery.pauses, startMs, (Math.floor(startMs / 60_000) + minutes) * 60_000) / 60_000);
+  const note = $derived(
+    start ? recoveryEndNote(hhmm(start), end, rateOn($settings.pay_rates, toIsoDate(start)), $settings.break_rule, pausedOf) : null,
+  );
   const stale = $derived(recovery.over_limit);
 
   async function run(action: Action, call: () => Promise<RecoveryResult>) {
@@ -70,7 +79,7 @@
 <Modal title="An unfinished shift was found" icon="warning" size="md" onclose={stale ? putAside : () => void resume()}>
   <p class="lead">
     {#if stale}
-      The app was closed while a shift was running, started {sinceText(recovery.elapsed_minutes)}. Check the end
+      The app was closed while a shift was running, started {sinceText((now - startMs) / 60_000)}. Check the end
       time and save it, or discard it.
     {:else}
       The app was closed while a shift was running. Resume it, save it with an end time, or discard it.
@@ -89,6 +98,8 @@
 
   {#if recovery.over_limit}
     <p class="note" role="note"><Icon name="warning" size={15} /> Over 8 hours — end time set to the 8-hour mark.</p>
+  {:else if pausedAt !== null}
+    <p class="note" role="note"><Icon name="pause" size={15} /> {pausedText(pausedAt)}. The end time is set to then.</p>
   {/if}
 
   <form id={formId} class="end" onsubmit={save} novalidate>

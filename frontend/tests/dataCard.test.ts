@@ -63,7 +63,9 @@ const S: Settings = {
   rounding: { enabled: false, mode: 'nearest', step: 30 },
   pay_rates: [{ from: '2000-01-01', rate: 15 }],
   break_rule: { enabled: false, min_shift_minutes: 360, deduct_minutes: 30 },
-  ui_prefs: { lulz: false, reduce_effects: false, lulz_sound: false, liquid_glass: false, target_hours: 8, pet: 'off', pet_name: '', pet_hint_seen: false, pet_skin: 'classic', zoom: 100 },
+  reminders: { long: true, long_hours: 10, start: false, start_time: '09:00', start_days: [0, 1, 2, 3, 4] },
+  autostart: { available: true, on: false },
+  ui_prefs: { lulz: false, reduce_effects: false, lulz_sound: false, liquid_glass: false, target_hours: 8, pet: 'off', pet_name: '', pet_hint_seen: false, pet_skin: 'classic', zoom: 100, tray_icon: true, close_to_tray: false },
 };
 const TIMER = { running: false } as never;
 

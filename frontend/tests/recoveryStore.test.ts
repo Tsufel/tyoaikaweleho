@@ -22,6 +22,7 @@ const rec: Recovery = {
   elapsed_minutes: 60,
   over_limit: false,
   suggested_end: '10:00',
+  pauses: [],
 };
 const pending: TimerState = { ...IDLE_TIMER, recovery_pending: true };
 

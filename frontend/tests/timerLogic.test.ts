@@ -48,6 +48,7 @@ describe('ring maths', () => {
     expect(targetText(3 * 3600, 8, now)).toBe('37% of 8h · done 17:00');
     expect(targetText(0, 8, now)).toBe('0% of 8h · done 20:00');
     expect(targetText(8 * 3600 + 30, 8, now)).toBe('8h reached');
+    expect(targetText(3 * 3600, 8, now, true)).toBe('37% of 8h'); // paused: no done time
     expect(targetText(8 * 3600 + 45 * 60, 8, now)).toBe('0h 45m over 8h');
     expect(targetText(9 * 3600, 0, now)).toBe('1h 00m over 8h');
   });

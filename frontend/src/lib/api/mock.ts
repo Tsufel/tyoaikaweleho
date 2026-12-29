@@ -11,6 +11,8 @@
 // &round turns Settings → Round shift times on (nearest 30 min).
 // &breaks turns Settings → Automatic break on (30 min from 6 h).
 // &raise makes the pay rate go up on the first of this month.
+// &paused starts with a paused shift (&running's, or a 3.5 h one); together with
+// &recovery it's the unfinished shift that was paused.
 // &certfail makes update checks and installs fail as on a PC missing GitHub's root.
 // window.__welehoMock exposes the same switches at runtime.
 
@@ -32,6 +34,7 @@ import type {
   Granularity,
   MonthData,
   OcrRow,
+  Pause,
   PayRateRow,
   Recovery,
   RoundedSave,
@@ -70,7 +73,9 @@ import { ACHIEVEMENT_IDS, evaluateAchievements, petStats, withSeen } from './moc
 import { computeRecords } from './mockRecords';
 import { ZOOM_LEVELS } from '../zoom';
 import { roundShift, ROUND_MODES, ROUND_STEPS } from '../rounding';
-import { breakByRule, breakRuleError } from '../breaks';
+import { breakByRule, breakRuleError, roundPause, timerBreak } from '../breaks';
+import { REMINDERS_DEFAULT, remindersError } from '../reminders';
+import { openPause, pausedMs } from '../pauses';
 import { earningsOf, PAY_RATES_MAX, PAY_RATES_START, rateOn, withRateFrom } from '../pay';
 
 /** storage.PET_SKINS */
@@ -86,7 +91,22 @@ const HOUR = 3_600_000;
 interface Session {
   start: Date;
   job: string;
+  pauses: Pause[];
 }
+
+/** While paused, "now" on the clock is when the pause began (never before the start). */
+function clockEnd(s: Session, now = new Date()): Date {
+  const since = openPause({ running: true, pauses: s.pauses });
+  return since !== null && since < now.getTime() ? new Date(Math.max(since, s.start.getTime())) : now;
+}
+
+/** The paused time up to `end`, to the nearest minute. */
+function pausedMinutes(s: Session, end: Date): number {
+  return Math.round(pausedMs(s.pauses, s.start.getTime(), end.getTime()) / 60000);
+}
+
+/** The moment a shift `minutes` long on the clock ends. */
+const endAfter = (s: Session, minutes: number) => new Date((Math.floor(s.start.getTime() / 60000) + minutes) * 60000);
 
 export interface MockControls {
   failSave: boolean;
@@ -313,6 +333,8 @@ export function createMockApi(): Api {
       ...(q.has('raise') ? [{ from: toIsoDate(new Date(today.getFullYear(), today.getMonth(), 1)), rate: 20 }] : []),
     ],
     break_rule: { enabled: q.has('breaks'), min_shift_minutes: 360, deduct_minutes: 30 },
+    reminders: { ...REMINDERS_DEFAULT },
+    autostart: { available: true, on: false },
     ui_prefs: {
       lulz: q.has('lulz'),
       reduce_effects: false,
@@ -326,6 +348,8 @@ export function createMockApi(): Api {
       pet_skin: (PET_SKIN_IDS as readonly string[]).includes(q.get('skin') ?? '') ? (q.get('skin') as PetSkinId) : 'classic',
       // &zoom=120: start at that UI zoom
       zoom: ZOOM_LEVELS.includes(Number(q.get('zoom'))) ? Number(q.get('zoom')) : 100,
+      tray_icon: true,
+      close_to_tray: false,
     },
   };
   let dlc: DlcStatus = q.has('dlc')
@@ -345,18 +369,24 @@ export function createMockApi(): Api {
     const h = Number(v || '3');
     return Number.isFinite(h) ? h : 3;
   };
+  // ?paused: a pause that began up to 25 minutes ago
+  const startedAgo = (hours: number, job: string, paused = false): Session => ({
+    start: new Date(Date.now() - hours * HOUR),
+    job,
+    pauses: paused ? [[Date.now() - Math.min(25 * 60_000, (hours * HOUR) / 2), null]] : [],
+  });
   const r0 = hoursParam('recovery');
-  if (r0 !== null) recoverySession = { start: new Date(Date.now() - r0 * HOUR), job: 'Support' };
-  const run0 = hoursParam('running');
-  if (run0 !== null) session = { start: new Date(Date.now() - run0 * HOUR), job: 'Sales' };
+  if (r0 !== null) recoverySession = startedAgo(r0, 'Support', q.has('paused'));
+  const run0 = hoursParam('running') ?? (q.has('paused') && r0 === null ? 3.5 : null);
+  if (run0 !== null) session = startedAgo(run0, 'Sales', q.has('paused') && r0 === null);
 
   const controls: MockControls = {
     failSave: q.has('failsave'),
     setRecovery(h) {
-      recoverySession = h === null ? null : { start: new Date(Date.now() - h * HOUR), job: 'Support' };
+      recoverySession = h === null ? null : startedAgo(h, 'Support');
     },
     setRunning(h) {
-      session = h === null ? null : { start: new Date(Date.now() - h * HOUR), job: settings.default_job_shift || 'Sales' };
+      session = h === null ? null : startedAgo(h, settings.default_job_shift || 'Sales');
       emitEvent('timer:changed', timerState());
     },
     emit: (name, payload) => emitEvent(name, payload),
@@ -383,21 +413,27 @@ export function createMockApi(): Api {
       // a running shift earns the rate of the day it started
       pay_rate: session ? rateOn(settings.pay_rates, toIsoDate(session.start)) : todaysRate(),
       recovery_pending: !!recoverySession,
+      pauses: (session?.pauses ?? []).map(([from, to]) => [from, to]),
     };
   }
 
   function recovery(endOverride?: string): Recovery | null {
     if (!recoverySession) return null;
-    const { start, job } = recoverySession;
-    const elapsed = Math.max(0, Math.floor((Date.now() - start.getTime()) / 60000));
-    const over = elapsed >= 8 * 60;
+    const { start, job, pauses } = recoverySession;
+    const now = new Date();
+    const end = clockEnd(recoverySession, now);
+    const elapsed = Math.max(0, Math.floor((end.getTime() - start.getTime()) / 60000));
+    // paused: it ended when the pause began, if one entry can hold that
+    const atPause = end < now && elapsed < 24 * 60;
+    const over = !atPause && elapsed >= 8 * 60;
     return {
       start_iso: toIsoDateTime(start),
       start_epoch_ms: start.getTime(),
       job_shift: job,
       elapsed_minutes: elapsed,
       over_limit: over,
-      suggested_end: endOverride ?? (over ? hhmm(new Date(start.getTime() + 8 * HOUR)) : hhmm(new Date())),
+      suggested_end: endOverride ?? hhmm(over ? new Date(start.getTime() + 8 * HOUR) : end),
+      pauses: pauses.map(([from, to]) => [from, to]),
     };
   }
 
@@ -447,7 +483,7 @@ export function createMockApi(): Api {
     };
   }
 
-  const elapsedMin = (s: Session) => Math.floor((Date.now() - s.start.getTime()) / 60000);
+  const elapsedMin = (s: Session) => Math.floor((clockEnd(s).getTime() - s.start.getTime()) / 60000);
   const agoText = (s: Session) => formatDuration(elapsedMin(s));
 
   function discardConfirm(token?: string): ConfirmRequest<'discard_shift'> {
@@ -488,8 +524,11 @@ export function createMockApi(): Api {
     const { token, pressed } = pressToken(confirm, s);
     const stale = (confirm ?? []).some((a) => a.token !== undefined && a.token !== token);
     if (stale) return err('stale', 'The shift changed in the meantime.', { timer: timerState() });
-    const elapsedSec = (pressed.getTime() - s.start.getTime()) / 1000;
-    const minutes = wallMinutes(s.start, pressed);
+    // paused: the shift ended when the pause began
+    let end = clockEnd(s, pressed);
+    let atPause = end < pressed;
+    const elapsedSec = (end.getTime() - s.start.getTime()) / 1000;
+    const minutes = wallMinutes(s.start, end);
     const long = minutes > LONG_SHIFT_MINUTES;
 
     let skipLong = source === 'close';
@@ -520,9 +559,9 @@ export function createMockApi(): Api {
       return okR('discarded', { timer: timerState() }, 'Shift under a minute — not saved');
     }
 
-    let timeOut = hhmm(pressed);
     if (minutes >= 24 * 60) {
-      const capped = hhmm(new Date(s.start.getTime() + 8 * HOUR));
+      const cappedAt = new Date(s.start.getTime() + 8 * HOUR);
+      const capped = hhmm(cappedAt);
       const a = answerFor(confirm, 'over_24h');
       if (!a) {
         return needs<'over_24h'>({
@@ -552,7 +591,8 @@ export function createMockApi(): Api {
         session = null;
         return okR('discarded', { timer: timerState() }, 'Shift discarded');
       }
-      timeOut = capped;
+      end = cappedAt;
+      atPause = false;
     } else if (!skipLong && source === 'button' && long) {
       const a = answerFor(confirm, 'long_shift');
       if (!a) {
@@ -578,13 +618,7 @@ export function createMockApi(): Api {
 
     // stop → save; on failure the same shift keeps running (§4.3)
     session = null;
-    const { entry, rounded } = timerEntry({
-      id: `m${++nextId}`,
-      date: toIsoDate(s.start),
-      job_shift: s.job,
-      time_in: hhmm(s.start),
-      time_out: timeOut,
-    });
+    const { entry, rounded } = timerEntry(s, end);
     const row = persist(entry);
     if (!row) {
       session = s;
@@ -595,18 +629,34 @@ export function createMockApi(): Api {
         { timer: timerState() },
       );
     }
-    return okR('saved', { timer: timerState(), entry: row, ...(rounded && { rounded }), ...overlapWarning(entry) });
+    return okR('saved', {
+      timer: timerState(),
+      entry: row,
+      ...(rounded && { rounded }),
+      ...(atPause && { ended_at_pause: true }),
+      ...overlapWarning(entry),
+    });
   }
 
-  /** controller._timer_entry: a timer shift with Settings → Round shift times
-   *  applied, and what Keep exact needs when that changed it. */
-  function timerEntry(entry: WorkEntry): { entry: WorkEntry; rounded?: RoundedSave } {
-    const r = settings.rounding;
-    const out = r.enabled ? roundShift(entry.time_in, entry.time_out, r.mode, r.step) : null;
-    if (!out) return { entry: ruled(entry) };
+  /** controller._timer_entry: the shift with its pauses as the break and
+   *  Settings → Round shift times applied, and what Keep exact needs when
+   *  that changed it. */
+  function timerEntry(s: Session, end: Date): { entry: WorkEntry; rounded?: RoundedSave } {
+    const times = { time_in: hhmm(s.start), time_out: hhmm(end) };
+    const paused = pausedMinutes(s, end);
+    const base = { id: `m${++nextId}`, date: toIsoDate(s.start), job_shift: s.job };
     // the automatic break goes by the times it's saved with
-    const next = ruled({ ...entry, time_in: out[0], time_out: out[1] });
-    return { entry: next, rounded: { before: ruled(entry), token: fingerprint(next) } };
+    const saved = (t: typeof times, pause: (gross: number) => number): WorkEntry => {
+      const gross = entryMinutes(t.time_in, t.time_out);
+      return withBreak({ ...base, ...t }, timerBreak(gross, pause(gross), settings.break_rule));
+    };
+    const exact = saved(times, () => paused);
+    const r = settings.rounding;
+    if (!r.enabled) return { entry: exact };
+    const out = roundShift(times.time_in, times.time_out, r.mode, r.step);
+    const next = saved(out ? { time_in: out[0], time_out: out[1] } : times, (gross) => roundPause(gross, paused, r.step));
+    if (fingerprint(next) === fingerprint(exact)) return { entry: exact };
+    return { entry: next, rounded: { before: exact, token: fingerprint(next) } };
   }
 
   /** utils.apply_break_rule */
@@ -848,7 +898,7 @@ export function createMockApi(): Api {
       }
       const job = (job_shift ?? '').trim() || settings.default_job_shift || '—';
       if (mode === 'now') {
-        session = { start: new Date(), job };
+        session = { start: new Date(), job, pauses: [] };
         return okR('ok', { timer: timerState() });
       }
       const t = parseTimeInput(time ?? '');
@@ -878,7 +928,7 @@ export function createMockApi(): Api {
         }
         if (a.choice === 'cancel') return okR('cancelled', { timer: timerState() });
         if (a.choice === 'now') {
-          session = { start: new Date(), job };
+          session = { start: new Date(), job, pauses: [] };
           return okR('ok', { timer: timerState() });
         }
       } else {
@@ -907,17 +957,36 @@ export function createMockApi(): Api {
           }
           if (a.choice === 'cancel') return okR('cancelled', { timer: timerState() });
           if (a.choice === 'now') {
-            session = { start: new Date(), job };
+            session = { start: new Date(), job, pauses: [] };
             return okR('ok', { timer: timerState() });
           }
         }
       }
-      session = { start: resolveStartTime(h, m, new Date()), job };
+      session = { start: resolveStartTime(h, m, new Date()), job, pauses: [] };
       return okR('ok', { timer: timerState() });
     },
     async timer_stop(source, confirm) {
       await latency();
       return stopFlow(source, confirm);
+    },
+    async timer_pause() {
+      await latency();
+      if (!session) return err('not_running', 'No shift is running.', { timer: timerState() });
+      if (openPause(timerState()) === null) {
+        if (controls.failSave) return err('save_failed', `The timer could not be paused.\n\n${saveFailMsg('session.json')}`, { timer: timerState() });
+        session = { ...session, pauses: [...session.pauses, [Date.now(), null]] };
+      }
+      return okR('ok', { timer: timerState() });
+    },
+    async timer_resume() {
+      await latency();
+      if (!session) return err('not_running', 'No shift is running.', { timer: timerState() });
+      const since = openPause(timerState());
+      if (since !== null) {
+        if (controls.failSave) return err('save_failed', `The timer could not be resumed.\n\n${saveFailMsg('session.json')}`, { timer: timerState() });
+        session = { ...session, pauses: [...session.pauses.slice(0, -1), [since, Date.now()]] };
+      }
+      return okR('ok', { timer: timerState() });
     },
     async timer_discard(confirm) {
       await latency();
@@ -957,7 +1026,7 @@ export function createMockApi(): Api {
         if (a.choice !== 'save') return okR('cancelled', { timer: timerState() });
       }
       session = null;
-      const { entry, rounded } = timerEntry({ id: `m${++nextId}`, date: toIsoDate(s.start), job_shift: s.job, time_in: tIn, time_out: t });
+      const { entry, rounded } = timerEntry(s, endAfter(s, minutes));
       const row = persist(entry);
       if (!row) {
         session = s;
@@ -984,15 +1053,20 @@ ${saveFailMsg()}`, { timer: timerState() });
         }
         const resolved = resolveStartTime(h, m, now);
         if (Math.floor(resolved.getTime() / 60000) !== Math.floor(old.start.getTime() / 60000)) start = resolved;
+        const since = openPause(timerState());
+        if (since !== null && start !== old.start && start.getTime() >= Math.floor(since / 60_000) * 60_000) {
+          return invalid('time', `The shift was paused at ${hhmm(new Date(since))}, so it has to start before that.`, { timer: timerState() });
+        }
         if (start < old.start && wallMinutes(start, now) >= 6 * 60) {
           if (staleAnswer(confirm, start_iso)) return err('stale', 'The shift changed in the meantime.', { timer: timerState() });
           const a = answerFor(confirm, 'start_backdate');
           if (!a) {
             const which = toIsoDate(start) === toIsoDate(now) ? 'today' : 'yesterday';
+            const worked = Math.max(0, wallMinutes(start, now) - pausedMinutes({ ...old, start }, now));
             return needs<'start_backdate'>({
               kind: 'start_backdate',
               title: 'Move the start that far back?',
-              message: `It's ${hhmm(now)} now. Starting from ${t} ${which} puts ${formatDuration(wallMinutes(start, now))} on the timer.`,
+              message: `It's ${hhmm(now)} now. Starting from ${t} ${which} puts ${formatDuration(worked)} on the timer.`,
               options: [
                 { id: 'earlier', label: `From ${which} ${t}`, variant: 'primary' },
                 { id: 'cancel', label: `Keep ${hhmm(old.start)}`, variant: 'neutral' },
@@ -1001,13 +1075,13 @@ ${saveFailMsg()}`, { timer: timerState() });
               cancel: 'cancel',
               icon: 'warning',
               token: start_iso,
-              details: { start_iso: toIsoDateTime(start), elapsed_minutes: wallMinutes(start, now) },
+              details: { start_iso: toIsoDateTime(start), elapsed_minutes: worked },
             });
           }
           if (a.choice !== 'earlier') return okR('cancelled', { timer: timerState() });
         }
       }
-      session = { start, job };
+      session = { start, job, pauses: old.pauses };
       return okR('ok', { timer: timerState() });
     },
     async recovery_resolve(action, end, confirm) {
@@ -1039,7 +1113,7 @@ ${saveFailMsg()}`, { timer: timerState() });
         if (!a) return needs({ ...longEntryConfirm(tIn, t), token: rec.start_iso });
         if (a.choice !== 'save') return okR('cancelled', { timer: timerState(), recovery: rec });
       }
-      const { entry, rounded } = timerEntry({ id: `m${++nextId}`, date: toIsoDate(rs.start), job_shift: rs.job, time_in: hhmm(rs.start), time_out: t });
+      const { entry, rounded } = timerEntry(rs, endAfter(rs, entryMinutes(tIn, t)));
       const row = persist(entry);
       if (!row) {
         // recovery stays pending (§4.5)
@@ -1239,6 +1313,10 @@ ${saveFailMsg()}`, { timer: timerState() });
         const problem = breakRuleError(draft.break_rule);
         if (problem) return invalid('break_rule', problem);
       }
+      if (draft.reminders !== undefined) {
+        const problem = remindersError(draft.reminders);
+        if (problem) return invalid('reminders', problem);
+      }
       if (controls.failSave) return err('save_failed', `Settings could not be written: ${saveFailMsg()}`);
       const job = draft.default_job_shift.trim();
       if (job && !shifts.some((s) => s.toLowerCase() === job.toLowerCase())) shifts = [...shifts, job];
@@ -1256,6 +1334,8 @@ ${saveFailMsg()}`, { timer: timerState() });
         rounding: rd ? { ...rd } : settings.rounding,
         pay_rates: rates,
         break_rule: draft.break_rule ? { ...draft.break_rule } : settings.break_rule,
+        reminders: draft.reminders ? structuredClone(draft.reminders) : settings.reminders,
+        autostart: settings.autostart,
         ui_prefs: { ...draft.ui_prefs },
       };
       emitEvent('timer:changed', timerState());
@@ -1282,6 +1362,12 @@ ${saveFailMsg()}`, { timer: timerState() });
         return invalid('ui_prefs', 'zoom must be 80 to 150 in steps of 10');
       }
       settings = { ...settings, ui_prefs: { ...settings.ui_prefs, ...prefs } };
+      return okR('saved', { settings: structuredClone(settings) });
+    },
+    async set_autostart(on) {
+      await latency();
+      if (controls.failSave) return err('save_failed', 'Windows did not accept the change (mock: save failures are switched on).');
+      settings = { ...settings, autostart: { ...settings.autostart, on } };
       return okR('saved', { settings: structuredClone(settings) });
     },
     async add_job_shift(name) {

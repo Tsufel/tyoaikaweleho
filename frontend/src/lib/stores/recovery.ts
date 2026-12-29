@@ -54,8 +54,8 @@ export async function applyRecoveryResult(r: RecoveryResult): Promise<void> {
   if (get(pendingRecovery)) return;
   const brk = r.entry?.break_minutes ?? 0;
   const head = brk ? `Shift saved with a ${minutesText(brk)} break` : 'Shift saved';
-  if (r.status === 'saved' && r.overlap_warning) savedShiftToast(head, r.rounded, 'warning', 12000, r.overlap_warning);
-  else if (r.status === 'saved' && (r.rounded || brk)) savedShiftToast(head, r.rounded, 'success', 4000);
+  if (r.status === 'saved' && r.overlap_warning) savedShiftToast(head, r.rounded, r.entry, 'warning', 12000, r.overlap_warning);
+  else if (r.status === 'saved' && (r.rounded || brk)) savedShiftToast(head, r.rounded, r.entry, 'success', 4000);
   if (r.status === 'saved' && r.entry) await showEntry(r.entry);
   else if (r.timer?.running && r.timer.start_iso) {
     const [y, m] = r.timer.start_iso.split('-').map(Number);
