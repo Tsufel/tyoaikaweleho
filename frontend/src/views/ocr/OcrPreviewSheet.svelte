@@ -2,6 +2,7 @@
   // OCR preview: editable rows, uncheck to skip, then import (v1.3 OcrPreviewDialog).
   import { api } from '../../lib/api';
   import type { OcrCandidate, OcrSaveResult } from '../../lib/api/types';
+  import { withCurrent } from '../../lib/jobShifts';
   import { fly, stagger } from '../../lib/motion';
   import { minutesText } from '../../lib/breaks';
   import { reportError } from '../../lib/stores/confirm';
@@ -129,7 +130,7 @@
             <td class="c-shift">
               <Combobox
                 bind:value={row.job_shift}
-                options={shifts}
+                options={withCurrent(shifts, candidates[i].job_shift)}
                 size="sm"
                 label="Job shift, row {i + 1}"
                 disabled={!row.checked}

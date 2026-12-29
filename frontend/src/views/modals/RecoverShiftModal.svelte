@@ -4,6 +4,7 @@
   import type { Recovery, RecoveryResult } from '../../lib/api/types';
   import { rateOn } from '../../lib/pay';
   import { settings } from '../../lib/stores/settings';
+  import { supplementOf } from '../../lib/supplements';
   import { fromIsoDateTime, hhmm, parseTimeInput, toIsoDate } from '../../lib/time';
   import { pendingRecovery } from '../../lib/stores/recovery';
   import { openPause, pausedMs } from '../../lib/stores/timer';
@@ -39,9 +40,15 @@
   /** Paused minutes of the shift when it's saved this many minutes long. */
   const pausedOf = (minutes: number) =>
     Math.round(pausedMs(recovery.pauses, startMs, (Math.floor(startMs / 60_000) + minutes) * 60_000) / 60_000);
-  const note = $derived(
-    start ? recoveryEndNote(hhmm(start), end, rateOn($settings.pay_rates, toIsoDate(start)), $settings.break_rule, pausedOf) : null,
-  );
+  const note = $derived.by(() => {
+    if (!start) return null;
+    const { pay_rates, break_rule, supplements } = $settings;
+    const date = toIsoDate(start);
+    const time_in = hhmm(start);
+    const extra = (time_out: string, break_minutes: number) =>
+      supplementOf(supplements, pay_rates, { date, time_in, time_out, break_minutes });
+    return recoveryEndNote(time_in, end, rateOn(pay_rates, date), break_rule, pausedOf, extra);
+  });
   const stale = $derived(recovery.over_limit);
 
   async function run(action: Action, call: () => Promise<RecoveryResult>) {

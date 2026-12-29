@@ -64,4 +64,15 @@ describe('computeRecords (mock port of records.py)', () => {
     // missed Mon 4 Jan does
     expect(r.streak).toEqual({ current: 0, best: 1 });
   });
+
+  it('passes over time off in the streak', () => {
+    // Mon-Tue, the rest of the week off, Mon 2 Nov; today is Tue 3 Nov, off too
+    const days = ['2026-10-26', '2026-10-27', '2026-11-02'].map((d) => e(d, '08:00', '16:00'));
+    const off = ['2026-10-28', '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-03'];
+    const streak = (entries: WorkEntry[], away: string[] = []) =>
+      computeRecords(entries, 8, new Date(2026, 10, 3, 12), toRow, away).streak;
+    expect(streak(days)).toEqual({ current: 1, best: 2 });
+    expect(streak(days, off)).toEqual({ current: 3, best: 3 });
+    expect(streak([...days, e('2026-10-29', '08:00', '10:00')], off)).toEqual({ current: 1, best: 2 });
+  });
 });

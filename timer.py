@@ -261,9 +261,21 @@ def mark_session_saved(entry_id: str):
     just before saving it. If session.json then can't be removed, the next
     launch sees the entry exists and doesn't offer the shift again."""
     data = load_saved_session()
-    if data is None:
-        return
-    data["saved_entry_id"] = entry_id
+    if data is not None:
+        data["saved_entry_id"] = entry_id
+        _write_session(data)
+
+
+def rename_session_shift(job_shift: str):
+    """Give the unfinished shift in session.json another job (its shift was
+    renamed before the shift was recovered)."""
+    data = load_saved_session()
+    if data is not None:
+        data["job_shift"] = job_shift
+        _write_session(data)
+
+
+def _write_session(data: dict):
     tmp = _SESSION_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)

@@ -1,5 +1,7 @@
+import { rangeText } from '../../lib/absences';
 import type {
   Appearance,
+  BalanceRule,
   BreakRule,
   DlcStatus,
   ExportFormat,
@@ -9,8 +11,10 @@ import type {
   RoundStep,
   Settings,
   SettingsDraft,
+  Supplement,
   VersionCheck,
 } from '../../lib/api/types';
+import { balanceDefault, balanceProblem, parseSigned, signedClock, type BalanceField } from '../../lib/balance';
 import { BREAK_RULE_DEFAULT, breakRuleError } from '../../lib/breaks';
 import { PAY_RATES_START, rateOn, withoutRepeats, withRateFrom } from '../../lib/pay';
 import { REMINDERS_DEFAULT, remindersError } from '../../lib/reminders';
@@ -42,6 +46,7 @@ export interface SettingsForm {
   pay_from_date: string;
   /** The rate history without the change typed in pay_rate (see payHistory). */
   pay_rows: PayRateRow[];
+  supplements: Supplement[];
   break_enabled: boolean;
   /** Hours: '6', '6,5' or '6:30'. */
   break_shift: string;
@@ -54,19 +59,30 @@ export interface SettingsForm {
   remind_time: string;
   /** Monday = 0. */
   remind_days: number[];
+  balance_enabled: boolean;
+  /** Hours a day, like break_shift. */
+  balance_hours: string;
+  /** The work week, Monday = 0. */
+  balance_days: number[];
+  /** '1.1.2027' */
+  balance_from: string;
+  /** Signed hours: '-3:30', '7,5' */
+  balance_opening: string;
 }
 
 export type FormField =
   | 'default_start_time'
   | 'pay_rate'
   | 'pay_rates'
+  | 'supplements'
   | 'default_job_shift'
   | 'target_hours'
   | 'employee_name'
   | 'manager_name'
   | 'rounding'
   | 'break_rule'
-  | 'reminders';
+  | 'reminders'
+  | 'balance';
 
 export const TARGET_MIN = 1;
 export const TARGET_MAX = 24;
@@ -80,6 +96,9 @@ const UNSET_PAY_RATE = 20;
 /** Someone still on the preset rate is telling us their rate, not a raise. */
 const defaultPayFrom = (rows: readonly PayRateRow[]): PayFrom =>
   rows.length === 1 && rows[0].rate === UNSET_PAY_RATE ? 'all' : 'today';
+
+/** Copies: the form, the settings and the draft never share a rule. */
+const copyRules = (rules: readonly Supplement[]): Supplement[] => rules.map((r) => ({ ...r, days: [...r.days] }));
 
 /** The pay part of the form for a rate history. */
 function payFields(rows: readonly PayRateRow[], text: string, rate: number) {
@@ -172,6 +191,24 @@ export function reminderFault(f: SettingsForm): 'hours' | 'time' | 'days' {
   return r.start && !r.start_days.length && parseTimeInput(f.remind_time) ? 'days' : 'time';
 }
 
+// ── Time balance ─────────────────────────────────────────────────
+
+/** The form's balance rule. As with the break: what can't be read isn't let
+ *  through, unless it's off and the fields aren't on screen. */
+export function balanceOf(f: SettingsForm): BalanceRule {
+  const rule: BalanceRule = {
+    enabled: !!f.balance_enabled,
+    from: parseDateInput(f.balance_from) ?? '',
+    day_minutes: parseHours(f.balance_hours) ?? NaN,
+    days: [...f.balance_days].sort((a, b) => a - b),
+    opening_minutes: parseSigned(f.balance_opening) ?? NaN,
+  };
+  return !rule.enabled && balanceProblem(rule) ? balanceDefault() : rule;
+}
+
+/** The balance field a refused save is about. */
+export const balanceFault = (f: SettingsForm): BalanceField => balanceProblem(balanceOf(f))?.field ?? 'from';
+
 export function toggleDay(days: readonly number[], day: number): number[] {
   return days.includes(day) ? days.filter((d) => d !== day) : [...days, day].sort((a, b) => a - b);
 }
@@ -179,6 +216,7 @@ export function toggleDay(days: readonly number[], day: number): number[] {
 export function formFromSettings(s: Settings, today: string = toIsoDate(new Date())): SettingsForm {
   const rule = s.break_rule ?? BREAK_RULE_DEFAULT;
   const remind = s.reminders ?? REMINDERS_DEFAULT;
+  const balance = s.balance ?? balanceDefault();
   const rows = s.pay_rates?.length ? s.pay_rates : [{ from: PAY_RATES_START, rate: s.pay_rate }];
   // not s.pay_rate alone: a planned raise may have started since it was loaded
   const rate = rateOn(rows, today);
@@ -186,6 +224,7 @@ export function formFromSettings(s: Settings, today: string = toIsoDate(new Date
     appearance: s.appearance,
     default_start_time: s.default_start_time,
     ...payFields(rows, (rate === s.pay_rate && s.pay_rate_text) || String(rate), rate),
+    supplements: copyRules(s.supplements ?? []),
     default_job_shift: s.default_job_shift,
     export_format: s.export_format,
     export_include_pay: s.export_include_pay,
@@ -204,6 +243,11 @@ export function formFromSettings(s: Settings, today: string = toIsoDate(new Date
     remind_start: remind.start,
     remind_time: remind.start_time,
     remind_days: [...remind.start_days],
+    balance_enabled: !!balance.enabled,
+    balance_hours: hoursText(balance.day_minutes),
+    balance_days: [...balance.days],
+    balance_from: rangeText({ from: balance.from, to: balance.from }),
+    balance_opening: signedClock(balance.opening_minutes),
   };
 }
 
@@ -212,6 +256,7 @@ export function snapshot(f: SettingsForm): string {
   return JSON.stringify([
     f.default_start_time.trim(),
     payHistory(f) ?? [f.pay_rate.trim(), f.pay_from, f.pay_from_date.trim()],
+    f.supplements,
     f.default_job_shift.trim(),
     f.export_format,
     !!f.export_include_pay,
@@ -231,6 +276,11 @@ export function snapshot(f: SettingsForm): string {
     !!f.remind_start,
     f.remind_time.trim(),
     f.remind_days,
+    !!f.balance_enabled,
+    f.balance_hours.trim(),
+    f.balance_days,
+    f.balance_from.trim(),
+    f.balance_opening.trim(),
   ]);
 }
 
@@ -245,6 +295,7 @@ export function draftFromForm(f: SettingsForm, live: Settings): SettingsDraft {
     default_start_time: f.default_start_time.trim(),
     pay_rate: f.pay_rate.trim(),
     ...(pay_rates && { pay_rates: pay_rates.map((r) => ({ from: r.from, rate: r.rate })) }),
+    supplements: copyRules(f.supplements),
     default_job_shift: f.default_job_shift.trim(),
     export_format: f.export_format,
     export_include_pay: !!f.export_include_pay,
@@ -254,6 +305,7 @@ export function draftFromForm(f: SettingsForm, live: Settings): SettingsDraft {
     rounding: { enabled: !!f.round_enabled, mode: f.round_mode, step: Number(f.round_step) as RoundStep },
     break_rule: breakRuleOf(f),
     reminders: remindersOf(f),
+    balance: balanceOf(f),
     ui_prefs: { ...live.ui_prefs, target_hours: f.target_hours },
   };
 }
@@ -276,6 +328,7 @@ export function fieldOf(name: string | undefined): FormField | null {
     case 'default_start_time':
     case 'pay_rate':
     case 'pay_rates':
+    case 'supplements':
     case 'default_job_shift':
     case 'target_hours':
     case 'employee_name':
@@ -283,6 +336,7 @@ export function fieldOf(name: string | undefined): FormField | null {
     case 'rounding':
     case 'break_rule':
     case 'reminders':
+    case 'balance':
       return name;
     default:
       return null;

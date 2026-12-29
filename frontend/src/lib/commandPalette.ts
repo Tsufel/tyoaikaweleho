@@ -31,6 +31,7 @@ export const PALETTE_ITEMS: PaletteItem[] = [
   { cmd: 'timer.toggle', label: 'Start or stop the timer', keywords: 'clock shift', routes: MAIN_STATS },
   { cmd: 'timer.pause', label: 'Pause or resume the timer', keywords: 'break lunch', routes: MAIN_STATS, when: () => get(timer).running },
   { cmd: 'entry.add', label: 'Add a shift', keywords: 'new entry hours', routes: MAIN },
+  { cmd: 'absence.add', label: 'Add time off', keywords: 'holiday vacation sick leave flex day absence', routes: MAIN },
   // the filter box only shows when the month has shifts
   { cmd: 'entry.filter', label: 'Filter the month', keywords: 'search find', routes: MAIN, when: () => (get(month)?.entries.length ?? 0) > 0 },
   { cmd: 'undo', label: 'Undo', keywords: 'revert', routes: MAIN_STATS, when: () => get(undoAvailable) },

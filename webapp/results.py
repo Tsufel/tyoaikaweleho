@@ -104,7 +104,8 @@ def stored_entry_dict(entry) -> dict:
 def entry_row(entry, rates=None) -> dict:
     """WorkEntry + minutes/overnight/display fields (EntryRow). `minutes`
     are paid minutes, `gross_minutes` the clock time with the break.
-    With *rates* (a PayRates), `rate` is the one for the entry's date."""
+    With *rates* (a PayRates), `rate` is the one for the entry's date and
+    `supplement` the euros its rules add (0 without any)."""
     row = work_entry_dict(entry)
     t_in, t_out = row["time_in"], row["time_out"]
     closed = bool(t_in and t_out)
@@ -122,6 +123,7 @@ def entry_row(entry, rates=None) -> dict:
         break_minutes=entry.break_minutes,
         break_auto=entry.break_auto,
         rate=rates.on(entry.date) if rates is not None else None,
+        supplement=money(rates.extra(entry)) if rates is not None else 0.0,
         overnight=overnight,
         display_date=display_date,
         time_out_display=f"{t_out} +1" if overnight else t_out,

@@ -132,6 +132,18 @@ def test_streak_skips_public_holidays():
     assert _r(entries[:4], today=date(2026, 4, 6))["streak"]["current"] == 4
 
 
+def test_streak_passes_over_time_off():
+    # Mon-Tue, the rest of the week off, Mon 2 Nov; today is Tue 3 Nov, off too
+    entries = _days(date(2026, 10, 26), 2) + _days(date(2026, 11, 2), 1)
+    off = {date(2026, 10, d) for d in (28, 29, 30, 31)} | {date(2026, 11, 3)}
+    today = date(2026, 11, 3)
+    assert _r(entries, today=today)["streak"] == {"current": 1, "best": 2}
+    assert _r(entries, today=today, off=off)["streak"] == {"current": 3, "best": 3}
+    # one worked anyway, below target, breaks it
+    entries.append(_e(date(2026, 10, 29), "08:00", "10:00"))
+    assert _r(entries, today=today, off=off)["streak"] == {"current": 1, "best": 2}
+
+
 def test_best_streak_survives_a_break_and_uses_target():
     entries = _days(date(2026, 10, 5), 5) + _days(date(2026, 10, 13), 2)
     assert _r(entries)["streak"] == {"current": 0, "best": 5}

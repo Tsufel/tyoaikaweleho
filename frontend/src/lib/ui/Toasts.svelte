@@ -3,6 +3,7 @@
   import { dismiss, runToastAction, toasts, type Toast } from '../stores/toasts';
   import { pageVisible, windowFocused } from '../stores/app';
   import { fly, flip } from '../motion';
+  import { portal } from './actions';
   import Icon, { type IconName } from './Icon.svelte';
   import { liquidGlass } from '../glass/liquidGlass';
   import { createToastTimers } from './toastTimers';
@@ -33,7 +34,10 @@
   };
 </script>
 
+<!-- on <body>, like the modals: #app is its own stacking context, so from in
+     there the toasts would be under an open sheet -->
 <section
+  use:portal
   bind:this={stackEl}
   class="toasts"
   aria-label="Notifications"

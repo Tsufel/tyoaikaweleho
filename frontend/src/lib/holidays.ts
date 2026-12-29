@@ -76,16 +76,18 @@ export function holidayName(d: Date): string | null {
   return holidaysInYear(d.getFullYear())[iso(d)] ?? null;
 }
 
-/** Mon-Fri and not a public holiday: the days a workday streak counts
- *  (achievements.is_workday). */
-export function isWorkday(d: Date): boolean {
+const NONE: ReadonlySet<string> = new Set();
+
+/** Mon-Fri, not a public holiday and not one of the *free* ISO dates: the days
+ *  a workday streak counts (achievements.is_workday). */
+export function isWorkday(d: Date, free = NONE): boolean {
   const wd = d.getDay();
-  return wd !== 0 && wd !== 6 && holidayName(d) === null;
+  return wd !== 0 && wd !== 6 && !free.has(iso(d)) && holidayName(d) === null;
 }
 
-/** The workday before *d*, skipping weekends and holidays. */
-export function prevWorkday(d: Date): Date {
+/** The workday before *d*, skipping weekends, holidays and *free* days. */
+export function prevWorkday(d: Date, free = NONE): Date {
   let p = addDays(d, -1);
-  while (!isWorkday(p)) p = addDays(p, -1);
+  while (!isWorkday(p, free)) p = addDays(p, -1);
   return p;
 }

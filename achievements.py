@@ -15,7 +15,7 @@ import math
 from datetime import date, timedelta
 
 from holidays import is_holiday
-from utils import Pay, PayRates, as_rates, entry_minutes, is_rate, net_minutes
+from utils import Pay, PayRates, as_rates, entry_minutes, is_number, is_rate, net_minutes
 from webapp.results import money
 
 TIERS = ("bronze", "silver", "gold", "legendary")
@@ -99,8 +99,7 @@ IDS = frozenset(a["id"] for a in CATALOGUE)
 
 def norm_target(target_hours) -> float:
     """Daily target in hours, as the timer reads it (timerLogic `normTarget`)."""
-    ok = (isinstance(target_hours, (int, float)) and not isinstance(target_hours, bool)
-          and math.isfinite(target_hours) and target_hours > 0)
+    ok = is_number(target_hours) and target_hours > 0
     return max(1.0, float(target_hours) if ok else 8.0)
 
 
@@ -135,10 +134,11 @@ def countable_shifts(entries, today: date):
 PET_WINDOW_DAYS = 56
 
 
-def pet_stats(entries, today: date | None = None) -> dict:
+def pet_stats(entries, today: date | None = None, off=()) -> dict:
     """What the pet is derived from (petLogic.ts): lifetime minutes, and minutes
     per start date for the last 8 weeks (today included, days without a shift
-    left out). Open and future entries don't count, as for achievements."""
+    left out). Open and future entries don't count, as for achievements.
+    `off`: the days of time off (*off*, dates) in the same weeks."""
     today = today or date.today()
     first = today - timedelta(days=PET_WINDOW_DAYS - 1)
     lifetime = 0
@@ -149,20 +149,37 @@ def pet_stats(entries, today: date | None = None) -> dict:
         if d >= first:
             key = d.isoformat()
             days[key] = days.get(key, 0) + mins
-    return {"lifetime_minutes": lifetime, "days": days}
+    return {"lifetime_minutes": lifetime, "days": days,
+            "off": [d.isoformat() for d in sorted(off) if first <= d <= today]}
 
 
-def is_workday(d: date) -> bool:
-    """Mon-Fri and not a Finnish public holiday: the days a streak counts.
-    Shared with records.py so both streaks agree."""
-    return d.weekday() < 5 and not is_holiday(d)
+def free_days(off, day_min: dict[date, int]) -> set[date]:
+    """The days of time off a streak passes over: those with no hours. One
+    that was worked anyway counts like any other day."""
+    return {d for d in off if not day_min.get(d)}
 
 
-def prev_workday(d: date) -> date:
+def is_workday(d: date, free=frozenset()) -> bool:
+    """Mon-Fri, not a Finnish public holiday and not one of the *free* days:
+    the days a streak counts. Shared with records.py so both streaks agree."""
+    return d.weekday() < 5 and d not in free and not is_holiday(d)
+
+
+def prev_workday(d: date, free=frozenset()) -> date:
     d -= timedelta(days=1)
-    while not is_workday(d):
+    while not is_workday(d, free):
         d -= timedelta(days=1)
     return d
+
+
+def _next_week(monday: date, last: date, free) -> bool:
+    """Whether the week from *monday* follows the one from *last*, passing
+    over weeks whose every workday was time off or a public holiday."""
+    week = monday - timedelta(weeks=1)
+    while week > last and not any(is_workday(week + timedelta(days=i), free)
+                                  for i in range(5)):
+        week -= timedelta(weeks=1)
+    return week == last
 
 
 def _floor(x: float, places: int = 1) -> float:
@@ -170,12 +187,14 @@ def _floor(x: float, places: int = 1) -> float:
     return math.floor(x * f + 1e-9) / f
 
 
-def evaluate(entries, target_hours=8.0, rates=0.0, today: date | None = None) -> list[dict]:
+def evaluate(entries, target_hours=8.0, rates=0.0, today: date | None = None,
+             off=()) -> list[dict]:
     """Every catalogue achievement with its progress and `met_on` (ISO date or None).
 
     Hours, earnings and target days are net of breaks, as in Stats; how long
     and how late a shift ran (marathon, fire, night owl) goes by the clock.
-    *rates* is a PayRates, or a number for one rate throughout."""
+    *rates* is a PayRates, or a number for one rate throughout. *off* is the
+    days of time off (dates), which neither count nor break a streak."""
     today = today or date.today()
     target = norm_target(target_hours)
     target_min = target * 60
@@ -200,7 +219,7 @@ def evaluate(entries, target_hours=8.0, rates=0.0, today: date | None = None) ->
     for n, (d, start, mins, e) in enumerate(shifts, 1):
         net = net_minutes(e)
         total_min += net
-        pay.add(net, rates.on(d))
+        pay.add(net, rates.on(d), rates.extra(e))
         longest = max(longest, mins)
         day_min[d] = day_min.get(d, 0) + net
         day_shifts[d] = day_shifts.get(d, 0) + 1
@@ -239,6 +258,7 @@ def evaluate(entries, target_hours=8.0, rates=0.0, today: date | None = None) ->
             hit("one_year", d)
 
     # Per-day rules: replayed after each day's total is known.
+    free = free_days(off, day_min)
     target_days = 0
     run = best_run = 0
     last_run_day = None
@@ -252,21 +272,22 @@ def evaluate(entries, target_hours=8.0, rates=0.0, today: date | None = None) ->
                 hit("target_10", d)
             if target_days >= goals["target_50"]:
                 hit("target_50", d)
-            if is_workday(d):
+            if is_workday(d, free):
                 # Only worked days are replayed, so a weekday with no shift at
                 # all shows up as a gap to the previous workday and breaks it.
-                # Weekends and public holidays neither count nor break it.
-                run = run + 1 if last_run_day == prev_workday(d) else 1
+                # Weekends, public holidays and time off neither count nor
+                # break it.
+                run = run + 1 if last_run_day == prev_workday(d, free) else 1
                 last_run_day = d
                 best_run = max(best_run, run)
                 for aid in ("streak_5", "streak_10"):
                     if run >= goals[aid]:
                         hit(aid, d)
-        elif is_workday(d):
+        elif is_workday(d, free):
             run, last_run_day = 0, None
         monday = d - timedelta(days=d.weekday())
         if monday != last_week:
-            weeks = weeks + 1 if last_week == monday - timedelta(weeks=1) else 1
+            weeks = weeks + 1 if last_week and _next_week(monday, last_week, free) else 1
             last_week = monday
             best_weeks = max(best_weeks, weeks)
             for aid in ("weeks_4", "weeks_12"):

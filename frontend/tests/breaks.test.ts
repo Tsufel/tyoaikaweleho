@@ -17,7 +17,7 @@ const RULE = { enabled: true, min_shift_minutes: 360, deduct_minutes: 30 };
 
 const entry = (p: Partial<EntryRow> = {}): EntryRow => ({
   id: 'e1', date: '2026-09-22', job_shift: 'Bar', time_in: '09:00', time_out: '17:00', note: '',
-  minutes: 450, gross_minutes: 480, break_minutes: 30, break_auto: true, rate: 20,
+  minutes: 450, gross_minutes: 480, break_minutes: 30, break_auto: true, rate: 20, supplement: 0,
   overnight: false, display_date: '', time_out_display: '17:00', week_key: '2026-W39', ...p,
 });
 

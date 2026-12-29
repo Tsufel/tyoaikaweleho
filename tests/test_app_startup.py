@@ -66,6 +66,9 @@ class _Ctrl:
     def has_shift_on(self, day):
         return self.shift_on
 
+    def is_day_off(self, day):
+        return False
+
     def session_pending(self):
         return False
 
@@ -419,6 +422,16 @@ def test_reminders_are_shown_once(make_shell, monkeypatch):
     shell = make_shell(datetime(2026, 9, 22, 23, 0, 0))   # 11 h
     _run_ticks(shell, monkeypatch, 3)
     assert [t for t, _ in shell._tray.balloons] == ["Still working?"]
+
+
+def test_start_reminder_asks_about_time_off(make_shell, monkeypatch):
+    rules = {**storage.REMINDERS_DEFAULT, "start": True}   # 9:00, a tick at 10:00
+    monkeypatch.setattr(storage, "get_reminders", lambda: rules)
+    for off, shown in ((True, 0), (False, 1)):
+        shell = make_shell()
+        monkeypatch.setattr(shell._c, "is_day_off", lambda day, off=off: off)
+        _run_ticks(shell, monkeypatch, 1)
+        assert len(shell._tray.balloons if shell._tray else []) == shown
 
 
 def test_reminder_errors_skip_the_tick(make_shell, tmp_storage, monkeypatch):

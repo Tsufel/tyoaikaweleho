@@ -5,8 +5,11 @@
   import { emitFx } from '../../fx/fire/fxBus';
   import { api } from '../../lib/api';
   import type { Appearance, ExportFormat, PetKind, RoundMode, RoundStep } from '../../lib/api/types';
-  import { BREAK_MAX, breakExample } from '../../lib/breaks';
+  import { BREAK_MAX, breakExample, minutesText } from '../../lib/breaks';
+  import { rangeText } from '../../lib/absences';
+  import { balanceProblem, type BalanceField } from '../../lib/balance';
   import { WEEKDAYS } from '../../lib/reminders';
+  import { sameShift } from '../../lib/jobShifts';
   import { fly, stagger } from '../../lib/motion';
   import { roundingExample } from '../../lib/rounding';
   import { registerCommand, runCommand } from '../../lib/shortcuts';
@@ -19,9 +22,10 @@
   import { applySettings, dlc, refreshAutostart, saveUiPrefs, setAutostart, settings, shifts } from '../../lib/stores/settings';
   import { refreshTimer } from '../../lib/stores/timer';
   import { toast } from '../../lib/stores/toasts';
-  import { parsePayRate } from '../../lib/time';
+  import { parseDateInput, parsePayRate } from '../../lib/time';
   import { appearancePreview } from '../../lib/theme/theme';
   import Button from '../../lib/ui/Button.svelte';
+  import CalendarPopover from '../../lib/ui/CalendarPopover.svelte';
   import Combobox from '../../lib/ui/Combobox.svelte';
   import Field, { describedBy } from '../../lib/ui/Field.svelte';
   import GlassCard from '../../lib/ui/GlassCard.svelte';
@@ -32,6 +36,8 @@
   import TextInput from '../../lib/ui/TextInput.svelte';
   import TimeInput from '../../lib/ui/TimeInput.svelte';
   import {
+    balanceFault,
+    balanceOf,
     breakRuleOf,
     checkOutcome,
     clampTarget,
@@ -56,10 +62,15 @@
   import { dlcBusy, installDlc, openDownloadPage, promptUpdate, removeDlc } from './updateFlow';
   import DataCard from './DataCard.svelte';
   import PayRates from './PayRates.svelte';
+  import { loadShifts } from './shiftFlow';
+  import ShiftManager from './ShiftManager.svelte';
+  import Supplements from './Supplements.svelte';
   import { DEFAULT_PET_NAME, PET_NAME_MAX } from '../pet/petLogic';
   import { commitPetName } from '../pet/petState';
 
-  const initial = formFromSettings(get(settings));
+  // raw: the form must not share its lists with it
+  let initial = $state.raw(formFromSettings(get(settings)));
+  // svelte-ignore state_referenced_locally
   let form = $state({ ...initial });
   let errors = $state<Partial<Record<FormField, string>>>({});
   let saving = $state(false);
@@ -71,7 +82,8 @@
   const els: Partial<Record<FormField, HTMLElement | undefined>> = $state({});
 
   let payRates = $state<PayRates>();
-  const dirty = $derived(isDirty(initial, form) || !!payRates?.pending());
+  let supplements = $state<Supplements>();
+  const dirty = $derived(isDirty(initial, form) || !!payRates?.pending() || !!supplements?.pending());
   const version = $derived($bootstrap?.version ?? '');
   const rate = $derived(parsePayRate(form.pay_rate));
   const payHint = $derived(payPreview(rate, form.target_hours));
@@ -85,6 +97,16 @@
 
   /** Which reminder field the error is about; it's shown under that one. */
   const remindFault = $derived(errors.reminders ? reminderFault(form) : null);
+
+  /** The same for the time balance. */
+  const balFault = $derived(errors.balance ? balanceFault(form) : null);
+  const balLine = $derived.by(() => {
+    const r = balanceOf(form);
+    return balanceProblem(r) ? '' : `${minutesText(r.day_minutes * r.days.length)} a week.`;
+  });
+  let balCalBtn = $state<HTMLButtonElement>();
+  let balCal = $state(false);
+  const balNote = (f: BalanceField) => (balFault === f ? 'set-balance-error' : undefined);
 
   const appearanceOptions: { value: Appearance; label: string; icon: IconName }[] = [
     { value: 'System', label: 'System', icon: 'monitor' },
@@ -122,6 +144,8 @@
     if (f === 'reminders') {
       // three fields share this error: go to the one that's wrong
       document.getElementById(`set-remind-${reminderFault(form)}`)?.focus();
+    } else if (f === 'balance') {
+      document.getElementById(`set-balance-${balanceFault(form)}`)?.focus();
     } else {
       (els[f]?.querySelector?.('input') ?? els[f])?.focus?.();
     }
@@ -136,6 +160,7 @@
       return false;
     }
     if (payRates && !payRates.commitAdd()) return false;
+    if (supplements && !supplements.commitAdd()) return false;
     saving = true;
     try {
       const r = await api.save_settings(draftFromForm(form, get(settings)));
@@ -210,6 +235,7 @@
         return;
       }
       shifts.set(r.shifts);
+      void loadShifts();
       if (!r.added) {
         await alert('Already exists', r.message ?? `'${name}' is already in the shift list.`, 'info');
         return;
@@ -221,6 +247,15 @@
     } finally {
       addingShift = false;
     }
+  }
+
+  /** The list saves at once and the default follows a rename or a hide, so
+   *  bring that field up to date without touching the rest of the form. */
+  function shiftChanged(name: string, now: string | null) {
+    const saved = get(settings).default_job_shift;
+    if (form.default_job_shift === initial.default_job_shift) form.default_job_shift = saved;
+    else if (sameShift(form.default_job_shift, name)) form.default_job_shift = now ?? saved;
+    initial = { ...initial, default_job_shift: saved };
   }
 
   async function openShiftsFile() {
@@ -517,6 +552,11 @@
         </div>
 
         <div class="divider"></div>
+        <div bind:this={els.supplements}>
+          <Supplements bind:this={supplements} bind:form error={errors.supplements} onedit={() => clearError('supplements')} />
+        </div>
+
+        <div class="divider"></div>
         <div class="switch-row">
           <div>
             <div class="row-title">Round shift times</div>
@@ -587,6 +627,107 @@
             <p id="set-break-note" class="muted small round-example">{breakLine || `The break is 1 to ${BREAK_MAX} minutes, and shorter than the shift.`}</p>
           {/if}
         {/if}
+
+        <div class="divider"></div>
+        <div class="switch-row">
+          <div>
+            <div class="row-title">Time balance</div>
+            <div class="muted small">
+              Adds up the hours you work over or under your workdays, shown on Stats. Public holidays and time off need no hours; a flex day
+              uses the balance.
+            </div>
+          </div>
+          <Switch label="Time balance" bind:checked={form.balance_enabled} onchange={() => clearError('balance')} />
+        </div>
+        {#if form.balance_enabled || errors.balance}
+          <div class="break-row">
+            <label for="set-balance-day_minutes">Hours per day</label>
+            <div class="break-field">
+              <TextInput
+                id="set-balance-day_minutes"
+                bind:value={form.balance_hours}
+                size="sm"
+                mono
+                placeholder="7:30"
+                invalid={balFault === 'day_minutes'}
+                aria-describedby={balNote('day_minutes') ?? 'set-balance-week'}
+                oninput={() => clearError('balance')}
+              >
+                {#snippet trailing()}<span class="unit" aria-hidden="true">h</span>{/snippet}
+              </TextInput>
+            </div>
+            <span id="set-balance-week" class="muted">{balLine}</span>
+          </div>
+          {#if balFault === 'day_minutes'}{@render balanceError()}{/if}
+          <div class="days" role="group" aria-label="Workdays" aria-describedby={balNote('days')}>
+            {#each WEEKDAYS as day, i (day)}
+              <button
+                type="button"
+                class="day"
+                id={i === 0 ? 'set-balance-days' : undefined}
+                aria-label={day}
+                aria-pressed={form.balance_days.includes(i)}
+                onclick={() => {
+                  form.balance_days = toggleDay(form.balance_days, i);
+                  clearError('balance');
+                }}>{day.slice(0, 3)}</button
+              >
+            {/each}
+          </div>
+          {#if balFault === 'days'}{@render balanceError()}{/if}
+          <div class="break-row">
+            <label for="set-balance-from">Counting from</label>
+            <div class="date-field">
+              <TextInput
+                id="set-balance-from"
+                bind:value={form.balance_from}
+                size="sm"
+                mono
+                placeholder="1.1.2027"
+                invalid={balFault === 'from'}
+                aria-describedby={balNote('from')}
+                oninput={() => clearError('balance')}
+              >
+                {#snippet trailing()}
+                  <button
+                    bind:this={balCalBtn}
+                    type="button"
+                    class="cal"
+                    aria-label="Choose the date to count from"
+                    aria-haspopup="dialog"
+                    aria-expanded={balCal}
+                    onclick={() => (balCal = !balCal)}
+                  >
+                    <Icon name="calendar" size={15} />
+                  </button>
+                {/snippet}
+              </TextInput>
+            </div>
+            <label for="set-balance-opening_minutes">with a balance of</label>
+            <div class="break-field">
+              <TextInput
+                id="set-balance-opening_minutes"
+                bind:value={form.balance_opening}
+                size="sm"
+                mono
+                placeholder="0:00"
+                invalid={balFault === 'opening_minutes'}
+                aria-describedby={balNote('opening_minutes') ?? 'set-balance-hint'}
+                oninput={() => clearError('balance')}
+              >
+                {#snippet trailing()}<span class="unit" aria-hidden="true">h</span>{/snippet}
+              </TextInput>
+            </div>
+          </div>
+          {#if balFault === 'from' || balFault === 'opening_minutes'}
+            {@render balanceError()}
+          {:else}
+            <p id="set-balance-hint" class="muted small round-example">Bring a balance from before that day, like 12:15 or -3:30.</p>
+          {/if}
+        {/if}
+        {#snippet balanceError()}
+          <p id="set-balance-error" class="pay-warning" role="alert"><Icon name="warning" size={13} /> {errors.balance}</p>
+        {/snippet}
       </div>
     </GlassCard>
 
@@ -731,6 +872,7 @@
             />
           </Field>
         </div>
+        <ShiftManager current={form.default_job_shift} onchange={shiftChanged} />
         <Field label="Add a shift" forId="set-newshift">
           <div class="add-row">
             <TextInput
@@ -873,6 +1015,18 @@
     </GlassCard>
   </div>
 </section>
+
+{#if balCal}
+  <CalendarPopover
+    anchor={balCalBtn}
+    value={parseDateInput(form.balance_from)}
+    onpick={(iso) => {
+      form.balance_from = rangeText({ from: iso, to: iso });
+      clearError('balance');
+    }}
+    onclose={() => (balCal = false)}
+  />
+{/if}
 
 <style>
   .keys-head {
@@ -1121,6 +1275,28 @@
   }
   .break-field {
     width: 88px;
+  }
+  .date-field {
+    width: 140px;
+  }
+  .cal {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .cal:hover {
+    background: var(--neutral-fill-hover);
+    color: var(--text);
+  }
+  .cal:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
   }
   .remind-time {
     width: 128px;

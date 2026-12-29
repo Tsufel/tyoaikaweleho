@@ -95,7 +95,8 @@ export type ConfirmKind =
   | 'delete_entry'
   | 'close_running'
   | 'remove_dlc'
-  | 'restore_backup';
+  | 'restore_backup'
+  | 'rename_shift';
 
 /** Option ids per kind (choice values sent back). */
 export interface ConfirmChoices {
@@ -111,6 +112,8 @@ export interface ConfirmChoices {
   close_running: 'stop_close' | 'close' | 'cancel';
   remove_dlc: 'remove' | 'cancel';
   restore_backup: 'restore' | 'cancel';
+  /** everywhere: past entries too; list: only the list, the old name is hidden. */
+  rename_shift: 'everywhere' | 'list' | 'cancel';
 }
 
 export interface ConfirmOption {
@@ -218,6 +221,9 @@ export interface EntryRow extends WorkEntry {
   break_auto: boolean;
   /** The hourly rate on the entry's date; null when the settings can't be read. */
   rate: number | null;
+  /** The euros Settings → Supplements adds to `minutes` at `rate`, to the
+   *  cent; 0 for none. Totals add the unrounded amounts. */
+  supplement: number;
   overnight: boolean;
   /** "Tue 23 Sep 2026" */
   display_date: string;
@@ -266,6 +272,105 @@ export interface BreakRule {
   deduct_minutes: number;
 }
 
+/** Days off (docs/V2_TIME_BALANCE_PLAN.md). A flex day uses up the balance. */
+export type AbsenceKind = 'holiday' | 'sick' | 'flex' | 'other';
+
+/** Time off, past or future; both ends inclusive. */
+export interface Absence {
+  id: string;
+  from: IsoDate;
+  to: IsoDate;
+  kind: AbsenceKind;
+  note: string;
+}
+
+export interface AbsenceRow extends Absence {
+  /** Days on the work week (balance.days) that aren't public holidays. */
+  workdays: number;
+}
+
+/** Raw text from the form; id absent = new, an empty `to` = one day. */
+export interface AbsenceDraft {
+  id?: string;
+  from: string;
+  to: string;
+  kind: AbsenceKind;
+  note: string;
+}
+
+/** absences: the whole list by date, after the change. */
+export type AbsencesResult = Result<{ absences: AbsenceRow[] }>;
+export type SaveAbsenceResult = Result<{ absence: AbsenceRow; absences: AbsenceRow[] }>;
+export type DeleteAbsenceResult = Result<{ deleted: Absence; absences: AbsenceRow[] }>;
+
+/** Settings → Time balance. `days` is the work week even while it's off. */
+export interface BalanceRule {
+  enabled: boolean;
+  /** Counting from this date. */
+  from: IsoDate;
+  /** Target of a workday, 1–1440. */
+  day_minutes: number;
+  /** Monday = 0; unique, in order, at least one. */
+  days: number[];
+  /** Carried over, signed, within ±60 000. */
+  opening_minutes: number;
+}
+
+/** Minutes worked and expected. */
+export interface BalancePart {
+  worked: number;
+  target: number;
+}
+
+export interface BalanceMonth extends BalancePart {
+  /** "2026-12" */
+  key: string;
+  /** "December 2026" */
+  label: string;
+  /** The running balance when the month ended (or as of now). */
+  balance: number;
+}
+
+export interface BalanceData {
+  enabled: boolean;
+  from: IsoDate;
+  /** The last day counted: today once its target is reached, else yesterday. */
+  as_of: IsoDate;
+  opening_minutes: number;
+  balance_minutes: number;
+  week: BalancePart;
+  month: BalancePart;
+  /** The last 12 counted, oldest first. */
+  months: BalanceMonth[];
+}
+
+/** Settings → Supplements (docs/V2_PAY_SUPPLEMENTS_PLAN.md). */
+export interface Supplement {
+  /** 1–40 characters. */
+  name: string;
+  /** Monday = 0 … Sunday = 6, 7 = public holidays. */
+  days: number[];
+  /** to <= from runs past midnight; 00:00–00:00 is the whole day. */
+  from: HHMM;
+  to: HHMM;
+  /** eur: euros per hour; percent: of the shift's own rate. */
+  unit: 'eur' | 'percent';
+  amount: number;
+  since: IsoDate;
+  /** The last day it applies, or null. */
+  until: IsoDate | null;
+}
+
+/** A row of Settings → Job shifts. */
+export interface JobShift {
+  name: string;
+  hidden: boolean;
+  /** Entries that use it. */
+  uses: number;
+}
+/** all: visible in display order, then hidden; shifts: the visible names. */
+export type JobShiftsResult = Result<{ all: JobShift[]; shifts: string[] }>;
+
 /** Settings → Reminders: Windows notifications, each shown once. */
 export interface Reminders {
   /** The timer has run for long_hours, or a pause has lasted an hour. */
@@ -311,6 +416,8 @@ export interface MonthData {
   /** Finnish public holidays in this month: ISO date -> name ("Vappu").
    *  Two on one date are joined with " / ". Optional for older backends. */
   holidays?: Record<IsoDate, string>;
+  /** Time off touching this month, by date. */
+  absences?: AbsenceRow[];
 }
 
 // ── Timer & recovery ─────────────────────────────────────────────
@@ -330,6 +437,8 @@ export interface TimerState {
   recovery_pending: boolean;
   /** In order; paused = the last one has no end. [] when none or idle. */
   pauses: Pause[];
+  /** Today's time off, running or not; null on any other day. */
+  day_off: AbsenceKind | null;
 }
 
 export type StartMode = 'now' | 'at';
@@ -409,6 +518,8 @@ export interface PetStats {
   lifetime_minutes: number;
   /** Minutes per start date for the last 56 days (today included); days without a shift are left out. */
   days: Record<IsoDate, number>;
+  /** Days of time off in the same 56 days, worked or not. */
+  off: IsoDate[];
 }
 
 /** get_records (§10.3): personal records, null until a shift counts. Ties go to the earliest. */
@@ -453,6 +564,8 @@ export interface Settings {
   pay_rates: PayRateRow[];
   break_rule: BreakRule;
   reminders: Reminders;
+  balance: BalanceRule;
+  supplements: Supplement[];
   autostart: Autostart;
   ui_prefs: UiPrefs;
 }
@@ -480,6 +593,10 @@ export interface SettingsDraft {
   break_rule?: BreakRule;
   /** Left out = unchanged. */
   reminders?: Reminders;
+  /** Left out = unchanged. */
+  balance?: BalanceRule;
+  /** The whole list; left out = unchanged. */
+  supplements?: Supplement[];
   ui_prefs: UiPrefs;
 }
 
@@ -767,6 +884,20 @@ export interface Api {
   save_ui_prefs(prefs: Partial<UiPrefs>): Promise<Result<{ settings: Settings }>>;
   set_autostart(on: boolean): Promise<Result<{ settings: Settings }>>;
   add_job_shift(name: string): Promise<Result<{ added: boolean; shifts: string[] }>>;
+  get_job_shifts(): Promise<JobShiftsResult>;
+  /** Asks rename_shift when entries use the old name. */
+  rename_job_shift(name: string, new_name: string, confirm?: ConfirmList): Promise<JobShiftsResult>;
+  set_job_shift_hidden(name: string, hidden: boolean): Promise<JobShiftsResult>;
+  /** names: every visible name, in the new order. */
+  reorder_job_shifts(names: string[]): Promise<JobShiftsResult>;
+
+  // time off and time balance
+  list_absences(): Promise<AbsencesResult>;
+  save_absence(draft: AbsenceDraft): Promise<SaveAbsenceResult>;
+  delete_absence(id: string): Promise<DeleteAbsenceResult>;
+  /** Undo of delete_absence; invalid when the days are taken. */
+  restore_absence(absence: Absence): Promise<SaveAbsenceResult>;
+  get_balance(): Promise<Result<{ data: BalanceData }>>;
 
   // your data: folder, backups, restore (Settings → Your data)
   open_data_folder(): Promise<Result>;
@@ -837,7 +968,9 @@ export interface EventMap {
   'timer:changed': TimerState;
   /** Stop from the tray needs an answer: run the page's normal STOP. */
   'timer:stop-requested': {};
-  'data:changed': { reason: 'import' | 'ocr' | 'recovery' | 'restore' | 'restore_backup' | 'timer' };
+  'data:changed': {
+    reason: 'absence' | 'import' | 'ocr' | 'recovery' | 'restore' | 'restore_backup' | 'shifts' | 'timer';
+  };
 }
 
 export type EventName = keyof EventMap;
@@ -858,6 +991,7 @@ export type CommandName =
   | 'entry.duplicate'
   | 'entry.copy'
   | 'entry.filter'
+  | 'absence.add'
   | 'undo'
   | 'export'
   | 'import.menu'

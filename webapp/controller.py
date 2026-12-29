@@ -5,11 +5,13 @@ See docs/V2_UI_API.md."""
 import copy
 import json
 import os
+import re
 import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
 
+import balance
 import holidays
 import storage
 import timer as timer_module
@@ -40,12 +42,76 @@ def _session_start(session: dict) -> datetime | None:
         start = start.replace(fold=1)
     return start
 MAX_STATS_DAYS = 3700
+# a date outside these is a mistyped year
+ABSENCE_YEARS_BACK = 10
+ABSENCE_YEARS_AHEAD = 3
 
 _LOCKED_HINT = "Close any program that may be locking data.json"
 
 
+_BALANCE_PROBLEMS = {   # storage._balance_error, in the user's words
+    "from": "The balance needs a date to count from (e.g. 1.1.2027).",
+    "day_minutes": "Hours per day must be more than 0 and at most 24.",
+    "days": "Choose at least one workday.",
+    "opening_minutes": "The starting balance can be at most 1000 hours either way.",
+}
+_SUPPLEMENT_PROBLEMS = {   # storage._supplement_error, in the user's words
+    "name": f"Give each supplement a name of at most {storage.SUPPLEMENT_NAME_MAX} "
+            "characters, with no control characters.",
+    "days": "Choose at least one day.",
+    "from": "The start must be a time like 18:00.",
+    "to": "The end must be a time like 22:00.",
+    "amount": "The amount must be more than 0, and at most "
+              f"{storage.SUPPLEMENT_AMOUNT_MAX['eur']} € an hour or "
+              f"{storage.SUPPLEMENT_AMOUNT_MAX['percent']} %.",
+    "since": "Give the first day it applies (e.g. 1.1.2027).",
+    "until": "The last day must be a date, and not before the first.",
+}
+
+
+def _supplements_problem(rules) -> str | None:
+    """Why *rules* can't be saved as Settings → Supplements, for the user."""
+    if not isinstance(rules, list):
+        return "The supplements could not be read."
+    if len(rules) > storage.SUPPLEMENTS_MAX:
+        return f"There can be at most {storage.SUPPLEMENTS_MAX} supplements."
+    for rule in rules:
+        problem = storage._supplement_error(rule)
+        if not problem:
+            continue
+        key = problem.split(" ")[0].removeprefix("supplement.")
+        text = _SUPPLEMENT_PROBLEMS.get(key)
+        if text is None:
+            return "The supplements could not be read."
+        # the name is checked first, so any other problem has one to go by
+        return text if key == "name" else f"{' '.join(rule['name'].split())}: {text}"
+    return None
+
+
 def _iso(dt: datetime) -> str:
     return dt.isoformat(timespec="seconds")
+
+
+def _years_from(d: date, years: int) -> date:
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:   # 29 February
+        return d.replace(year=d.year + years, day=28)
+
+
+def _describe_absence(a: dict) -> str:
+    """'Holiday 5.–16.7.2027': the kind and the days, each part once."""
+    d0, d1 = date.fromisoformat(a["from"]), date.fromisoformat(a["to"])
+    last = f"{d1.day}.{d1.month}.{d1.year}"
+    if d0 == d1:
+        days = last
+    elif d0.year != d1.year:
+        days = f"{d0.day}.{d0.month}.{d0.year}–{last}"
+    elif d0.month != d1.month:
+        days = f"{d0.day}.{d0.month}.–{last}"
+    else:
+        days = f"{d0.day}.–{last}"
+    return f"{storage.ABSENCE_KINDS[a['kind']]} {days}"
 
 
 def _epoch_ms(dt: datetime) -> int:
@@ -106,6 +172,20 @@ def _same_times(a, b) -> bool:
 
 def _plural(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
+
+
+def _shift_in(line: str, names: list[str]) -> str:
+    """The longest of *names* that stands in *line* as words of its own, or
+    "". The Image OCR add-on only knows a fixed list of names; this finds the
+    user's. "Support" isn't found in "Sales/Support", nor a name without
+    letters (it could be a time)."""
+    for js in sorted(names, key=len, reverse=True):
+        if len(js) < 2 or not any(c.isalpha() for c in js):
+            continue
+        words = r"\s+".join(map(re.escape, js.split()))
+        if re.search(rf"(?<![\w/]){words}(?![\w/])", line, re.IGNORECASE):
+            return js
+    return ""
 
 
 def _ver_tuple(v) -> tuple:
@@ -179,7 +259,11 @@ class ShiftController:
                 "pay_rate": rate,
                 "recovery_pending": self._session_pending(),
                 "pauses": _pauses_ms(t.pauses) if running else [],
+                "day_off": self._setting(self._day_off_today, None),
             }
+
+    def _day_off_today(self) -> str | None:
+        return balance.day_off(storage.get_absences(), self._now().date())
 
     def clock(self) -> dict | None:
         """{start, pauses, job_shift} of the running shift, or None. Takes no
@@ -205,6 +289,11 @@ class ShiftController:
                 return True
             wanted = day.isoformat()
             return any(e.date == wanted for e in storage.load_all_entries())
+
+    def is_day_off(self, day: date) -> bool:
+        """Whether *day* is time off. Raises when data.json can't be read."""
+        with self._lock:
+            return balance.day_off(storage.get_absences(), day) is not None
 
     def _start(self, job_shift: str, start: datetime, pauses: list | None = None) -> dict | None:
         """Start the timer; an error result if session.json can't be written."""
@@ -419,6 +508,10 @@ class ShiftController:
         with self._lock:
             t = self._timer
             if not t.is_running:
+                # the tray menu can stop the shift while the page still asks
+                # about it: Stay open keeps the window, anything else closes
+                if answer(confirm, "close_running") == "cancel":
+                    return R.cancelled(timer=self.timer_state())
                 return R.ok(quit=True)
             token, pressed = self._press_token(confirm, t.start_dt, self._now())
             try:
@@ -437,7 +530,8 @@ class ShiftController:
                     f"{state}\n\n"
                     "Stop, save & close  →  save the shift, then close\n"
                     "Close anyway  →  the shift will be recovered on next open\n"
-                    "Stay open  →  keep working",
+                    + ("Stay open  →  keep it paused" if at_pause else
+                       "Stay open  →  keep working"),
                     [opt("stop_close", "Stop, save & close", "primary"),
                      opt("close", "Close anyway", "neutral"),
                      opt("cancel", "Stay open", "neutral")],
@@ -571,6 +665,12 @@ class ShiftController:
         # 09:00:30 → 09:00:10 next day is 1439 elapsed but 1440 on the sheet
         wall = _wall_minutes(start, now)
         long = is_long_shift(wall)
+        # how the questions below put it; a paused shift isn't running, and
+        # "keep" leaves it paused
+        ran = (f"started {start:%a %d %b %H:%M} and was paused after "
+               f"{format_duration(minutes)}" if at_pause else
+               f"has been running for {format_duration(minutes)} "
+               f"(since {start:%a %d %b %H:%M})")
 
         if source == "shortcut":
             choice = answer(confirm, "stop_shift", token)
@@ -598,13 +698,12 @@ class ShiftController:
             if choice is None:
                 return R.needs_confirm(
                     "over_24h", "Shift over 24 hours",
-                    f"This shift has been running for {format_duration(minutes)} "
-                    f"(since {start:%a %d %b %H:%M}), longer than one entry can hold."
+                    f"This shift {ran}, longer than one entry can hold."
                     f"\n\nSave it ending at the 8-hour mark ({capped:%H:%M}) and fix "
                     "the end time in the table, or discard it?",
                     [opt("save", f"Save until {capped:%H:%M}", "primary"),
                      opt("discard", "Discard", "danger"),
-                     opt("keep", "Keep running", "neutral")],
+                     opt("keep", "Keep paused" if at_pause else "Keep running", "neutral")],
                     default="keep", cancel="keep", icon="warning", token=token,
                     details={**details, "capped_end": f"{capped:%H:%M}"},
                     timer=self.timer_state())
@@ -624,9 +723,8 @@ class ShiftController:
             if choice is None:
                 return R.needs_confirm(
                     "long_shift", "Long shift",
-                    f"This shift has been running for {format_duration(minutes)} "
-                    f"(since {start:%a %d %b %H:%M}).\n\nStop and save it?\n\n"
-                    "No keeps the timer running.",
+                    f"This shift {ran}.\n\nStop and save it?\n\n"
+                    f"No keeps {'it paused' if at_pause else 'the timer running'}.",
                     [opt("stop", "Yes", "primary"), opt("keep", "No", "neutral")],
                     default="stop", cancel="keep", icon="warning", token=token,
                     details=details, timer=self.timer_state())
@@ -1039,11 +1137,15 @@ class ShiftController:
             lo = (first - timedelta(days=1)).isoformat()
             hi = (date(first.year + first.month // 12, first.month % 12 + 1, 1)).isoformat()
             nearby = [e for e in storage.load_all_entries() if lo <= e.date <= hi]
-        rows = []
+            # hi is the 1st of the next month
+            absences = [a for a in self._absences()
+                        if a["from"] < hi and a["to"] >= first.isoformat()]
+        rows, extra = [], []
         pay = Pay()
         for e in entries:
             row = entry_row(e, rates)
-            pay.add(row["minutes"] or 0, row["rate"])
+            extra.append(rates.extra(e))   # not rounded, unlike row["supplement"]
+            pay.add(row["minutes"] or 0, row["rate"], extra[-1])
             hits = overlapping(e, nearby)
             row["overlap"] = bool(hits)
             # which shifts it clashes with, so the list can name and jump to them
@@ -1053,7 +1155,7 @@ class ShiftController:
             rows.append(row)
         weeks: dict[tuple[int, int], dict] = {}
         week_pay: dict[tuple[int, int], Pay] = {}
-        for row in rows:
+        for row, more in zip(rows, extra):
             try:
                 key = week_key(date.fromisoformat(row["date"]))
             except ValueError:
@@ -1063,7 +1165,7 @@ class ShiftController:
                                        "earnings": 0.0})
             w["entry_ids"].append(row["id"])
             w["minutes"] += row["minutes"] or 0
-            week_pay.setdefault(key, Pay()).add(row["minutes"] or 0, row["rate"])
+            week_pay.setdefault(key, Pay()).add(row["minutes"] or 0, row["rate"], more)
         for key, w in weeks.items():
             w["earnings"] = money(week_pay[key].total)
         return R.ok(data={
@@ -1073,6 +1175,7 @@ class ShiftController:
             "total_minutes": sum(r["minutes"] or 0 for r in rows),
             "earnings": money(pay.total),
             "holidays": holidays.holidays_in_month(first.year, first.month),
+            "absences": absences,
         })
 
     def get_entry(self, entry_id: str) -> dict:
@@ -1375,6 +1478,8 @@ class ShiftController:
             "rounding": storage.get_rounding(),
             "break_rule": storage.get_break_rule(),
             "reminders": storage.get_reminders(),
+            "balance": storage.get_balance_rule(self._now().date()),
+            "supplements": storage.get_supplements(),
             "ui_prefs": storage.get_ui_prefs(),
             "autostart": _autostart_state(),
         }
@@ -1443,6 +1548,19 @@ class ShiftController:
                                  if problem.startswith("reminders.start_days") else
                                  "Remind after a whole number of hours, 1 to 23.")
             values["reminders"] = draft["reminders"]
+        if "balance" in draft:  # optional: left out = unchanged
+            problem = storage._balance_error(draft["balance"])
+            if problem:
+                return R.invalid("balance", next(
+                    (text for key, text in _BALANCE_PROBLEMS.items()
+                     if problem.startswith(f"balance.{key} ")),
+                    "The time balance could not be read."))
+            values["balance"] = draft["balance"]
+        if "supplements" in draft:  # optional: left out = unchanged
+            problem = _supplements_problem(draft["supplements"])
+            if problem:
+                return R.invalid("supplements", problem)
+            values["supplements"] = draft["supplements"]
         prefs = draft.get("ui_prefs")
         if prefs is not None:
             invalid = self._check_prefs(prefs)
@@ -1515,6 +1633,132 @@ class ShiftController:
         if not added:
             return R.ok(f"'{js}' is already in the shift list.", added=False, shifts=shifts)
         return R.ok(added=True, shifts=shifts)
+
+    # Settings → Job shifts. Each change is written at once.
+
+    @staticmethod
+    def _job_shifts(result=R.saved, message: str | None = None) -> dict:
+        rows = storage.get_job_shifts()
+        return result(message, all=rows, shifts=[r["name"] for r in rows if not r["hidden"]])
+
+    @staticmethod
+    def _find_job_shift(name) -> dict | None:
+        """The row of get_job_shifts() for *name*, ignoring case."""
+        key = storage._shift_key(name)
+        return next((r for r in storage.get_job_shifts()
+                     if storage._shift_key(r["name"]) == key), None)
+
+    @staticmethod
+    def _no_such_shift(name) -> dict:
+        return R.error("not_found", f"'{name}' isn't in the shift list any more.")
+
+    def _open_job(self) -> str:
+        """The job of the running shift, or of one waiting to be recovered."""
+        if self._timer.is_running:
+            return self._timer.job_shift
+        job = (self._read_session() or {}).get("job_shift")
+        return job if isinstance(job, str) else ""
+
+    def get_job_shifts(self) -> dict:
+        with self._lock:
+            return self._job_shifts(R.ok)
+
+    def rename_job_shift(self, name: str, new_name: str, confirm=None) -> dict:
+        try:
+            new = storage.clean_job_shift(new_name)
+        except ValueError as exc:
+            return R.invalid("new_name", str(exc))
+        if not new:
+            return R.invalid("new_name", "Enter a shift name.")
+        with self._lock:
+            row = self._find_job_shift(name)
+            if row is None:
+                return self._no_such_shift(name)
+            old, other = row["name"], self._find_job_shift(new)
+            if other is not None and other["name"] != old:
+                new = other["name"]   # the two become one: its spelling stays
+            else:
+                other = None
+            if new == old:
+                return self._job_shifts(R.ok)
+            uses = storage.count_job_shift_renames(old, new)
+            choice = None
+            if uses:
+                token = json.dumps([old, new, uses, other is not None])
+                try:
+                    choice = answer(confirm, "rename_shift", token)
+                except Stale:
+                    return R.stale()
+                if choice == "cancel":
+                    return R.cancelled()
+                title = f"Rename '{old}' to '{new}'?"
+                past = f"{uses} past {_plural(uses, 'entry', 'entries')}"
+                merge = ""
+                if other is not None:
+                    where = "a hidden shift" if other["hidden"] else "in the list"
+                    merge = f"'{new}' is already {where}, so the two become one. "
+                if row["hidden"]:   # only there for the entries: no "list" answer
+                    if choice != "everywhere":
+                        return R.needs_confirm(
+                            "rename_shift", title, f"{merge}This renames it in {past}.",
+                            [opt("everywhere", "Rename", "primary"),
+                             opt("cancel", "Cancel", "neutral")],
+                            default="everywhere", cancel="cancel", token=token)
+                elif choice not in ("everywhere", "list"):
+                    return R.needs_confirm(
+                        "rename_shift", title, f"{merge}Also rename it in {past}?",
+                        [opt("everywhere", "Rename everywhere", "primary"),
+                         opt("list", "Only in the list", "neutral"),
+                         opt("cancel", "Cancel", "neutral")],
+                        default="everywhere", cancel="cancel", token=token)
+            follows = storage._shift_key(self._open_job()) == storage._shift_key(old)
+            try:
+                storage.rename_job_shift(old, new, everywhere=choice == "everywhere")
+            except OSError as exc:
+                return R.error("save_failed", f"The shift could not be renamed:\n\n{exc}")
+            note = None
+            if follows:
+                try:
+                    if self._timer.is_running:
+                        self._timer.set_start(self._timer.start_dt, new)
+                    else:
+                        timer_module.rename_session_shift(new)
+                except OSError as exc:
+                    storage.append_error_log(f"the open shift kept its old name: {exc}")
+                    note = f"The shift that is still open could not be renamed and stays '{old}'."
+            return self._job_shifts(message=note)
+
+    def set_job_shift_hidden(self, name: str, hidden: bool) -> dict:
+        if not isinstance(hidden, bool):
+            return R.invalid("hidden", "A shift is either hidden or not.")
+        with self._lock:
+            row = self._find_job_shift(name)
+            if row is None:
+                return self._no_such_shift(name)
+            if row["hidden"] is hidden:
+                return self._job_shifts(R.ok)
+            js = row["name"]
+            try:
+                if not hidden:
+                    storage.add_job_shift(js)
+                elif len(storage.get_job_shift_list()) == 1:
+                    return R.invalid("name", "Keep at least one shift in the list.")
+                else:
+                    storage.hide_job_shift(js, in_use=storage._shift_key(self._open_job())
+                                           == storage._shift_key(js))
+            except OSError as exc:
+                return R.error("save_failed", f"The shift list could not be written:\n\n{exc}")
+            return self._job_shifts()
+
+    def reorder_job_shifts(self, names: list) -> dict:
+        with self._lock:
+            try:
+                done = storage.reorder_job_shifts(names)
+            except OSError as exc:
+                return R.error("save_failed", f"The shift list could not be written:\n\n{exc}")
+            if not done:
+                return R.invalid("names", "The shift list has changed. Please try again.")
+            return self._job_shifts()
 
     # ── your data: backups & restore (Settings → Your data) ──────
 
@@ -1592,6 +1836,137 @@ class ShiftController:
                            settings=self._settings(), shifts=storage.get_job_shift_list(),
                            timer=self.timer_state(), backups=storage.list_backups())
 
+    # ── time off and time balance ────────────────────────────────
+
+    def _absences(self) -> list[dict]:
+        """Every time off by date, each with the workdays it takes."""
+        days = storage.get_balance_rule()["days"]
+        return [self._absence_row(a, days) for a in storage.get_absences()]
+
+    @staticmethod
+    def _absence_row(a: dict, days: list[int]) -> dict:
+        return {**a, "workdays": balance.workdays(date.fromisoformat(a["from"]),
+                                                  date.fromisoformat(a["to"]), days)}
+
+    @staticmethod
+    def _days_off():
+        """The dates of time off (as a dict's keys), past and future."""
+        return balance.days_off(storage.get_absences())
+
+    @staticmethod
+    def _no_absence() -> dict:
+        return R.error("not_found", "That time off no longer exists.")
+
+    @staticmethod
+    def _taken(other: dict) -> dict:
+        return R.invalid("from", f"{_describe_absence(other)} is already on those days.")
+
+    def _absence_saved(self, absence_id: str) -> dict:
+        rows = self._absences()
+        return R.saved(absence=next(a for a in rows if a["id"] == absence_id), absences=rows)
+
+    def list_absences(self) -> dict:
+        with self._lock:
+            return R.ok(absences=self._absences())
+
+    def save_absence(self, draft: dict) -> dict:
+        """Add time off, or change the one with the draft's id. Dates as
+        typed; an empty `to` is one day, and one without a year is in the
+        first day's year."""
+        draft = draft if isinstance(draft, dict) else {}
+        today = self._now().date()
+        first = parse_date_input(str(draft.get("from") or ""), today)
+        if first is None:
+            return R.invalid("from", "Enter the first day (e.g. 5.7.2027).")
+        d0 = date.fromisoformat(first)
+        if d0 < _years_from(today, -ABSENCE_YEARS_BACK):
+            return R.invalid("from", f"Time off can start at most {ABSENCE_YEARS_BACK} years "
+                                     "back. Check the year.")
+        latest = _years_from(today, ABSENCE_YEARS_AHEAD)
+        ahead = (f"Time off can be planned at most {ABSENCE_YEARS_AHEAD} years ahead. "
+                 "Check the year.")
+        if d0 > latest:
+            return R.invalid("from", ahead)
+        typed = str(draft.get("to") or "").strip()
+        last = parse_date_input(typed, d0) if typed else first
+        if last is None or last < first:
+            return R.invalid("to", "Enter a last day on or after the first (e.g. 16.7.2027).")
+        d1 = date.fromisoformat(last)
+        if d1 > latest:
+            return R.invalid("to", ahead)
+        if (d1 - d0).days >= storage.ABSENCE_DAYS_MAX:
+            return R.invalid("to", f"Time off can be at most {storage.ABSENCE_DAYS_MAX} days "
+                                   "at a time.")
+        kind = draft.get("kind")
+        if not isinstance(kind, str) or kind not in storage.ABSENCE_KINDS:
+            return R.invalid("kind", "Choose what kind of time off it is.")
+        try:
+            note = storage.clean_note(draft.get("note"))
+        except ValueError as exc:
+            return R.invalid("note", str(exc))
+        absence_id = draft.get("id")
+        with self._lock:
+            if absence_id is None:
+                absence_id = storage.new_entry_id()
+            elif not any(a["id"] == absence_id for a in storage.get_absences()):
+                return self._no_absence()
+            other = storage.absence_overlapping(first, last, besides=absence_id)
+            if other is not None:
+                return self._taken(other)
+            try:
+                storage.save_absence({"id": absence_id, "from": first, "to": last,
+                                      "kind": kind, "note": note})
+            except OSError as exc:
+                return R.error("save_failed", f"The time off could not be saved:\n\n{exc}\n\n"
+                                              f"{_LOCKED_HINT} and try again.")
+            return self._absence_saved(absence_id)
+
+    def delete_absence(self, absence_id: str) -> dict:
+        """No question: the toast's Undo hands `deleted` to restore_absence."""
+        with self._lock:
+            try:
+                deleted = storage.delete_absence(absence_id)
+            except OSError as exc:
+                return R.error("save_failed", f"The time off could not be deleted:\n\n{exc}\n\n"
+                                              f"{_LOCKED_HINT} and try again.")
+            if deleted is None:
+                return self._no_absence()
+            return R.ok(deleted=deleted, absences=self._absences())
+
+    def restore_absence(self, absence: dict) -> dict:
+        """Undo of delete_absence: the same row, id included, unless its days
+        have been taken since."""
+        bad = R.invalid("absence", "That is not a saved time off.")
+        if not storage.is_absence(absence):
+            return bad
+        # keys a newer version wrote come back too; workdays is worked out
+        row = {k: v for k, v in absence.items() if isinstance(k, str) and k != "workdays"}
+        try:
+            row["note"] = storage.clean_note(row.get("note"))
+            json.dumps(row)
+        except (TypeError, ValueError):
+            return bad
+        with self._lock:
+            other = (next((a for a in storage.get_absences() if a["id"] == row["id"]), None)
+                     or storage.absence_overlapping(row["from"], row["to"]))
+            if other is not None:
+                return self._taken(other)
+            try:
+                storage.save_absence(row)
+            except OSError as exc:
+                return R.error("save_failed", f"The time off could not be restored:\n\n{exc}")
+            return self._absence_saved(row["id"])
+
+    def get_balance(self) -> dict:
+        """The running balance of worked hours (balance.py), worked out even
+        while it's off in Settings (`enabled`). Read-only."""
+        today = self._now().date()
+        with self._lock:
+            entries = storage.load_all_entries()
+            absences = storage.get_absences()
+            rule = storage.get_balance_rule(today)
+        return R.ok(data=balance.summarize(entries, absences, rule, today))
+
     # ── stats ────────────────────────────────────────────────────
 
     def get_stats(self, start_iso: str, end_iso: str, granularity: str = "day") -> dict:
@@ -1628,7 +2003,8 @@ class ShiftController:
             rates = storage.get_pay_rates()
             target = storage.get_ui_prefs()["target_hours"]
             seen = storage.get_achievements_seen()
-        items = achievements.evaluate(entries, target, rates, self._now().date())
+            off = self._days_off()
+        items = achievements.evaluate(entries, target, rates, self._now().date(), off)
         return items, seen
 
     def get_achievements(self) -> dict:
@@ -1658,12 +2034,14 @@ class ShiftController:
         return R.ok()
 
     def get_pet_stats(self) -> dict:
-        """lifetime_minutes and days {iso: minutes} for the last 8 weeks; the
-        frontend derives the pet's energy, level and pose from them."""
+        """lifetime_minutes, and days {iso: minutes} and off [iso] (time off)
+        for the last 8 weeks; the frontend derives the pet's energy, level and
+        pose from them."""
         import achievements
         with self._lock:
             entries = storage.load_all_entries()
-        return R.ok(**achievements.pet_stats(entries, self._now().date()))
+            off = self._days_off()
+        return R.ok(**achievements.pet_stats(entries, self._now().date(), off))
 
     # Personal records (Hall of fame in the Achievements sheet).
     def get_records(self) -> dict:
@@ -1672,7 +2050,8 @@ class ShiftController:
         with self._lock:
             entries = storage.load_all_entries()
             target = storage.get_ui_prefs()["target_hours"]
-        return R.ok(**records.records(entries, target, self._now().date()))
+            off = self._days_off()
+        return R.ok(**records.records(entries, target, self._now().date(), off))
 
     # ── import / export / OCR ────────────────────────────────────
 
@@ -1696,9 +2075,9 @@ class ShiftController:
             # the names are printed only when the user turned that on
             names = storage.get_sheet_names() if storage.get_export_include_names() else {}
         try:
-            excel_export.export_month(entries=entries, year=int(year), month=int(month),
-                                      save_path=path, fmt=fmt, include_pay=include_pay,
-                                      pay_rate=rates, **names)
+            note = excel_export.export_month(
+                entries=entries, year=int(year), month=int(month), save_path=path,
+                fmt=fmt, include_pay=include_pay, pay_rate=rates, **names)
         except PermissionError:
             return R.error("file_locked",
                            f"Could not write:\n{path}\n\n"
@@ -1706,7 +2085,8 @@ class ShiftController:
         except Exception as exc:
             return R.error("internal", f"Could not export:\n\n{exc}")
         self._last_export = path
-        return R.saved(f"Timesheet saved to:\n{path}", path=path)
+        return R.saved(f"Timesheet saved to:\n{path}" + (f"\n\n{note}" if note else ""),
+                       path=path)
 
     # ── export a date range (CSV or Simple workbook) ──
 
@@ -1749,8 +2129,8 @@ class ShiftController:
             include_pay = storage.get_export_include_pay()
             rates = storage.get_pay_rates()
         try:
-            excel_export.export_range(entries, start, end, path, kind=kind,
-                                      include_pay=include_pay, pay_rate=rates)
+            note = excel_export.export_range(entries, start, end, path, kind=kind,
+                                             include_pay=include_pay, pay_rate=rates)
         except PermissionError:
             return R.error("file_locked",
                            f"Could not write:\n{path}\n\n"
@@ -1758,7 +2138,8 @@ class ShiftController:
         except Exception as exc:
             return R.error("internal", f"Could not export:\n\n{exc}")
         self._last_export = path
-        return R.saved(f"Hours saved to:\n{path}", path=path)
+        return R.saved(f"Hours saved to:\n{path}" + (f"\n\n{note}" if note else ""),
+                       path=path)
 
     def last_export(self) -> str | None:
         """The file the last successful export wrote (for "Show in folder";
@@ -1789,6 +2170,11 @@ class ShiftController:
                 except Exception as exc:
                     errors.append(f"{name}: {exc}")
                     continue
+                if rows := report.get("bad_breaks"):
+                    notes.append(f"{name}: could not use the break on "
+                                 f"{_plural(len(rows), 'row', 'rows')} {', '.join(rows)}. "
+                                 f"{_plural(len(rows), 'That shift was', 'Those shifts were')} "
+                                 "imported with no break.")
                 if imp or skp:
                     continue
                 if report.get("unreadable"):
@@ -1813,6 +2199,13 @@ class ShiftController:
     def _dlc_unavailable() -> dict:
         return R.error("dlc_unavailable", "The Image OCR DLC is not installed.")
 
+    def _own_shifts(self) -> list[str]:
+        try:
+            with self._lock:
+                return storage.get_job_shift_list()
+        except (OSError, ValueError):   # the add-on's own names still work
+            return []
+
     def ocr_extract(self, paths, module=None) -> dict:
         """Runs the OCR without holding the lock (it only reads images)."""
         paths = [p for p in (paths or []) if p]
@@ -1822,6 +2215,7 @@ class ShiftController:
         if mod is None:
             return self._dlc_unavailable()
         candidates, errors = [], []
+        own = self._own_shifts()
         for path in paths:
             try:
                 found = mod.extract_entries_from_image(path)
@@ -1830,12 +2224,13 @@ class ShiftController:
                 continue
             for c in found:
                 conf = c.get("_confidence")
+                raw_line = str(c.get("_raw_line") or "")
                 candidates.append({
                     "date": str(c.get("date") or ""),
-                    "job_shift": str(c.get("job_shift") or ""),
+                    "job_shift": _shift_in(raw_line, own) or str(c.get("job_shift") or ""),
                     "time_in": str(c.get("time_in") or ""),
                     "time_out": str(c.get("time_out") or ""),
-                    "raw_line": str(c.get("_raw_line") or ""),
+                    "raw_line": raw_line,
                     "confidence": conf if conf in ("ok", "uncertain") else "uncertain",
                 })
         if errors and not candidates:

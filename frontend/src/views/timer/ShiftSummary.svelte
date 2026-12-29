@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { elapsedSeconds, timer } from '../../lib/stores/timer';
+  import { settings } from '../../lib/stores/settings';
+  import { elapsedSeconds, liveSupplement, timer } from '../../lib/stores/timer';
+  import { supplementSince } from '../../lib/supplements';
   import { formatDuration, formatMoney, fromIsoDateTime, hhmm, strftime } from '../../lib/time';
 
   /** Started / elapsed / earned strip for stop and close confirms. Ticks live
@@ -14,7 +16,13 @@
   const start = $derived(fromIsoDateTime(startIso));
   const live = $derived($timer.running && $timer.start_iso === startIso);
   const minutes = $derived(live ? Math.floor($elapsedSeconds / 60) : elapsedMinutes);
-  const earned = $derived((minutes / 60) * ($timer.pay_rate || 0));
+  const rate = $derived($timer.pay_rate || 0);
+  const extra = $derived.by(() => {
+    if (live) return $liveSupplement;
+    const from = start?.getTime();
+    return from === undefined ? 0 : supplementSince($settings.supplements, rate, from, from + minutes * 60_000, minutes * 60);
+  });
+  const earned = $derived((minutes / 60) * rate + extra);
   const sameDay = $derived(start ? start.toDateString() === new Date().toDateString() : true);
 </script>
 
@@ -32,7 +40,7 @@
   <div class="cell">
     <span class="k">Earned</span>
     <span class="v num">{formatMoney(earned)}</span>
-    <span class="s">@ {formatMoney($timer.pay_rate || 0)}/h</span>
+    <span class="s wrap">@ {formatMoney(rate)}/h{extra >= 0.005 ? ` +\u00a0${formatMoney(extra)}` : ''}</span>
   </div>
 </div>
 
@@ -79,5 +87,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* A supplement goes on a second line rather than being cut off. */
+  .wrap {
+    white-space: normal;
   }
 </style>

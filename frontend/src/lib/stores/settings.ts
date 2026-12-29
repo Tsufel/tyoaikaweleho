@@ -2,6 +2,7 @@ import { get, writable } from 'svelte/store';
 import { api } from '../api/bridge';
 import { onEvent } from '../api/events';
 import type { DlcStatus, Settings, UiPrefs } from '../api/types';
+import { balanceDefault } from '../balance';
 import { BREAK_RULE_DEFAULT } from '../breaks';
 import { PAY_RATES_START } from '../pay';
 import { REMINDERS_DEFAULT } from '../reminders';
@@ -38,6 +39,8 @@ export const DEFAULT_SETTINGS: Settings = {
   break_rule: { ...BREAK_RULE_DEFAULT },
   reminders: { ...REMINDERS_DEFAULT },
   autostart: { available: false, on: false },
+  balance: balanceDefault(),
+  supplements: [],
   ui_prefs: { ...DEFAULT_UI_PREFS },
 };
 

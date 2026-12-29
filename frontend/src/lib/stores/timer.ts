@@ -3,7 +3,9 @@ import { api } from '../api/bridge';
 import { onEvent } from '../api/events';
 import type { TimerState } from '../api/types';
 import { openPause, pausedMs } from '../pauses';
+import { supplementSince } from '../supplements';
 import { pageVisible } from './app';
+import { settings } from './settings';
 
 export { openPause, pausedMs };
 
@@ -17,6 +19,7 @@ export const IDLE_TIMER: TimerState = {
   pay_rate: 20,
   recovery_pending: false,
   pauses: [],
+  day_off: null,
 };
 
 const state = writable<TimerState>(IDLE_TIMER);
@@ -77,9 +80,19 @@ export const elapsedSeconds: Readable<number> = readable(0, (set) => {
   };
 });
 
+const supplements = derived(settings, ($s) => $s.supplements);
+
+/** What the supplements add to the running shift so far (€). The pauses are
+ *  shared out evenly over it, like the break of a saved shift. */
+export const liveSupplement: Readable<number> = derived([state, elapsedSeconds, supplements], ([$t, $s, $rules]) =>
+  $t.running && $t.start_epoch_ms != null
+    ? supplementSince($rules, $t.pay_rate, $t.start_epoch_ms, openPause($t) ?? Date.now(), $s)
+    : 0,
+);
+
 /** Live earnings of the running shift (€), for the worked time. */
-export const liveEarnings: Readable<number> = derived([state, elapsedSeconds], ([$t, $s]) =>
-  $t.running ? ($s / 3600) * $t.pay_rate : 0,
+export const liveEarnings: Readable<number> = derived([state, elapsedSeconds, liveSupplement], ([$t, $s, $extra]) =>
+  $t.running ? ($s / 3600) * $t.pay_rate + $extra : 0,
 );
 
 onEvent('timer:changed', (t) => setTimer(t));

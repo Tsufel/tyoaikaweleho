@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import type { AbsenceKind } from '../src/lib/api/types';
 import {
   DIAL_MAX_MIN,
   IDLE_TEXT,
@@ -146,6 +147,17 @@ describe('texts (v1.3 TimerPanel)', () => {
     expect(at(2026, 12, 6, 10)).toBe('Itsenäisyyspäivä today. Working anyway? Press START (F5) to begin tracking');
     expect(at(2026, 5, 1, 9)).toContain('Vappu today');
     for (const h of [0, 6, 12, 23]) expect(at(2026, 11, 4, h)).toContain('(F5)');
+  });
+
+  it("idle greeting knows today's time off, after a public holiday", () => {
+    const at = (d: Date, kind: AbsenceKind) => idleGreeting(d, kind);
+    const wed = new Date(2026, 10, 4, 7);
+    expect(at(wed, 'holiday')).toBe('Holiday today. Working anyway? Press START (F5) to begin tracking');
+    expect(at(wed, 'sick')).toBe('Sick leave today. Get well soon. Press START (F5) to begin tracking');
+    expect(at(wed, 'flex')).toContain('Flex day today.');
+    expect(at(wed, 'other')).toContain('Day off today.');
+    expect(at(new Date(2026, 10, 7, 10), 'holiday')).toContain('Holiday today.'); // a Saturday
+    expect(at(new Date(2026, 11, 6, 10), 'holiday')).toContain('Itsenäisyyspäivä today.');
   });
 
   it('started today / yesterday / earlier', () => {

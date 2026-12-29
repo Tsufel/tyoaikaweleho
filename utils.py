@@ -10,6 +10,8 @@ import sys
 from bisect import bisect_right
 from datetime import date, datetime, timedelta
 
+from holidays import is_holiday
+
 
 # A shift longer than this asks for confirmation before it's saved
 LONG_SHIFT_MINUTES = 14 * 60
@@ -52,6 +54,22 @@ def parse_date_input(s: str, today: date | None = None) -> str | None:
     return d.isoformat()
 
 
+def is_number(v) -> bool:
+    """A finite int or float. An int too big for a float (only a hand-edited
+    file has one) makes math.isfinite raise, so it's not one either."""
+    # bool is an int subclass; nan/inf got in through older Settings versions
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
+
+
+# Anything above this is a typo, not an hourly rate
+PAY_RATE_MAX = 10_000
+
+
 def parse_pay_rate(s: str) -> float | None:
     """Parse an hourly rate like '20', '20,50' or '20.50 €'. Returns None
     unless it's a finite number above zero (and not absurdly large)."""
@@ -60,9 +78,7 @@ def parse_pay_rate(s: str) -> float | None:
         rate = float(s)
     except ValueError:
         return None
-    if not math.isfinite(rate) or not 0 < rate <= 10_000:
-        return None
-    return rate
+    return rate if is_rate(rate) else None
 
 
 # The date of the first row when the user hasn't said when the rate began
@@ -70,20 +86,36 @@ PAY_RATES_START = "2000-01-01"
 
 
 def is_rate(v) -> bool:
-    """A usable hourly rate: a finite number above zero."""
-    # bool is an int subclass; nan/inf got in through older Settings versions
-    return (not isinstance(v, bool) and isinstance(v, (int, float))
-            and math.isfinite(v) and v > 0)
+    """A usable hourly rate: a finite number above zero (and not absurdly
+    large)."""
+    return is_number(v) and 0 < v <= PAY_RATE_MAX
+
+
+_DAY = 24 * 60
+# In a supplement's `days`, beside the weekdays (Monday = 0)
+PUBLIC_HOLIDAYS = 7
+
+
+def _clock(t: str) -> int:
+    h, m = map(int, t.split(":"))
+    return h * 60 + m
 
 
 class PayRates:
     """The hourly rate by date. *rows* are {"from": ISO date, "rate": float},
     sorted by date; each holds until the next one. Dates before the first
-    row use the first row's rate."""
+    row use the first row's rate. *supplements* are the rules of Settings →
+    Supplements (storage.get_supplements), for what `extra` adds."""
 
-    def __init__(self, rows: list[dict]):
+    def __init__(self, rows: list[dict], supplements=()):
         self.rows = [dict(r) for r in rows]
         self._from = [r["from"] for r in self.rows]
+        self.supplements = list(supplements)
+        self._windows = []   # (start, end, rule): minutes from its day's midnight
+        for s in self.supplements:
+            start = _clock(s["from"])
+            # the same time at both ends is 24 hours
+            self._windows.append((start, start + ((_clock(s["to"]) - start) % _DAY or _DAY), s))
 
     def on(self, day) -> float:
         """The rate on *day* (a date or an ISO date string)."""
@@ -101,7 +133,48 @@ class PayRates:
         """These rates with *rate* from *day* until the next row after it."""
         rows = [r for r in self.rows if r["from"] != day]
         rows.append({"from": day, "rate": float(rate)})
-        return PayRates(sorted(rows, key=lambda r: r["from"]))
+        return PayRates(sorted(rows, key=lambda r: r["from"]), self.supplements)
+
+    def extra(self, entry) -> float:
+        """The euros the supplements add to *entry*; 0 for an open or
+        unreadable one. Rules add up, and each goes by the date its window
+        starts on, so a night shift gets the next day's rules after midnight.
+        When an unpaid break was isn't known, so it's shared out evenly.
+        The frontend's twin is lib/supplements.ts; both are checked against
+        tests/fixtures/supplements.json."""
+        if not self._windows:
+            return 0.0
+        try:
+            span = entry_span(entry.date, entry.time_in, entry.time_out)
+            if span is None or span[0] == span[1]:
+                return 0.0
+            day = span[0].date()
+            start = _clock(entry.time_in)
+            gross = gross_minutes(entry)
+            days: dict[int, tuple] = {}
+            total = 0.0
+            for lo, hi, rule in self._windows:
+                minutes = 0
+                for ahead in (-1, 0, 1):   # the day before's can run into this one
+                    shared = (min(hi + ahead * _DAY, start + gross)
+                              - max(lo + ahead * _DAY, start))
+                    if shared <= 0:
+                        continue
+                    if ahead not in days:
+                        d = day + timedelta(days=ahead)
+                        days[ahead] = d.isoformat(), d.weekday(), is_holiday(d)
+                    iso, weekday, holiday = days[ahead]
+                    if (rule["since"] <= iso and (rule["until"] is None or iso <= rule["until"])
+                            and (weekday in rule["days"]
+                                 or holiday and PUBLIC_HOLIDAYS in rule["days"])):
+                        minutes += shared
+                if minutes:
+                    per_hour = (rule["amount"] if rule["unit"] == "eur"
+                                else self.on(day) * rule["amount"] / 100)
+                    total += minutes * net_minutes(entry) / gross / 60 * per_hour
+            return total
+        except OverflowError:   # the last days of the year 9999
+            return 0.0
 
 
 def as_rates(rates) -> PayRates:
@@ -114,17 +187,21 @@ def as_rates(rates) -> PayRates:
 class Pay:
     """Earnings added up shift by shift, each at its own date's rate.
     Minutes are kept per rate and multiplied once, so a period with one
-    rate comes to exactly minutes / 60 * rate."""
+    rate comes to exactly minutes / 60 * rate. *extra* is the shift's
+    supplements (PayRates.extra)."""
 
     def __init__(self):
         self._minutes: dict[float, int] = {}
+        self._extra = 0.0
 
-    def add(self, minutes: int, rate: float):
+    def add(self, minutes: int, rate: float, extra: float = 0.0):
         self._minutes[rate] = self._minutes.get(rate, 0) + minutes
+        self._extra += extra
 
     @property
     def total(self) -> float:
-        return sum(m / 60 * r for r, m in sorted(self._minutes.items()))
+        base = sum(m / 60 * r for r, m in sorted(self._minutes.items()))
+        return base + self._extra if self._extra else base
 
 
 def parse_time_input(t: str) -> str | None:

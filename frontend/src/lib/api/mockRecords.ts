@@ -4,6 +4,7 @@
 import type { EntryRow, RecordsData, WorkEntry } from './types';
 import { entryMinutes, fromIsoDate, toIsoDate, weekKey } from '../time';
 import { isWorkday, prevWorkday } from '../holidays';
+import { freeDays } from './mockAchievements';
 
 const DAY = 24 * 60;
 const clock = (t: string) => {
@@ -27,6 +28,7 @@ export function computeRecords(
   targetHours: number,
   today: Date,
   toRow: (e: WorkEntry) => EntryRow,
+  off: Iterable<string> = [],
 ): RecordsData {
   const targetMin = Math.max(1, Number.isFinite(targetHours) && targetHours > 0 ? targetHours : 8) * 60;
   const todayIso = toIsoDate(today);
@@ -62,14 +64,15 @@ export function computeRecords(
   }
 
   // Workday streaks (achievements' streak_5 rules).
+  const free = freeDays(off, dayMin);
   let run = 0;
   let bestRun = 0;
   let last: string | null = null;
   for (const iso of [...dayMin.keys()].sort()) {
     const d = fromIsoDate(iso)!;
-    if (!isWorkday(d)) continue;
+    if (!isWorkday(d, free)) continue;
     if (dayMin.get(iso)! >= targetMin) {
-      run = last === toIsoDate(prevWorkday(d)) ? run + 1 : 1;
+      run = last === toIsoDate(prevWorkday(d, free)) ? run + 1 : 1;
       last = iso;
       bestRun = Math.max(bestRun, run);
     } else {
@@ -80,11 +83,11 @@ export function computeRecords(
   const at = (d: Date) => (dayMin.get(toIsoDate(d)) ?? 0) >= targetMin;
   let current = 0;
   let d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  if (!isWorkday(d) || !at(d)) d = prevWorkday(d);
+  if (!isWorkday(d, free) || !at(d)) d = prevWorkday(d, free);
   const first = shifts[0]?.d ?? null;
   while (first && d >= first && at(d)) {
     current++;
-    d = prevWorkday(d);
+    d = prevWorkday(d, free);
   }
 
   const bd = best(dayMin);

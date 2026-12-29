@@ -28,6 +28,15 @@ const CALLS: Partial<Record<ApiMethod, unknown[]>> = {
   save_settings: [{}],
   save_ui_prefs: [{ lulz: true }],
   add_job_shift: ['Night'],
+  get_job_shifts: [],
+  rename_job_shift: ['Sales', 'Selling', undefined],
+  set_job_shift_hidden: ['Support', true],
+  reorder_job_shifts: [['Sales']],
+  list_absences: [],
+  save_absence: [{ from: '2027-07-05', to: '2027-07-16', kind: 'holiday', note: '' }],
+  delete_absence: ['missing'],
+  restore_absence: [{ id: 'a1', from: '2027-08-02', to: '2027-08-02', kind: 'sick', note: '' }],
+  get_balance: [],
   get_stats: ['2026-09-01', '2026-09-30', 'day'],
   get_stats_span: [],
   get_achievements: [],
@@ -185,6 +194,196 @@ describe('mock API', () => {
     } finally {
       off();
     }
+  });
+
+  describe('job shifts', () => {
+    const names = (r: any) => r.all.map((s: { name: string; hidden: boolean }) => (s.hidden ? `(${s.name})` : s.name));
+    /** Six names, two of the entries on Sales and one on Support. */
+    async function seeded() {
+      setFlags('?mock&empty');
+      const api: Api = createMockApi();
+      for (const [date, job_shift] of [['2026-09-01', 'Sales'], ['2026-09-02', 'Sales'], ['2026-09-03', 'Support']]) {
+        expect((await settle(api.save_entry({ date, job_shift, time_in: '08:00', time_out: '16:00' }))).ok).toBe(true);
+      }
+      return api;
+    }
+
+    it('counts the uses and keeps a hidden name out of the list', async () => {
+      const api = await seeded();
+      const before = await settle(api.get_job_shifts());
+      expect(before.ok && before.all[0]).toEqual({ name: 'Sales', hidden: false, uses: 2 });
+      const hid = await settle(api.set_job_shift_hidden('Support', true));
+      expect(names(hid)).toEqual(['Sales', 'Warehouse', 'Sales/Support', 'Training', 'Onboarding', '(Support)']);
+      const s = await settle(api.get_settings());
+      expect(s.ok && s.shifts).not.toContain('Support');
+      // never used: gone, not hidden
+      expect(names(await settle(api.set_job_shift_hidden('Training', true)))).not.toContain('(Training)');
+      expect(names(await settle(api.set_job_shift_hidden('Support', false))).at(-1)).toBe('Support');
+    });
+
+    it('hiding the default moves it on, and the last name stays', async () => {
+      const api = await seeded();
+      const r = await settle(api.get_settings());
+      if (!r.ok) throw new Error('no settings');
+      const def = r.settings.default_job_shift;
+      const left = r.shifts.filter((s) => s !== def);
+      await settle(api.set_job_shift_hidden(def, true));
+      const after = await settle(api.get_settings());
+      expect(after.ok && after.settings.default_job_shift).toBe(left[0]);
+      for (const n of left.slice(1)) await settle(api.set_job_shift_hidden(n, true));
+      expect((await settle(api.set_job_shift_hidden(left[0], true))).status).toBe('invalid');
+    });
+
+    it('asks before renaming in past entries', async () => {
+      const api = await seeded();
+      const ask = await settle(api.rename_job_shift('Sales', 'Selling'));
+      if (ask.status !== 'needs_confirm') throw new Error('no question');
+      expect(ask.confirm.message).toContain('2 past entries');
+      const { token } = ask.confirm;
+      const all = await settle(api.rename_job_shift('Sales', 'Selling', [{ kind: 'rename_shift', choice: 'everywhere', token }]));
+      expect(all.ok && all.all[0]).toEqual({ name: 'Selling', hidden: false, uses: 2 });
+      expect(names(all)).not.toContain('(Sales)');
+    });
+
+    it('a rename in the list only hides the old name', async () => {
+      const api = await seeded();
+      const ask = await settle(api.rename_job_shift('Sales', 'Selling'));
+      const token = ask.status === 'needs_confirm' ? ask.confirm.token : undefined;
+      const r = await settle(api.rename_job_shift('Sales', 'Selling', [{ kind: 'rename_shift', choice: 'list', token }]));
+      expect(names(r)).toEqual(['Selling', 'Support', 'Warehouse', 'Sales/Support', 'Training', 'Onboarding', '(Sales)']);
+    });
+
+    it('renaming to a name in the list merges the two and says so', async () => {
+      const api = await seeded();
+      const ask = await settle(api.rename_job_shift('Support', 'sales'));
+      if (ask.status !== 'needs_confirm') throw new Error('no question');
+      expect(ask.confirm.message).toContain("'Sales' is already in the list, so the two become one.");
+      const { token } = ask.confirm;
+      const r = await settle(api.rename_job_shift('Support', 'sales', [{ kind: 'rename_shift', choice: 'everywhere', token }]));
+      expect(r.ok && r.all.find((s) => s.name === 'Sales')?.uses).toBe(3);
+      expect(names(r)).not.toContain('Support');
+    });
+
+    it('a new spelling asks too, and never leaves a second name behind', async () => {
+      const api = await seeded();
+      const ask = await settle(api.rename_job_shift('Sales', 'SALES'));
+      const token = ask.status === 'needs_confirm' ? ask.confirm.token : undefined;
+      const r = await settle(api.rename_job_shift('Sales', 'SALES', [{ kind: 'rename_shift', choice: 'list', token }]));
+      expect(names(r)).toEqual(['SALES', 'Support', 'Warehouse', 'Sales/Support', 'Training', 'Onboarding']);
+      expect(r.ok && r.all[0].uses).toBe(2);
+    });
+
+    it('answers to an old question are stale', async () => {
+      const api = await seeded();
+      const r = await settle(api.rename_job_shift('Sales', 'Selling', [{ kind: 'rename_shift', choice: 'everywhere', token: 'old' }]));
+      expect(r.status === 'error' && r.error.code).toBe('stale');
+    });
+
+    it('a failed write tells the page to read again, but a failed add does not', async () => {
+      const api = await seeded();
+      const before = names(await settle(api.get_job_shifts()));
+      const seen: string[] = [];
+      const offs = (['data:changed', 'timer:changed'] as const).map((n) => onEvent(n, () => seen.push(n)));
+      window.__welehoMock!.failSave = true;
+      expect(await settle(api.add_job_shift('Night'))).toMatchObject({ status: 'error', error: { code: 'save_failed' } });
+      expect(seen).toEqual([]);
+      for (const change of [
+        () => api.rename_job_shift('Training', 'Course'),
+        () => api.set_job_shift_hidden('Sales', true),
+        () => api.reorder_job_shifts([...before].reverse()),
+      ]) {
+        expect(await settle(change())).toMatchObject({ status: 'error', error: { code: 'save_failed' } });
+        expect(seen.splice(0)).toEqual(['data:changed', 'timer:changed']);
+      }
+      offs.forEach((off) => off());
+      expect(names(await settle(api.get_job_shifts()))).toEqual(before);
+    });
+
+    it('takes a new order only of the names in the list', async () => {
+      const api = await seeded();
+      const r = await settle(api.get_job_shifts());
+      if (!r.ok) throw new Error('no list');
+      const order = [...r.shifts].reverse();
+      const ok = await settle(api.reorder_job_shifts(order));
+      expect(ok.ok && ok.shifts).toEqual(order);
+      expect((await settle(api.reorder_job_shifts(order.slice(1)))).status).toBe('invalid');
+    });
+  });
+
+  it('keeps time off sorted, one row a day, and counts its workdays', async () => {
+    setFlags('?mock&empty');
+    const api: Api = createMockApi();
+    const add = (from: string, to: string) => settle(api.save_absence({ from, to, kind: 'holiday', note: '' }));
+    expect((await add('2027-07-05', '2027-07-16')).ok).toBe(true);
+    const day = await add('2027-05-06', ''); // Ascension Day
+    if (day.status !== 'saved') throw new Error('not saved');
+    expect(day.absence).toMatchObject({ to: '2027-05-06', workdays: 0 });
+    expect(day.absences.map((a) => [a.from, a.workdays])).toEqual([['2027-05-06', 0], ['2027-07-05', 10]]);
+    expect(await add('2027-07-16', '2027-07-20')).toMatchObject({ status: 'invalid', field: 'from' });
+    const gone = await settle(api.delete_absence(day.absence.id));
+    if (!gone.ok) throw new Error('not deleted');
+    expect(gone.absences).toHaveLength(1);
+    expect((await settle(api.restore_absence(gone.deleted))).ok).toBe(true);
+    const july = await settle(api.list_month(2027, 7));
+    expect(july.ok && july.data.absences?.map((a) => a.from)).toEqual(['2027-07-05']);
+  });
+
+  it('names what is wrong with time off', async () => {
+    vi.setSystemTime(new Date(2026, 11, 29, 12));
+    setFlags('?mock&empty');
+    const api: Api = createMockApi();
+    const add = (from: string, to = '', more: object = {}) =>
+      settle(api.save_absence({ from, to, kind: 'holiday', note: '', ...more }));
+    const first = await add('2027-07-05', '2027-07-16');
+    if (first.status !== 'saved') throw new Error('not saved');
+    expect(await add('2027-07-16', '2027-07-20')).toMatchObject({ message: 'Holiday 5.–16.7.2027 is already on those days.' });
+    expect(await add('soon')).toMatchObject({ status: 'invalid', field: 'from' });
+    expect(await add('2030-01-01')).toMatchObject({ status: 'invalid', field: 'from' });
+    expect(await add('2027-08-05', '2027-08-04')).toMatchObject({ status: 'invalid', field: 'to' });
+    expect(await add('2027-08-05', '', { kind: 'party' })).toMatchObject({ status: 'invalid', field: 'kind' });
+
+    // an edit may keep, move or lengthen its own days
+    const longer = await add('2027-07-05', '2027-07-20', { id: first.absence.id, kind: 'flex', note: 'Lapland' });
+    expect(longer).toMatchObject({ status: 'saved', absence: { id: first.absence.id, kind: 'flex', workdays: 12, note: 'Lapland' } });
+    expect(longer.ok && longer.absences).toHaveLength(1);
+  });
+
+  it("knows today's time off, running or not", async () => {
+    setFlags('?mock&dayoff=sick');
+    const api: Api = createMockApi();
+    const state = async () => {
+      const r = await settle(api.get_timer());
+      return r.ok ? r.timer.day_off : 'failed';
+    };
+    expect(await state()).toBe('sick');
+    const rows = await settle(api.list_absences());
+    if (!rows.ok) throw new Error('no list');
+    await settle(api.delete_absence(rows.absences[0].id));
+    expect(await state()).toBeNull();
+  });
+
+  it('works the balance out of the rule, the shifts and time off', async () => {
+    vi.setSystemTime(new Date(2026, 8, 23, 12)); // a Wednesday
+    setFlags('?mock&empty');
+    const api: Api = createMockApi();
+    const got = await settle(api.get_settings());
+    if (!got.ok) throw new Error('no settings');
+    expect(got.settings.balance).toMatchObject({ enabled: false, day_minutes: 450 });
+    const save = (part: object) =>
+      settle(api.save_settings({ ...got.settings, pay_rate: '', balance: { ...got.settings.balance, enabled: true, from: '2026-09-21', ...part } }));
+    for (const bad of [{ from: '' }, { day_minutes: 0 }, { days: [] }, { opening_minutes: 60_001 }]) {
+      expect(await save(bad)).toMatchObject({ status: 'invalid', field: 'balance' });
+    }
+    expect((await save({ opening_minutes: 60 })).ok).toBe(true);
+    const minutes = async () => {
+      const r = await settle(api.get_balance());
+      return r.ok ? r.data.balance_minutes : NaN;
+    };
+    expect(await minutes()).toBe(60 - 900);
+    await settle(api.save_absence({ from: '2026-09-21', to: '2026-09-21', kind: 'holiday', note: '' }));
+    expect(await minutes()).toBe(60 - 450);
+    await settle(api.save_absence({ from: '2026-09-22', to: '2026-09-22', kind: 'flex', note: '' }));
+    expect(await minutes()).toBe(60 - 450);
   });
 
   it('&certfail turns update checks into a plain network error', async () => {

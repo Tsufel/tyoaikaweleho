@@ -311,7 +311,35 @@ class Api:
 
     @_guarded
     def add_job_shift(self, name):
-        return self._c.add_job_shift(name)
+        result = self._c.add_job_shift(name)
+        if result.get("added"):
+            self._emit("data:changed", {"reason": "shifts"})
+        return result
+
+    @_guarded
+    def get_job_shifts(self):
+        return self._c.get_job_shifts()
+
+    @_guarded
+    def rename_job_shift(self, name, new_name, confirm=None):
+        return self._shifts_changed(self._c.rename_job_shift(name, new_name, confirm))
+
+    @_guarded
+    def set_job_shift_hidden(self, name, hidden):
+        return self._shifts_changed(self._c.set_job_shift_hidden(name, hidden))
+
+    @_guarded
+    def reorder_job_shifts(self, names):
+        return self._shifts_changed(self._c.reorder_job_shifts(names))
+
+    def _shifts_changed(self, result: dict) -> dict:
+        """The running shift's name and the default may have changed too. A
+        failed write can come after data.json was saved: the page rereads."""
+        if (result.get("status") == "saved"
+                or (result.get("error") or {}).get("code") == "save_failed"):
+            self._emit("data:changed", {"reason": "shifts"})
+            self._emit("timer:changed", self._c.timer_state())
+        return result
 
     # ── your data: folder, backups, restore (Settings → Your data) ──
 
@@ -410,6 +438,35 @@ class Api:
             if "timer" in result:
                 self._emit("timer:changed", result["timer"])
         return result
+
+    # ── time off and time balance ────────────────────────────────
+
+    @_guarded
+    def list_absences(self):
+        return self._c.list_absences()
+
+    @_guarded
+    def save_absence(self, draft):
+        return self._absences_changed(self._c.save_absence(draft))
+
+    @_guarded
+    def delete_absence(self, absence_id):
+        return self._absences_changed(self._c.delete_absence(absence_id))
+
+    @_guarded
+    def restore_absence(self, absence):
+        return self._absences_changed(self._c.restore_absence(absence))
+
+    def _absences_changed(self, result: dict) -> dict:
+        """Today's time off is part of the timer state."""
+        if result.get("ok"):
+            self._emit("data:changed", {"reason": "absence"})
+            self._emit("timer:changed", self._c.timer_state())
+        return result
+
+    @_guarded
+    def get_balance(self):
+        return self._c.get_balance()
 
     @_guarded
     def get_stats(self, start_iso, end_iso, granularity="day"):

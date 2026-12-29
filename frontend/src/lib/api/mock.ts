@@ -10,7 +10,10 @@
 // one-time pet offer shown while it is off.
 // &round turns Settings → Round shift times on (nearest 30 min).
 // &breaks turns Settings → Automatic break on (30 min from 6 h).
+// &timeoff adds some time off, past and future; &dayoff=holiday|sick|flex|other
+// makes today a day off; &balance turns Settings → Time balance on.
 // &raise makes the pay rate go up on the first of this month.
+// &supplements adds an evening and a Sunday rule to Settings → Supplements.
 // &paused starts with a paused shift (&running's, or a 3.5 h one); together with
 // &recovery it's the unfinished shift that was paused.
 // &certfail makes update checks and installs fail as on a PC missing GitHub's root.
@@ -18,6 +21,8 @@
 
 import { emitEvent } from './events';
 import type {
+  Absence,
+  AbsenceRow,
   Api,
   Appearance,
   BackupInfo,
@@ -32,6 +37,7 @@ import type {
   EventMap,
   EventName,
   Granularity,
+  JobShift,
   MonthData,
   OcrRow,
   Pause,
@@ -41,6 +47,7 @@ import type {
   Settings,
   SettingsDraft,
   StatsBucket,
+  Supplement,
   TimerState,
   PetSkinId,
   UiPrefs,
@@ -59,6 +66,7 @@ import {
   monthLabel,
   MONTHS_SHORT,
   parseDateInput,
+  PAY_RATE_MAX,
   parsePayRate,
   parseTimeInput,
   resolveStartTime,
@@ -69,6 +77,9 @@ import {
   weekKey,
 } from '../time';
 import { holidaysInMonth } from '../holidays';
+import { balanceDefault, balanceProblem, summarizeBalance } from '../balance';
+import { ABSENCE_DAYS_MAX, ABSENCE_KINDS, addDays, datesError, dayOff, daysOff, overlapping, takenText, workdaysOf } from '../absences';
+import { JOB_SHIFT_MAX, sameShift } from '../jobShifts';
 import { ACHIEVEMENT_IDS, evaluateAchievements, petStats, withSeen } from './mockAchievements';
 import { computeRecords } from './mockRecords';
 import { ZOOM_LEVELS } from '../zoom';
@@ -77,6 +88,7 @@ import { breakByRule, breakRuleError, roundPause, timerBreak } from '../breaks';
 import { REMINDERS_DEFAULT, remindersError } from '../reminders';
 import { openPause, pausedMs } from '../pauses';
 import { earningsOf, PAY_RATES_MAX, PAY_RATES_START, rateOn, withRateFrom } from '../pay';
+import { BAD_NAME, cleanName, cleanSupplement, supplementOf, supplementsError } from '../supplements';
 
 /** storage.PET_SKINS */
 const PET_SKIN_IDS: readonly PetSkinId[] = ['classic', 'cosmic', 'neon', 'gilded', 'legend'];
@@ -205,7 +217,7 @@ function overlapsOf(e: WorkEntry, others: WorkEntry[]): WorkEntry[] {
 /** utils.net_minutes: the clock time without the break. */
 const netMinutes = (e: WorkEntry) => Math.max(0, entryMinutes(e.time_in, e.time_out) - (e.break_minutes ?? 0));
 
-/** results.entry_row, without the rate */
+/** results.entry_row, without the rate and the supplement */
 function toRow(e: WorkEntry): EntryRow {
   const d = fromIsoDate(e.date) ?? new Date();
   const has = !!e.time_out;
@@ -218,6 +230,7 @@ function toRow(e: WorkEntry): EntryRow {
     break_minutes: e.break_minutes ?? 0,
     break_auto: !!e.break_auto,
     rate: null,
+    supplement: 0,
     overnight,
     display_date: strftime(d, '%a %d %b %Y'),
     time_out_display: overnight ? `${e.time_out} +1` : e.time_out,
@@ -255,19 +268,49 @@ function validRates(rows: unknown): rows is PayRateRow[] {
         !!fromIsoDate(r.from) &&
         Number.isFinite(r.rate) &&
         r.rate > 0 &&
+        r.rate <= PAY_RATE_MAX &&
         (i === 0 || rows[i - 1].from < r.from),
     )
   );
 }
 
-/** storage.clean_note: one line, trimmed; null when too long. */
-function cleanNote(v: string): string | null {
-  const note = v.split(/\s+/).filter(Boolean).join(' ');
-  return note.length > 200 ? null : note;
+/** storage.clean_note on a note already made one line (cleanName); null = fine. */
+function noteProblem(note: string): string | null {
+  if (BAD_NAME.test(note)) return "Notes can't contain control characters.";
+  return [...note].length > 200 ? 'Notes can be at most 200 characters.' : null;
+}
+
+/** storage.clean_job_shift, and a name is needed; null = fine. */
+function jobShiftProblem(name: string): string | null {
+  if (BAD_NAME.test(name)) return "Shift names can't contain line breaks, tabs or other control characters.";
+  const length = [...cleanName(name)].length;
+  if (length > JOB_SHIFT_MAX) return `Shift names can be at most ${JOB_SHIFT_MAX} characters.`;
+  return length ? null : 'Enter a shift name.';
+}
+
+/** storage.is_absence, and a note that can be saved */
+function isAbsence(a: any): a is Absence {
+  return (
+    !!a &&
+    typeof a === 'object' &&
+    typeof a.id === 'string' &&
+    !!a.id &&
+    ABSENCE_KINDS.some((k) => k.kind === a.kind) &&
+    [a.from, a.to].every((d) => typeof d === 'string' && d.length === 10 && !!fromIsoDate(d)) &&
+    a.from <= a.to &&
+    a.to <= toIsoDate(addDays(fromIsoDate(a.from)!, ABSENCE_DAYS_MAX - 1)) &&
+    (a.note == null || (typeof a.note === 'string' && !noteProblem(cleanName(a.note))))
+  );
 }
 
 const sortEntries = (a: WorkEntry, b: WorkEntry) =>
   a.date === b.date ? a.time_in.localeCompare(b.time_in) : a.date.localeCompare(b.date);
+
+/** ?supplements */
+const MOCK_SUPPLEMENTS: Supplement[] = [
+  { name: 'Evening', days: [0, 1, 2, 3, 4], from: '18:00', to: '22:00', unit: 'eur', amount: 1.5, since: '2026-01-01', until: null },
+  { name: 'Sunday', days: [6, 7], from: '00:00', to: '00:00', unit: 'percent', amount: 100, since: '2026-01-01', until: null },
+];
 
 function seedEntries(today: Date): WorkEntry[] {
   const rand = rng(20260929);
@@ -300,6 +343,26 @@ function seedEntries(today: Date): WorkEntry[] {
   return out;
 }
 
+/** ?timeoff: a sick day last month, a winter week and next summer's holiday;
+ *  ?dayoff: today. */
+function seedAbsences(today: Date, q: URLSearchParams): Absence[] {
+  const y = today.getFullYear();
+  const day = (n: number) => toIsoDate(new Date(y, today.getMonth(), today.getDate() + n));
+  const out: Absence[] = [];
+  if (q.has('timeoff')) {
+    out.push(
+      { id: 'off1', from: day(-34), to: day(-33), kind: 'sick', note: '' },
+      { id: 'off2', from: day(20), to: day(24), kind: 'holiday', note: 'Lapland' },
+      { id: 'off3', from: `${y + 1}-07-05`, to: `${y + 1}-07-30`, kind: 'holiday', note: '' },
+    );
+  }
+  if (q.has('dayoff')) {
+    const kind = ABSENCE_KINDS.find((k) => k.kind === q.get('dayoff'))?.kind ?? 'holiday';
+    out.push({ id: 'off0', from: day(0), to: day(0), kind, note: '' });
+  }
+  return out;
+}
+
 // ── factory ──────────────────────────────────────────────────────
 
 export function createMockApi(): Api {
@@ -314,7 +377,12 @@ export function createMockApi(): Api {
       ? { exists: false, size: 0, entries: 0, last_at: null }
       : { exists: true, size: 3412, entries: 2, last_at: `${toIsoDate(new Date(today.getTime() - 86400000))}T14:32:05` };
   let nextId = entries.length + 1;
+  /** shifts.txt and data.json's hidden_shifts */
   let shifts = [...DEFAULT_SHIFTS];
+  let hiddenShifts: string[] = [];
+  /** No default stored (never set, or hidden since): the first visible shift is it. */
+  let defaultUnset = q.has('empty');
+  let absences: Absence[] = seedAbsences(today, q);
   let settings: Settings = {
     appearance: 'System',
     default_start_time: '09:30',
@@ -335,6 +403,10 @@ export function createMockApi(): Api {
     break_rule: { enabled: q.has('breaks'), min_shift_minutes: 360, deduct_minutes: 30 },
     reminders: { ...REMINDERS_DEFAULT },
     autostart: { available: true, on: false },
+    balance: q.has('balance')
+      ? { ...balanceDefault(today), enabled: true, from: toIsoDate(new Date(today.getFullYear(), today.getMonth() - 2, 1)), opening_minutes: 195 }
+      : balanceDefault(today),
+    supplements: q.has('supplements') ? MOCK_SUPPLEMENTS : [],
     ui_prefs: {
       lulz: q.has('lulz'),
       reduce_effects: false,
@@ -399,8 +471,14 @@ export function createMockApi(): Api {
   }
 
   const todaysRate = () => rateOn(settings.pay_rates, toIsoDate(new Date()));
-  /** toRow with the rate of the entry's date, as the controller sends it. */
-  const ratedRow = (e: WorkEntry): EntryRow => ({ ...toRow(e), rate: rateOn(settings.pay_rates, e.date) });
+  /** PayRates.extra, not rounded */
+  const extraOf = (e: WorkEntry) => supplementOf(settings.supplements, settings.pay_rates, e);
+  /** toRow with the rate of the entry's date and its supplements, as the controller sends it. */
+  const ratedRow = (e: WorkEntry): EntryRow => ({
+    ...toRow(e),
+    rate: rateOn(settings.pay_rates, e.date),
+    supplement: Math.round(extraOf(e) * 100) / 100,
+  });
 
   function timerState(): TimerState {
     return {
@@ -414,6 +492,7 @@ export function createMockApi(): Api {
       pay_rate: session ? rateOn(settings.pay_rates, toIsoDate(session.start)) : todaysRate(),
       recovery_pending: !!recoverySession,
       pauses: (session?.pauses ?? []).map(([from, to]) => [from, to]),
+      day_off: dayOff(absences, toIsoDate(new Date())),
     };
   }
 
@@ -449,6 +528,52 @@ export function createMockApi(): Api {
   const saveFailMsg = (what = 'data.json') =>
     `[Errno 13] Permission denied: '${what}' (mock: save failures are switched on)`;
 
+  /** storage.get_job_shift_list: the list, then names in use that aren't hidden. */
+  function shiftList(): string[] {
+    const out = [...shifts];
+    for (const { job_shift } of entries) {
+      const js = job_shift.trim();
+      if (js && ![...out, ...hiddenShifts].some((s) => sameShift(s, js))) out.push(js);
+    }
+    return out;
+  }
+  const usesOf = (name: string) => entries.filter((e) => sameShift(e.job_shift, name)).length;
+  /** get_job_shifts, also what every change to the list returns. */
+  function shiftRows(): { all: JobShift[]; shifts: string[] } {
+    const visible = shiftList();
+    const hidden = hiddenShifts.filter((h) => !visible.some((v) => sameShift(v, h)));
+    const row = (name: string, hidden: boolean): JobShift => ({ name, hidden, uses: usesOf(name) });
+    return { all: [...visible.map((n) => row(n, false)), ...hidden.map((n) => row(n, true))], shifts: visible };
+  }
+  const unhide = (name: string) => (hiddenShifts = hiddenShifts.filter((h) => !sameShift(h, name)));
+  function shiftsChanged(r: any = okR('saved', shiftRows())): any {
+    if (defaultUnset) settings = { ...settings, default_job_shift: shiftList()[0] };
+    emitEvent('data:changed', { reason: 'shifts' });
+    emitEvent('timer:changed', timerState());
+    return r;
+  }
+  /** Told like a change: a failed write can come after data.json was saved. */
+  const shiftsNotSaved = (text: string) => shiftsChanged(err('save_failed', text));
+
+  const absenceRow = (a: Absence): AbsenceRow => ({ ...a, workdays: workdaysOf(a, settings.balance.days) });
+  const absenceRows = () => [...absences].sort((a, b) => a.from.localeCompare(b.from)).map(absenceRow);
+  const metNow = () =>
+    evaluateAchievements(entries, settings.ui_prefs.target_hours, settings.pay_rates, new Date(), daysOff(absences).keys(), settings.supplements);
+  function absencesChanged() {
+    emitEvent('data:changed', { reason: 'absence' });
+    emitEvent('timer:changed', timerState());
+  }
+  /** Saves *a* over the row with its id; invalid when the days are taken. */
+  function putAbsence(a: Absence, done = 'saved'): any {
+    const others = absences.filter((o) => o.id !== a.id);
+    const other = overlapping(others, a);
+    if (other) return invalid('from', takenText(other));
+    if (controls.failSave) return err('save_failed', `The time off could not be ${done}: ${saveFailMsg()}`);
+    absences = [...others, a];
+    absencesChanged();
+    return okR('saved', { absence: absenceRow(a), absences: absenceRows() });
+  }
+
   function month(year: number, m: number): MonthData {
     const prefix = `${year}-${pad2(m)}-`;
     const rows = entries
@@ -467,7 +592,7 @@ export function createMockApi(): Api {
       weeks.set(r.week_key, g);
     }
     const total = rows.reduce((s, r) => s + (r.minutes ?? 0), 0);
-    const pay = (of: EntryRow[]) => earningsOf(of.map((r) => ({ minutes: r.minutes ?? 0, rate: r.rate ?? 0 })));
+    const pay = (of: EntryRow[]) => earningsOf(of.map((r) => ({ minutes: r.minutes ?? 0, rate: r.rate ?? 0, extra: extraOf(r) })));
     return {
       year,
       month: m,
@@ -480,6 +605,7 @@ export function createMockApi(): Api {
       total_minutes: total,
       earnings: pay(rows),
       holidays: holidaysInMonth(year, m),
+      absences: absenceRows().filter((a) => a.from <= `${prefix}31` && a.to >= `${prefix}01`),
     };
   }
 
@@ -770,6 +896,9 @@ export function createMockApi(): Api {
     entries: WorkEntry[];
     settings: Settings;
     shifts: string[];
+    hiddenShifts: string[];
+    defaultUnset: boolean;
+    absences: Absence[];
   }
   const stamp = (d: Date) =>
     `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
@@ -781,6 +910,9 @@ export function createMockApi(): Api {
       entries: es,
       settings: structuredClone(settings),
       shifts: [...shifts],
+      hiddenShifts: [...hiddenShifts],
+      defaultUnset,
+      absences: absences.map((a) => ({ ...a })),
     };
   }
   let backups: MockBackup[] = [];
@@ -812,7 +944,7 @@ export function createMockApi(): Api {
           today: toIsoDate(new Date()),
           now_epoch_ms: Date.now(),
           settings: structuredClone(settings),
-          shifts: [...shifts],
+          shifts: shiftList(),
           timer: timerState(),
           dlc: { ...dlc },
           changelog,
@@ -1146,8 +1278,9 @@ ${saveFailMsg()}`, { timer: timerState() });
       if (tOut === null) return invalid('time_out', 'Time Out must be a valid time (e.g. 17:00).');
       if (draft.id && !entries.some((e) => e.id === draft.id)) return err('not_found', 'That shift no longer exists.');
       const stored = entries.find((x) => x.id === draft.id);
-      const note = cleanNote(draft.note ?? stored?.note ?? '');
-      if (note === null) return invalid('note', 'Notes can be at most 200 characters.');
+      const note = cleanName(draft.note ?? stored?.note ?? '');
+      const noteError = noteProblem(note);
+      if (noteError) return invalid('note', noteError);
       const byRule = draft.break_auto === true;
       const typed = !byRule && draft.break_minutes !== undefined && draft.break_minutes !== null;
       const typedProblem = typed ? typedBreakProblem(draft.break_minutes, entryMinutes(tIn, tOut)) : null;
@@ -1261,7 +1394,7 @@ ${saveFailMsg()}`, { timer: timerState() });
 
     // ── shifts & settings ──
     async get_settings() {
-      return okR('ok', { settings: structuredClone(settings), shifts: [...shifts] });
+      return okR('ok', { settings: structuredClone(settings), shifts: shiftList() });
     },
     async save_settings(draft: SettingsDraft) {
       await latency();
@@ -1287,7 +1420,7 @@ ${saveFailMsg()}`, { timer: timerState() });
       for (const key of ['employee_name', 'manager_name'] as const) {
         const raw = draft[key];
         if (raw === undefined) continue;
-        if (typeof raw === 'string' && /[\p{Cc}\p{Cs}\p{Co}\p{Zl}\p{Zp}‪-‮⁦-⁩]/u.test(raw)) {
+        if (typeof raw === 'string' && BAD_NAME.test(raw)) {
           return invalid(key, "Names can't contain control characters.");
         }
         const name = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : null;
@@ -1317,9 +1450,19 @@ ${saveFailMsg()}`, { timer: timerState() });
         const problem = remindersError(draft.reminders);
         if (problem) return invalid('reminders', problem);
       }
+      if (draft.balance !== undefined) {
+        const problem = balanceProblem(draft.balance);
+        if (problem) return invalid('balance', problem.message);
+      }
+      if (draft.supplements !== undefined) {
+        const problem = supplementsError(draft.supplements);
+        if (problem) return invalid('supplements', problem);
+      }
       if (controls.failSave) return err('save_failed', `Settings could not be written: ${saveFailMsg()}`);
       const job = draft.default_job_shift.trim();
-      if (job && !shifts.some((s) => s.toLowerCase() === job.toLowerCase())) shifts = [...shifts, job];
+      if (job && !shifts.some((s) => sameShift(s, job))) shifts = [...shifts, job];
+      if (job) unhide(job);
+      defaultUnset = false;
       settings = {
         appearance: draft.appearance,
         default_start_time: start,
@@ -1336,10 +1479,11 @@ ${saveFailMsg()}`, { timer: timerState() });
         break_rule: draft.break_rule ? { ...draft.break_rule } : settings.break_rule,
         reminders: draft.reminders ? structuredClone(draft.reminders) : settings.reminders,
         autostart: settings.autostart,
+        balance: draft.balance ? structuredClone(draft.balance) : settings.balance,
+        supplements: draft.supplements ? draft.supplements.map(cleanSupplement) : settings.supplements,
         ui_prefs: { ...draft.ui_prefs },
       };
-      emitEvent('timer:changed', timerState());
-      return okR('saved', { settings: structuredClone(settings), shifts: [...shifts] });
+      return okR('saved', { settings: structuredClone(settings), shifts: shiftList() });
     },
     async save_ui_prefs(prefs: Partial<UiPrefs>) {
       if (controls.failSave) return err('save_failed', `Settings could not be written: ${saveFailMsg()}`);
@@ -1349,7 +1493,7 @@ ${saveFailMsg()}`, { timer: timerState() });
       if (prefs.pet_name !== undefined) {
         const name = typeof prefs.pet_name === 'string' ? prefs.pet_name.trim().replace(/\s+/g, ' ') : null;
         // like storage._pet_name_error: control characters first, then length in code points
-        if (name !== null && /[\p{Cc}\p{Cs}\p{Co}\p{Zl}\p{Zp}‪-‮⁦-⁩]/u.test(prefs.pet_name as string)) {
+        if (name !== null && BAD_NAME.test(prefs.pet_name as string)) {
           return invalid('pet_name', "Pet names can't contain control characters.");
         }
         if (name === null || [...name].length > 24) return invalid('pet_name', 'Give your pet a name of at most 24 characters.');
@@ -1371,13 +1515,142 @@ ${saveFailMsg()}`, { timer: timerState() });
       return okR('saved', { settings: structuredClone(settings) });
     },
     async add_job_shift(name) {
-      const n = name.trim();
-      if (!n) return invalid('name', 'Enter a shift name.');
-      if (shifts.some((s) => s.toLowerCase() === n.toLowerCase())) {
-        return okR('ok', { added: false, shifts: [...shifts] }, `'${n}' is already in the shift list.`);
+      const problem = jobShiftProblem(name);
+      if (problem) return invalid('name', problem);
+      const n = cleanName(name);
+      if (shifts.some((s) => sameShift(s, n))) {
+        return okR('ok', { added: false, shifts: shiftList() }, `'${n}' is already in the shift list.`);
       }
+      if (controls.failSave) return err('save_failed', `The shift list could not be written: ${saveFailMsg('shifts.txt')}`);
       shifts = [...shifts, n];
-      return okR('saved', { added: true, shifts: [...shifts] });
+      unhide(n);
+      emitEvent('data:changed', { reason: 'shifts' });
+      return okR('ok', { added: true, shifts: shiftList() });
+    },
+    async get_job_shifts() {
+      return okR('ok', shiftRows());
+    },
+    async rename_job_shift(name, new_name, confirm) {
+      const problem = jobShiftProblem(new_name);
+      if (problem) return invalid('new_name', problem);
+      const next = cleanName(new_name);
+      const old = shiftRows().all.find((s) => sameShift(s.name, name));
+      if (!old) return err('not_found', `'${name}' isn't in the shift list any more.`);
+      if (next === old.name) return okR('ok', shiftRows());
+      // a change of case is still the same shift
+      const recased = sameShift(next, old.name);
+      const target = recased ? undefined : shiftRows().all.find((s) => sameShift(s.name, next));
+      const to = target?.name ?? next;
+      const uses = entries.filter((e) => sameShift(e.job_shift, old.name) && e.job_shift !== to).length;
+      let everywhere = false;
+      if (uses) {
+        const token = JSON.stringify([old.name, to, uses, !!target]);
+        const a = answerFor(confirm, 'rename_shift');
+        if (a && a.token !== token) return err('stale', 'Things changed in the meantime — please try again.');
+        if (!a) {
+          const past = `${uses} past ${uses === 1 ? 'entry' : 'entries'}`;
+          const where = target?.hidden ? 'a hidden shift' : 'in the list';
+          return needs<'rename_shift'>({
+            kind: 'rename_shift',
+            title: `Rename '${old.name}' to '${to}'?`,
+            message:
+              (target ? `'${to}' is already ${where}, so the two become one. ` : '') +
+              (old.hidden ? `This renames it in ${past}.` : `Also rename it in ${past}?`),
+            options: [
+              { id: 'everywhere', label: old.hidden ? 'Rename' : 'Rename everywhere', variant: 'primary' },
+              ...(old.hidden ? [] : [{ id: 'list' as const, label: 'Only in the list', variant: 'neutral' as const }]),
+              { id: 'cancel', label: 'Cancel', variant: 'neutral' },
+            ],
+            default: 'everywhere',
+            cancel: 'cancel',
+            icon: 'question',
+            token,
+          });
+        }
+        if (a.choice === 'cancel') return okR('cancelled');
+        everywhere = a.choice === 'everywhere';
+      }
+      await latency();
+      if (controls.failSave) return shiftsNotSaved(`The shift could not be renamed: ${saveFailMsg()}`);
+      const listed = shiftList();
+      const kept = target && !target.hidden;
+      shifts = kept ? listed.filter((s) => !sameShift(s, old.name)) : listed.map((s) => (sameShift(s, old.name) ? to : s));
+      unhide(old.name);
+      unhide(to);
+      if (old.hidden && !target) hiddenShifts = [...hiddenShifts, to];
+      if (everywhere) entries = entries.map((e) => (sameShift(e.job_shift, old.name) ? { ...e, job_shift: to } : e));
+      else if (old.uses && !recased) hiddenShifts = [...hiddenShifts, old.name];
+      if (sameShift(settings.default_job_shift, old.name)) settings = { ...settings, default_job_shift: to };
+      if (session && sameShift(session.job, old.name)) session.job = to;
+      return shiftsChanged();
+    },
+    async set_job_shift_hidden(name, hidden) {
+      await latency();
+      const row = shiftRows().all.find((s) => sameShift(s.name, name));
+      if (!row) return err('not_found', `'${name}' isn't in the shift list any more.`);
+      if (row.hidden === hidden) return okR('ok', shiftRows());
+      const listed = shiftList();
+      if (hidden && listed.length === 1) return invalid('name', 'Keep at least one shift in the list.');
+      if (controls.failSave) return shiftsNotSaved(`The shift list could not be written: ${saveFailMsg('shifts.txt')}`);
+      if (hidden) {
+        shifts = listed.filter((s) => !sameShift(s, name));
+        // one that nothing uses is simply gone
+        if (row.uses || (session && sameShift(session.job, name))) hiddenShifts = [...hiddenShifts, row.name];
+        if (sameShift(settings.default_job_shift, name)) defaultUnset = true;
+      } else {
+        unhide(name);
+        shifts = [...listed, row.name];
+      }
+      return shiftsChanged();
+    },
+    async reorder_job_shifts(names) {
+      await latency();
+      const listed = shiftList();
+      const order = names.map((n) => listed.find((s) => sameShift(s, n)));
+      if (order.length !== listed.length || !listed.every((s) => order.includes(s))) {
+        return invalid('names', 'The shift list has changed. Please try again.');
+      }
+      if (controls.failSave) return shiftsNotSaved(`The shift list could not be written: ${saveFailMsg('shifts.txt')}`);
+      shifts = order as string[];
+      return shiftsChanged();
+    },
+
+    // ── time off and time balance ──
+    async list_absences() {
+      return okR('ok', { absences: absenceRows() });
+    },
+    async save_absence(draft) {
+      await latency();
+      if (draft.id && !absences.some((a) => a.id === draft.id)) return err('not_found', 'That time off no longer exists.');
+      const from = parseDateInput(draft.from);
+      const to = draft.to.trim() ? parseDateInput(draft.to, from ? fromIsoDate(from)! : undefined) : from;
+      const problem = datesError({ from, to });
+      if (problem || !from || !to) return invalid(problem?.field ?? 'from', problem?.message ?? '');
+      if (!ABSENCE_KINDS.some((k) => k.kind === draft.kind)) return invalid('kind', 'Choose what kind of time off it is.');
+      const note = cleanName(draft.note);
+      const noteError = noteProblem(note);
+      if (noteError) return invalid('note', noteError);
+      return putAbsence({ id: draft.id ?? `mock-off-${nextId++}`, from, to, kind: draft.kind, note });
+    },
+    async delete_absence(id) {
+      await latency();
+      const deleted = absences.find((a) => a.id === id);
+      if (!deleted) return err('not_found', 'That time off no longer exists.');
+      if (controls.failSave) return err('save_failed', `The time off could not be deleted: ${saveFailMsg()}`);
+      absences = absences.filter((a) => a.id !== id);
+      absencesChanged();
+      return okR('ok', { deleted: { ...deleted }, absences: absenceRows() });
+    },
+    async restore_absence(row) {
+      await latency();
+      if (!isAbsence(row)) return invalid('absence', 'That is not a saved time off.');
+      const { id, from, to, kind } = row;
+      const there = absences.find((a) => a.id === id);
+      if (there) return invalid('from', takenText(there));
+      return putAbsence({ id, from, to, kind, note: cleanName(row.note ?? '') }, 'restored');
+    },
+    async get_balance() {
+      return okR('ok', { data: summarizeBalance(entries, absences, settings.balance, new Date()) });
     },
 
     // ── your data: folder, backups, restore ──
@@ -1449,6 +1722,9 @@ ${saveFailMsg()}`, { timer: timerState() });
       entries = b.entries.map((e) => ({ ...e }));
       settings = structuredClone(b.settings);
       shifts = [...b.shifts];
+      hiddenShifts = [...b.hiddenShifts];
+      defaultUnset = b.defaultUnset;
+      absences = b.absences.map((a) => ({ ...a }));
       backups = [before, ...backups];
       emitEvent('data:changed', { reason: 'restore_backup' });
       emitEvent('timer:changed', timerState());
@@ -1458,7 +1734,7 @@ ${saveFailMsg()}`, { timer: timerState() });
           restored: b.info.name,
           safety_copy: safety,
           settings: structuredClone(settings),
-          shifts: [...shifts],
+          shifts: shiftList(),
           timer: timerState(),
           backups: backupList(),
         },
@@ -1476,7 +1752,7 @@ ${saveFailMsg()}`, { timer: timerState() });
       }
       const buckets = statsBuckets(start, end, granularity);
       const byKey = new Map(buckets.map((b) => [b.key, b]));
-      type Part = { minutes: number; rate: number };
+      type Part = { minutes: number; rate: number; extra: number };
       const all: Part[] = [];
       const bucketParts = new Map<string, Part[]>();
       const shiftParts = new Map<string, Part[]>();
@@ -1496,7 +1772,7 @@ ${saveFailMsg()}`, { timer: timerState() });
         const d = fromIsoDate(e.date)!;
         if (entryMinutes(e.time_in, e.time_out) <= 0) continue; // zero-length: not a shift (stats.summarize)
         const min = netMinutes(e);
-        const part = { minutes: min, rate: rateOn(settings.pay_rates, e.date) };
+        const part = { minutes: min, rate: rateOn(settings.pay_rates, e.date), extra: extraOf(e) };
         all.push(part);
         put(shiftParts, e.job_shift, part);
         const key =
@@ -1549,7 +1825,7 @@ ${saveFailMsg()}`, { timer: timerState() });
     // ── achievements ──
     async get_achievements() {
       await latency();
-      const items = evaluateAchievements(entries, settings.ui_prefs.target_hours, settings.pay_rates, new Date());
+      const items = metNow();
       const known = achievementsSeen ?? {};
       return okR('ok', {
         items: withSeen(items, known),
@@ -1563,7 +1839,7 @@ ${saveFailMsg()}`, { timer: timerState() });
         return invalid('ids', 'Unknown achievement.');
       }
       if (controls.failSave) return err('save_failed', `Achievements could not be saved: ${saveFailMsg()}`);
-      const items = evaluateAchievements(entries, settings.ui_prefs.target_hours, settings.pay_rates, new Date());
+      const items = metNow();
       const seen = { ...(achievementsSeen ?? {}) };
       for (const i of items) {
         if (i.met_on && ids.includes(i.id) && !(i.id in seen)) seen[i.id] = i.met_on;
@@ -1573,7 +1849,7 @@ ${saveFailMsg()}`, { timer: timerState() });
     },
     async get_pet_stats() {
       await latency();
-      const stats = petStats(entries, new Date());
+      const stats = petStats(entries, new Date(), daysOff(absences).keys());
       // &petxp=900: that many extra lifetime hours, to see the high levels
       const extra = Math.max(0, Number(q.get('petxp')) || 0) * 60;
       return okR('ok', { ...stats, lifetime_minutes: stats.lifetime_minutes + extra });
@@ -1581,14 +1857,14 @@ ${saveFailMsg()}`, { timer: timerState() });
     // personal records (Hall of fame)
     async get_records() {
       await latency();
-      return okR('ok', computeRecords(entries, settings.ui_prefs.target_hours, new Date(), toRow));
+      return okR('ok', computeRecords(entries, settings.ui_prefs.target_hours, new Date(), toRow, daysOff(absences).keys()));
     },
 
     // ── import / export / OCR ──
     async export_month(year, m) {
       await wait(400);
       lastExport = `C:\\Users\\you\\Documents\\Hours ${monthLabel(year, m)}.xlsx`;
-      return okR('saved', { path: lastExport }, 'Exported (mock)');
+      return okR('saved', { path: lastExport }, `Timesheet saved to:\n${lastExport}`);
     },
     async reveal_export() {
       if (!lastExport) return err('not_found', 'Nothing has been exported yet.');
@@ -1620,7 +1896,7 @@ ${saveFailMsg()}`, { timer: timerState() });
           ? `${dm(a)}–${dm(b)}${b.getFullYear()}`
           : `${dm(a)}${a.getFullYear()}–${dm(b)}${b.getFullYear()}`;
       lastExport = `C:\\Users\\you\\Documents\\Hours ${label}.${kind}`;
-      return okR('saved', { path: lastExport }, 'Exported (mock)');
+      return okR('saved', { path: lastExport }, `Hours saved to:\n${lastExport}`);
     },
     async ocr_pick_and_extract() {
       await wait(700);

@@ -1,5 +1,6 @@
 from datetime import datetime, date
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 from storage import WorkEntry
@@ -14,11 +15,76 @@ def _thin_border():
     return Border(left=s, right=s, top=s, bottom=s)
 
 
-def _time_fraction(hhmm: str) -> float:
-    """Convert HH:MM string to Excel time fraction."""
-    parts = hhmm.split(":")
-    h, m = int(parts[0]), int(parts[1])
-    return (h * 60 + m) / (24 * 60)
+def _time_fraction(hhmm: str) -> float | None:
+    """Convert HH:MM string to Excel time fraction. None when it isn't a
+    time (a hand-edited data.json): the hours count such a shift as 0 too."""
+    try:
+        h, m = map(int, hhmm.split(":"))
+        return (h * 60 + m) / (24 * 60)
+    except (AttributeError, ValueError, OverflowError):
+        return None
+
+
+def _day(iso: str) -> date | None:
+    try:
+        return date.fromisoformat(iso)
+    except ValueError:
+        return None
+
+
+def _in_order(entries: list[WorkEntry]) -> list[tuple[WorkEntry, date | None, tuple]]:
+    """(entry, day, ISO week) by date and start time. A date that can't be
+    read (None) goes with the week of the row before it."""
+    out = []
+    week = None
+    for e in sorted(entries, key=lambda e: (e.date, str(e.time_in))):
+        d = _day(e.date)
+        week = week_key(d) if d else week
+        out.append((e, d, week or (0, 0)))
+    return out
+
+
+def _plain(v) -> str:
+    """Text Excel accepts in a cell (no control characters)."""
+    return ILLEGAL_CHARACTERS_RE.sub("", str(v))
+
+
+def _put_time(cell, hhmm, overnight: bool = False):
+    """A time of day, or the stored text itself when it can't be read."""
+    frac = _time_fraction(hhmm)
+    if frac is None:
+        cell.value = _plain(hhmm)
+        cell.data_type = "s"
+        return
+    cell.value = frac + 1.0 if overnight else frac
+    cell.number_format = "HH:MM"
+
+
+def _unread_note(entries: list[WorkEntry]) -> str:
+    """What the export had to write as plain text, by date, for the user to
+    fix. "" when everything could be read."""
+    times: list[str] = []
+    dates: list[str] = []
+    shifts = 0
+    for e, d, _week in _in_order(entries):
+        day = _day_text(e.date) if d else e.date
+        if d is None and day not in dates:
+            dates.append(day)
+        if any(t and _time_fraction(t) is None for t in (e.time_in, e.time_out)):
+            shifts += 1
+            if day not in times:
+                times.append(day)
+    notes = []
+    if times:
+        notes.append(f"Could not read the times on {', '.join(times)}. "
+                     + ("That shift is" if shifts == 1 else "Those shifts are")
+                     + " in the file as text and "
+                     + ("counts" if shifts == 1 else "count") + " as 0 hours.")
+    if dates:
+        notes.append(f"Could not read the date {', '.join(dates)}. It is in the file as text."
+                     if len(dates) == 1 else
+                     f"Could not read the dates {', '.join(dates)}. They are in the file as text.")
+    return "\n".join(notes)
 
 
 def _shift_fraction(entry: WorkEntry) -> float | None:
@@ -64,7 +130,7 @@ def _earned(entries: list[WorkEntry], rates: PayRates) -> float:
     pay = Pay()
     for e in entries:
         if e.time_in and e.time_out:
-            pay.add(net_minutes(e), rates.on(e.date))
+            pay.add(net_minutes(e), rates.on(e.date), rates.extra(e))
     return pay.total
 
 
@@ -73,14 +139,16 @@ def _earned(entries: list[WorkEntry], rates: PayRates) -> float:
 def export_month(entries: list[WorkEntry], year: int, month: int, save_path: str,
                  fmt: str = "Simple", include_pay: bool = False,
                  pay_rate: float | PayRates = 20.0,
-                 employee_name: str = "", manager_name: str = ""):
-    """Export *entries* to an Excel file at *save_path*.
+                 employee_name: str = "", manager_name: str = "") -> str:
+    """Export *entries* to an Excel file at *save_path*. Returns a note naming
+    the dates whose stored date or time couldn't be read ("" when all could).
 
     fmt:         "Simple" → clean minimal table (default)
                  "Full" → original elaborate EAS layout
     include_pay: when True and fmt=="Simple", append Rate + Earned rows
     pay_rate:    hourly rate used for the earnings calculation, or the
-                 PayRates to pay each shift at its own date's rate
+                 PayRates to pay each shift at its own date's rate and
+                 with its supplements
     employee_name, manager_name: written after EMPLOYEE: / MANAGER: on the
                  Full sheet; blank leaves the line to fill in by hand
     """
@@ -89,6 +157,7 @@ def export_month(entries: list[WorkEntry], year: int, month: int, save_path: str
         _export_full(entries, year, month, save_path, rates, employee_name, manager_name)
     else:
         _export_simple(entries, year, month, save_path, include_pay, rates)
+    return _unread_note(entries)
 
 
 # ── any date range (Simple workbook or CSV) ────────────────────────────────────
@@ -103,9 +172,9 @@ def range_label(start: date, end: date) -> str:
 
 def export_range(entries: list[WorkEntry], start: date, end: date, save_path: str,
                  kind: str = "xlsx", include_pay: bool = False,
-                 pay_rate: float | PayRates = 20.0):
+                 pay_rate: float | PayRates = 20.0) -> str:
     """Export the entries dated *start*..*end* (inclusive) as a Simple
-    workbook (kind 'xlsx') or a CSV (kind 'csv')."""
+    workbook (kind 'xlsx') or a CSV (kind 'csv'). Returns export_month's note."""
     lo, hi = start.isoformat(), end.isoformat()
     picked = [e for e in entries if lo <= e.date <= hi]
     if kind == "csv":
@@ -113,6 +182,7 @@ def export_range(entries: list[WorkEntry], start: date, end: date, save_path: st
     else:
         _export_simple(picked, start.year, start.month, save_path, include_pay,
                        as_rates(pay_rate), title=f"Hours {range_label(start, end)}")
+    return _unread_note(picked)
 
 
 def _decimal_comma(value: float) -> str:
@@ -145,14 +215,15 @@ def export_csv(entries: list[WorkEntry], save_path: str, include_pay: bool = Fal
     with open(save_path, "w", encoding="utf-8-sig", newline="") as f:
         out = csv.writer(f, delimiter=";", lineterminator="\r\n")
         out.writerow(header)
-        for e in sorted(entries, key=lambda x: (x.date, x.time_in)):
-            d = date.fromisoformat(e.date)
+        for e, d, _week in _in_order(entries):
+            start, end = (t if _time_fraction(t) is not None else _csv_text(str(t))
+                          for t in (e.time_in, e.time_out))
             done = bool(e.time_in and e.time_out)
             hours = net_minutes(e) / 60 if done else None
-            row = [f"{d.day}.{d.month}.{d.year}", e.job_shift, e.time_in, e.time_out,
+            row = [_day_text(e.date) if d else _csv_text(e.date), e.job_shift, start, end,
                    _decimal_comma(hours) if hours is not None else ""]
             if include_pay:
-                row.append(_decimal_comma(hours * rates.on(e.date))
+                row.append(_decimal_comma(hours * rates.on(e.date) + rates.extra(e))
                            if hours is not None else "")
             if breaks:
                 row.append(str(_break_minutes(e) or ""))
@@ -215,33 +286,31 @@ def _export_simple(entries: list[WorkEntry], year: int, month: int,
     wb.properties.title = title or f"Hours {date(year, month, 1):%B %Y}"
 
     # Data rows — sorted by (date, time_in), starting at row 2
-    sorted_entries = sorted(entries, key=lambda e: (e.date, e.time_in))
+    sorted_entries = _in_order(entries)
     total = 0.0
     week_total = 0.0
 
-    for i, entry in enumerate(sorted_entries):
+    for i, (entry, d, week) in enumerate(sorted_entries):
         r = i + 2
         ws.row_dimensions[r].height = 16
 
-        d = date.fromisoformat(entry.date)
-        ws[f"A{r}"] = d
-        ws[f"A{r}"].number_format = "DD.MM.YYYY"
+        ws[f"A{r}"] = d or _plain(entry.date)
+        if d:
+            ws[f"A{r}"].number_format = "DD.MM.YYYY"
+        else:
+            ws[f"A{r}"].data_type = "s"
 
         ws[f"B{r}"] = entry.job_shift
         if isinstance(entry.job_shift, str):
             ws[f"B{r}"].data_type = "s"   # "=Boss" is a name, not a formula
 
         if entry.time_in:
-            ws[f"C{r}"] = _time_fraction(entry.time_in)
-            ws[f"C{r}"].number_format = "HH:MM"
+            _put_time(ws[f"C{r}"], entry.time_in)
             ws[f"C{r}"].alignment = center
 
         if entry.time_out:
-            frac = _time_fraction(entry.time_out)
-            if entry.time_in and is_overnight(entry.time_in, entry.time_out):
-                frac += 1.0
-            ws[f"D{r}"] = frac
-            ws[f"D{r}"].number_format = "HH:MM"
+            _put_time(ws[f"D{r}"], entry.time_out,
+                      is_overnight(entry.time_in, entry.time_out))
             ws[f"D{r}"].alignment = center
 
             hours = _shift_fraction(entry)
@@ -265,7 +334,7 @@ def _export_simple(entries: list[WorkEntry], year: int, month: int,
 
         # Week subtotal (a value, see _shift_fraction) on each week's last row
         nxt = sorted_entries[i + 1] if i + 1 < len(sorted_entries) else None
-        if nxt is None or week_key(date.fromisoformat(nxt.date)) != week_key(d):
+        if nxt is None or nxt[2] != week:
             ws[f"G{r}"] = week_total
             ws[f"G{r}"].number_format = "[H]:MM"
             ws[f"G{r}"].alignment = center
@@ -289,7 +358,7 @@ def _export_simple(entries: list[WorkEntry], year: int, month: int,
     # Optional pay section
     if include_pay:
         rate_row = total_sum_row + 2
-        changes = _rate_changes(sorted_entries, rates, date(year, month, 1).isoformat())
+        changes = _rate_changes(entries, rates, date(year, month, 1).isoformat())
         for i, (since, rate) in enumerate(changes):
             ws[f"G{rate_row + i}"] = f"From {_day_text(since)}" if i else "Rate"
             ws[f"G{rate_row + i}"].font = bold
@@ -301,7 +370,7 @@ def _export_simple(entries: list[WorkEntry], year: int, month: int,
 
         ws[f"G{earned_row}"] = "Earned"
         ws[f"G{earned_row}"].font = bold
-        ws[f"H{earned_row}"] = _earned(sorted_entries, rates)
+        ws[f"H{earned_row}"] = _earned(entries, rates)
         ws[f"H{earned_row}"].number_format = '#,##0.00\\ "€"'
         ws[f"H{earned_row}"].font = Font(bold=True)
 
@@ -399,22 +468,21 @@ def _export_full(entries: list[WorkEntry], year: int, month: int,
     # Group entries by ISO (year, week): late December can be week 1 of the
     # next year and early January week 53 of the last, so the week number
     # alone sorts them to the wrong end of the month
-    by_week: dict[tuple[int, int], list[WorkEntry]] = {}
-    for e in sorted(entries, key=lambda x: (x.date, x.time_in)):
-        d  = date.fromisoformat(e.date)
-        by_week.setdefault(week_key(d), []).append(e)
+    by_week: dict[tuple[int, int], list[tuple[WorkEntry, date | None]]] = {}
+    for e, d, week in _in_order(entries):
+        by_week.setdefault(week, []).append((e, d))
 
     current_row = 13
     total = 0.0
 
     for week in sorted(by_week.keys()):
-        for entry in by_week[week]:
+        for entry, d in by_week[week]:
             r = current_row
             ws.row_dimensions[r].height = 16
 
-            d = date.fromisoformat(entry.date)
-            ws[f"A{r}"] = d.strftime("%a %d %b %Y")
-            ws[f"A{r}"].font = normal_font; ws[f"A{r}"].alignment = left
+            _put_text(ws[f"A{r}"], d.strftime("%a %d %b %Y") if d else _plain(entry.date),
+                      normal_font)
+            ws[f"A{r}"].alignment = left
 
             ws[f"B{r}"] = entry.job_shift
             if isinstance(entry.job_shift, str):
@@ -422,16 +490,12 @@ def _export_full(entries: list[WorkEntry], year: int, month: int,
             ws[f"B{r}"].font = normal_font; ws[f"B{r}"].alignment = center
 
             if entry.time_in:
-                ws[f"C{r}"] = _time_fraction(entry.time_in)
-                ws[f"C{r}"].number_format = "HH:MM"
+                _put_time(ws[f"C{r}"], entry.time_in)
                 ws[f"C{r}"].alignment = center; ws[f"C{r}"].font = normal_font
 
             if entry.time_out:
-                frac = _time_fraction(entry.time_out)
-                if entry.time_in and is_overnight(entry.time_in, entry.time_out):
-                    frac += 1.0
-                ws[f"D{r}"] = frac
-                ws[f"D{r}"].number_format = "HH:MM"
+                _put_time(ws[f"D{r}"], entry.time_out,
+                          is_overnight(entry.time_in, entry.time_out))
                 ws[f"D{r}"].alignment = center; ws[f"D{r}"].font = normal_font
 
                 hours = _shift_fraction(entry)

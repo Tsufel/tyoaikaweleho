@@ -25,6 +25,7 @@ vi.mock('../src/lib/stores/recovery', async () => {
   return { offerRecovery: spies.offerRecovery, pendingRecovery: writable(null) };
 });
 
+const { emitEvent } = await import('../src/lib/api/events');
 const { dialogs } = await import('../src/lib/stores/confirm');
 const { setTimer, timer, IDLE_TIMER } = await import('../src/lib/stores/timer');
 const { toasts, clearToasts } = await import('../src/lib/stores/toasts');
@@ -588,5 +589,40 @@ describe('close (§6.8)', () => {
     await handleCloseRequest();
     expect(get(timer).running).toBe(true);
     expect(shown.at(-1)?.title).toBe('Could not save shift');
+  });
+
+  /** What Python emits while the question is up, before anyone answers. */
+  const duringQuestion = (t: TimerState) => {
+    let sent = false;
+    return dialogs.subscribe((items) => {
+      if (sent || !items.some((d) => d.type === 'choice' && d.request.kind === 'close_running')) return;
+      sent = true;
+      emitEvent('timer:changed', t);
+    });
+  };
+
+  it('stopped from the tray meanwhile → the question goes away and the window stays', async () => {
+    setTimer(running);
+    fakeApi.close_app.mockResolvedValueOnce(needs('close_running', ['stop_close', 'close', 'cancel'], 'stop_close', 'cancel'));
+    script = ['stop_close']; // too late: the question is gone by then
+    const off = duringQuestion(idle);
+    await handleCloseRequest();
+    off();
+    // a second call would quit: no shift is running any more
+    expect(fakeApi.close_app).toHaveBeenCalledTimes(1);
+    expect(get(dialogs)).toEqual([]);
+    expect(get(timer).running).toBe(false);
+  });
+
+  it('a pause from the tray meanwhile leaves the question up', async () => {
+    setTimer(running);
+    fakeApi.close_app
+      .mockResolvedValueOnce(needs('close_running', ['stop_close', 'close', 'cancel'], 'stop_close', 'cancel'))
+      .mockResolvedValueOnce({ ok: true, status: 'cancelled', timer: running });
+    script = ['close'];
+    const off = duringQuestion({ ...running, pauses: [[Date.now(), null]] });
+    await handleCloseRequest();
+    off();
+    expect(fakeApi.close_app.mock.calls[1][0]).toEqual([{ kind: 'close_running', choice: 'close', token: START }]);
   });
 });

@@ -90,10 +90,10 @@ def test_default_job_shift_default(tmp_storage):
     assert storage.get_default_job_shift() == "Sales"
 
 
-def test_default_job_shift_legacy_gpsr(tmp_storage):
-    """Unset but GPSR is in use: keep the old default for those users."""
+def test_default_job_shift_is_the_first_one_even_with_gpsr_in_use(tmp_storage):
+    """"GPSR" was a hard-coded default once; now it's a name like any other."""
     storage.save_entry(_entry(shift="GPSR"))
-    assert storage.get_default_job_shift() == "GPSR"
+    assert storage.get_default_job_shift() == "Sales"
 
 
 def test_default_job_shift_explicit_empty(tmp_storage):
@@ -1023,9 +1023,11 @@ def test_save_leaves_skipped_rows_byte_for_byte(tmp_storage):
             "time_in": "09:00", "time_out": "17:00"} in rows  # still normalised
 
 
-def test_default_job_shift_legacy_gpsr_when_list_unreadable(tmp_storage, monkeypatch):
-    storage.save_entry(_entry(shift="GPSR"))
+def test_default_job_shift_when_list_unreadable(tmp_storage, monkeypatch):
+    data = storage._load_raw()
+    data["hidden_shifts"] = ["sales"]
+    storage._save_raw(data)
     def boom():
         raise OSError("locked")
     monkeypatch.setattr(storage, "get_job_shift_list", boom)
-    assert storage.get_default_job_shift() == "GPSR"
+    assert storage.get_default_job_shift() == "Support"

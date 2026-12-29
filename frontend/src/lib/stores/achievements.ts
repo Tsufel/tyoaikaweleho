@@ -203,7 +203,7 @@ export function startAchievements(): void {
       was = now;
     }),
     settings.subscribe((s) => {
-      const key = `${s.pay_rate}|${JSON.stringify(s.pay_rates)}|${s.ui_prefs.target_hours}`;
+      const key = `${s.pay_rate}|${JSON.stringify([s.pay_rates, s.supplements])}|${s.ui_prefs.target_hours}`;
       if (key === lastPrefs) return;
       const first = lastPrefs === '';
       lastPrefs = key;

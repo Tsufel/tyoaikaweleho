@@ -11,16 +11,27 @@ import {
   toIsoDate,
   weekKey,
 } from '../../lib/time';
-import type { BreakRule, MonthData, WorkEntry } from '../../lib/api/types';
+import type { AbsenceKind, BreakRule, MonthData, WorkEntry } from '../../lib/api/types';
 import { BREAK_RULE_DEFAULT, minutesText, timerBreak } from '../../lib/breaks';
 import { holidayName } from '../../lib/holidays';
 
 export const IDLE_TEXT = 'Press START (F5) to begin tracking';
 
-/** The idle line under the ring: a greeting for the day and time, F5 hint kept. */
-export function idleGreeting(now: Date = new Date()): string {
+/** Asks no one on sick leave to work. */
+const DAY_OFF_LINE: Record<AbsenceKind, string> = {
+  holiday: 'Holiday today. Working anyway?',
+  sick: 'Sick leave today. Get well soon.',
+  flex: 'Flex day today. Working anyway?',
+  other: 'Day off today. Working anyway?',
+};
+
+/** The idle line under the ring: a greeting for the day and time, F5 hint
+ *  kept. A public holiday goes before today's time off, which goes before
+ *  the rest. */
+export function idleGreeting(now: Date = new Date(), dayOff: AbsenceKind | null = null): string {
   const holiday = holidayName(now);
   if (holiday) return `${holiday} today. Working anyway? ${IDLE_TEXT}`;
+  if (dayOff) return `${DAY_OFF_LINE[dayOff]} ${IDLE_TEXT}`;
   const day = now.getDay();
   if (day === 0 || day === 6) return `Weekend shift? ${IDLE_TEXT}`;
   const h = now.getHours();
@@ -245,10 +256,16 @@ export function elapsedHM(fromMs: number, nowMs: number = Date.now()): string {
 /** Toast after a saved shift: 'Shift saved — 8h 00m · €160.00 earned' (pay
  *  only with a pay rate set). With `fun` (Lulz on) the pay gets a fun
  *  equivalent: '… earned. That's about 2 concert tickets'. `minutes` are
- *  the paid ones, without the break. */
-export function savedToastText(minutes: number | null | undefined, payRate: number, fun = false, breakMinutes = 0): string {
+ *  the paid ones, without the break; `supplement` is in euros. */
+export function savedToastText(
+  minutes: number | null | undefined,
+  payRate: number,
+  fun = false,
+  breakMinutes = 0,
+  supplement = 0,
+): string {
   if (minutes == null) return 'Shift saved';
-  const eur = (minutes / 60) * payRate;
+  const eur = (minutes / 60) * payRate + supplement;
   const pay = payRate > 0 ? ` · ${formatMoney(eur)} earned` : '';
   const extra = fun && payRate > 0 ? earningsEquivalent(eur) : null;
   const less = breakMinutes > 0 ? ` after a ${minutesText(breakMinutes)} break` : '';
@@ -265,13 +282,15 @@ export function sinceText(minutes: number): string {
 
 /** Hint beside the recovery end time: length and pay, '(+1 day)' past
  *  midnight, a warning for nothing or an unusually long shift. `pausedOf` is
- *  the paused time of the shift when it's saved as that many minutes long. */
+ *  the paused time of the shift when it's saved as that many minutes long,
+ *  `supplementOf` the euros the supplements add to it. */
 export function recoveryEndNote(
   timeIn: string,
   end: string,
   payRate: number,
   rule: BreakRule = BREAK_RULE_DEFAULT,
   pausedOf: (minutes: number) => number = () => 0,
+  supplementOf: (end: string, breakMinutes: number) => number = () => 0,
 ): { text: string; tone: 'muted' | 'warning' } | null {
   const t = parseTimeInput(end);
   if (!t) return null;
@@ -279,7 +298,8 @@ export function recoveryEndNote(
   if (minutes === 0) return { text: `Must be after the start (${timeIn})`, tone: 'warning' };
   const brk = timerBreak(minutes, pausedOf(minutes), rule).break_minutes;
   const paid = minutes - brk;
-  let text = `${formatDuration(paid)}${brk ? ` after a ${minutesText(brk)} break` : ''} · ${formatMoney((paid / 60) * (payRate || 0))}`;
+  const eur = (paid / 60) * (payRate || 0) + supplementOf(t, brk);
+  let text = `${formatDuration(paid)}${brk ? ` after a ${minutesText(brk)} break` : ''} · ${formatMoney(eur)}`;
   if (isOvernight(timeIn, t)) text += ' (+1 day)';
   if (isLongShift(minutes)) return { text: `${text} — unusually long`, tone: 'warning' };
   return { text, tone: 'muted' };

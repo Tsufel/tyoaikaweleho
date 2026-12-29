@@ -1,9 +1,11 @@
 // The Timer card pet, derived from get_pet_stats (docs/V2_GAMIFICATION_PLAN.md).
 // Nothing here is stored: energy, level and pose all follow from the logged
 // hours, so editing an old entry simply changes the pet. Rest never punishes:
-// days the user doesn't usually work don't drain energy, and the pet only naps.
+// days the user doesn't usually work, time off and public holidays don't drain
+// energy, and the pet only naps.
 
 import type { PetKind, PetStats, WorkEntry } from '../../lib/api/types';
+import { holidayName } from '../../lib/holidays';
 import { fromIsoDate, toIsoDate } from '../../lib/time';
 
 export type PetPose = 'idle' | 'fly' | 'drowsy' | 'sleep';
@@ -41,23 +43,37 @@ export function usualWeekdays(days: PetStats['days']): number[] {
   return usual.length ? usual : WEEKDAYS;
 }
 
+/** Time off or a public holiday with no hours: a usual workday that counts
+ *  neither for the pet nor against it. */
+function dayFree(stats: Pick<PetStats, 'days' | 'off'>, d: Date): boolean {
+  const iso = toIsoDate(d);
+  return !((stats.days[iso] ?? 0) > 0) && (stats.off.includes(iso) || holidayName(d) !== null);
+}
+
 export interface Energy {
   /** 0–100. */
   pct: number;
   /** Hours in the last 7 days, today and the running shift included. */
   hours: number;
-  /** target × usual workdays in those 7 days. */
+  /** target × usual workdays in those 7 days, free ones left out. */
   goal: number;
 }
 
-/** Hours in the last 7 days against target × usual workdays. */
+/** Hours in the last 7 days against target × usual workdays; full after a week
+ *  entirely off. A running shift makes today a workday again. */
 export function energy(stats: PetStats, today: Date, targetHours: number, liveMinutes = 0): Energy {
   const target = Math.max(1, Number.isFinite(targetHours) && targetHours > 0 ? targetHours : 8);
   let minutes = Math.max(0, liveMinutes);
-  for (let k = 0; k < 7; k++) minutes += stats.days[toIsoDate(addDays(today, -k))] ?? 0;
+  const usual = new Set(usualWeekdays(stats.days));
+  let workdays = 0;
+  for (let k = 0; k < 7; k++) {
+    const d = addDays(today, -k);
+    minutes += stats.days[toIsoDate(d)] ?? 0;
+    if (usual.has(weekday(d)) && !(dayFree(stats, d) && !(k === 0 && liveMinutes > 0))) workdays++;
+  }
   const hours = minutes / 60;
-  const goal = target * usualWeekdays(stats.days).length;
-  return { pct: Math.min(100, Math.round((hours / goal) * 100)), hours, goal };
+  const goal = target * workdays;
+  return { pct: goal ? Math.min(100, Math.round((hours / goal) * 100)) : 100, hours, goal };
 }
 
 /** Lifetime hours needed to reach level n (level 1 from the start). */
@@ -111,7 +127,8 @@ export function petPose({ running, progress, now, stats }: PoseInput): PetPose {
   return 'idle';
 }
 
-/** No shift today nor on any of the last 3 usual workdays before it. */
+/** No shift today nor on any of the last 3 usual workdays before it. Free days
+ *  aren't workdays, so a holiday alone doesn't put the pet to sleep. */
 function restedDays(stats: PetStats, now: Date): boolean {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   if ((stats.days[toIsoDate(today)] ?? 0) > 0) return false;
@@ -119,7 +136,7 @@ function restedDays(stats: PetStats, now: Date): boolean {
   let seen = 0;
   for (let k = 1; k <= 28 && seen < 3; k++) {
     const d = addDays(today, -k);
-    if (!usual.has(weekday(d))) continue;
+    if (!usual.has(weekday(d)) || dayFree(stats, d)) continue;
     if ((stats.days[toIsoDate(d)] ?? 0) > 0) return false;
     seen++;
   }
@@ -153,16 +170,17 @@ export function pickLine(lines: string[], last: string | null, rand: () => numbe
 }
 
 /** Workdays at target in a row, ending today, by achievements.py's streak
- *  rules: Mon–Fri only (weekends neither count nor break it), a weekday below
- *  the target breaks it, and today doesn't break it before it is done. Only
- *  the 56 days in `days` are looked at, so a longer run reads as that cap. */
-export function currentStreak(days: PetStats['days'], targetHours: number, today: Date): number {
+ *  rules: Mon–Fri only (weekends, public holidays and time off with no hours
+ *  neither count nor break it), a weekday below the target breaks it, and
+ *  today doesn't break it before it is done. Only the 56 days in `days` are
+ *  looked at, so a longer run reads as that cap. */
+export function currentStreak(days: PetStats['days'], targetHours: number, today: Date, off: PetStats['off'] = []): number {
   const targetMin = Math.max(1, Number.isFinite(targetHours) && targetHours > 0 ? targetHours : 8) * 60;
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   let run = 0;
   for (let k = 0; k < 56; k++) {
     const d = addDays(start, -k);
-    if (weekday(d) >= 5) continue;
+    if (weekday(d) >= 5 || holidayName(d) !== null || dayFree({ days, off }, d)) continue;
     if ((days[toIsoDate(d)] ?? 0) >= targetMin) run++;
     else if (k > 0) break;
   }

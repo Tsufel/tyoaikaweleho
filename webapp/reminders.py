@@ -6,6 +6,7 @@ Texts are facts and a way out, never guilt, and each one comes once."""
 
 from datetime import datetime, timedelta
 
+import holidays
 import timer as timer_module
 from utils import format_duration
 
@@ -29,14 +30,15 @@ class Reminders:
         self._pause_shown: float | None = None   # when the pause shown began
         self._start_shown = None                 # the day it was shown for
 
-    def due(self, now: datetime, clock: dict | None, rules: dict, has_shift_on) -> list[dict]:
+    def due(self, now: datetime, clock: dict | None, rules: dict, has_shift_on,
+            is_day_off=lambda day: False) -> list[dict]:
         """[{kind, title, text}] to show now, each returned once. *clock* is
-        controller.clock(), *rules* storage.get_reminders(). *has_shift_on*
-        (day) reads data.json, so it's asked last; what it raises comes
-        through, and the reminder is tried again at the next call."""
+        controller.clock(), *rules* storage.get_reminders(). *is_day_off* and
+        *has_shift_on* (day) read data.json, so they're asked last; what they
+        raise comes through, and the reminder is tried again at the next call."""
         if clock is None:
             self._long_shown, self._pause_shown = False, None
-            return self._start(now, rules, has_shift_on)
+            return self._start(now, rules, has_shift_on, is_day_off)
         pauses = clock["pauses"]
         if pauses and pauses[-1][1] is None:
             return self._paused(now, clock, rules)
@@ -72,7 +74,7 @@ class Reminders:
                          f"(since {_day(since, now)}{since:%H:%M}). "
                          "Stopping it now ends it there."}]
 
-    def _start(self, now, rules, has_shift_on) -> list[dict]:
+    def _start(self, now, rules, has_shift_on, is_day_off) -> list[dict]:
         if not rules["start"]:
             return []
         h, m = map(int, rules["start_time"].split(":"))
@@ -82,6 +84,8 @@ class Reminders:
             if not at + START_AFTER <= now <= at + START_UNTIL:
                 continue
             if day.weekday() not in rules["start_days"] or self._start_shown == day:
+                continue
+            if holidays.is_holiday(day) or is_day_off(day):
                 continue
             if has_shift_on(day) or (day != now.date() and has_shift_on(now.date())):
                 continue   # asked again next time: that shift may be deleted

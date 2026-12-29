@@ -9,6 +9,7 @@ import pytest
 import storage
 from timer import WorkTimer
 from webapp.controller import ShiftController
+from webapp.results import entry_row
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 TYPES_TS = os.path.join(ROOT, "frontend", "src", "lib", "api", "types.ts")
@@ -68,6 +69,21 @@ def test_settings_match(ctrl):
     _assert_shape("UiPrefs", settings["ui_prefs"])
 
 
+def test_supplements_match(ctrl):
+    storage.save_settings({"supplements": [
+        {"name": "Evening", "days": [0], "from": "18:00", "to": "22:00", "unit": "eur",
+         "amount": 1.5, "since": "2026-01-01", "until": None}]})
+    _assert_shape("Supplement", ctrl._settings()["supplements"][0])
+
+
+def test_entry_row_matches():
+    row = entry_row(storage.WorkEntry(id="a", date="2026-09-23", job_shift="Sales",
+                                      time_in="09:00", time_out="17:00"))
+    base = set().union(*_ts_keys("WorkEntry"))
+    _assert_shape("EntryRow", {k: v for k, v in row.items()
+                               if k not in base - _ts_keys("EntryRow")[0]})
+
+
 def test_bootstrap_matches(ctrl):
     data = ctrl.bootstrap("2.0.0")["data"]
     _assert_shape("Bootstrap", data)
@@ -89,6 +105,57 @@ def test_dlc_status_matches(ctrl):
 
 def test_month_matches(ctrl):
     _assert_shape("MonthData", ctrl.list_month(2026, 9)["data"])
+
+
+def _assert_extended(interface: str, base: str, payload: dict):
+    """`interface X extends Base`: _ts_keys reads only X's own fields."""
+    own = {k: v for k, v in payload.items() if k not in _ts_keys(base)[0]}
+    _assert_shape(interface, own)
+    _assert_shape(base, {k: v for k, v in payload.items() if k not in own})
+
+
+def test_job_shifts_match(ctrl):
+    ctrl.set_job_shift_hidden("Sales", True)
+    r = ctrl.get_job_shifts()
+    assert set(r) - {"ok", "status", "message"} == {"all", "shifts"}
+    for row in r["all"]:
+        _assert_shape("JobShift", row)
+
+
+def test_time_off_matches(ctrl):
+    saved = ctrl.save_absence({"from": "23.9.2026", "to": "", "kind": "sick", "note": ""})
+    assert set(saved) - {"ok", "status", "message"} == {"absence", "absences"}
+    for row in [saved["absence"], *ctrl.list_absences()["absences"]]:
+        _assert_extended("AbsenceRow", "Absence", row)
+    for row in ctrl.list_month(2026, 9)["data"]["absences"]:
+        _assert_extended("AbsenceRow", "Absence", row)
+    gone = ctrl.delete_absence(saved["absence"]["id"])
+    assert set(gone) - {"ok", "status", "message"} == {"deleted", "absences"}
+    _assert_shape("Absence", gone["deleted"])
+    assert set(storage.ABSENCE_KINDS) == _ts_union("AbsenceKind")
+
+
+def test_balance_matches(ctrl):
+    storage.save_settings({"balance": {"enabled": True, "from": "2026-08-03", "day_minutes": 450,
+                                       "days": [0, 1, 2, 3, 4], "opening_minutes": 0}})
+    _assert_shape("BalanceRule", ctrl._settings()["balance"])
+    data = ctrl.get_balance()["data"]
+    _assert_shape("BalanceData", data)
+    _assert_shape("BalancePart", data["week"])
+    _assert_shape("BalancePart", data["month"])
+    assert data["months"]
+    for row in data["months"]:
+        _assert_extended("BalanceMonth", "BalancePart", row)
+
+
+def test_pet_stats_and_records_match(ctrl):
+    ctrl.save_entry({"date": "2026-09-22", "time_in": "08:00", "time_out": "16:00",
+                     "job_shift": "Sales"})
+    for interface, result in (("PetStats", ctrl.get_pet_stats()),
+                              ("RecordsData", ctrl.get_records())):
+        # the fields sit beside the envelope's own
+        _assert_shape(interface, {k: v for k, v in result.items()
+                                  if k not in ("ok", "status", "message")})
 
 
 # ── docs ─────────────────────────────────────────────────────────

@@ -8,7 +8,8 @@
   import { onMount, tick } from 'svelte';
   import wizard from '../../assets/wizard.webp';
   import { api, runFlow } from '../../lib/api';
-  import type { EntryDraft, EntryRow, OverlapRef, SaveUndo, WorkEntry } from '../../lib/api/types';
+  import { absenceText, dayOff, workdaysText } from '../../lib/absences';
+  import type { AbsenceRow, EntryDraft, EntryRow, OverlapRef, SaveUndo, WorkEntry } from '../../lib/api/types';
   import { fade, flip, fly, stagger } from '../../lib/motion';
   import { registerCommand, SHORTCUT_LABELS } from '../../lib/shortcuts';
   import { layoutPoint } from '../../lib/zoom';
@@ -62,6 +63,7 @@
     rangeExports,
     shortDate,
     summaryText,
+    supplementTitle,
     weekTotalText,
     type EditField,
     type EntryFilter,
@@ -70,6 +72,8 @@
   } from './entriesLogic';
   import EntryModal from './EntryModal.svelte';
   import MonthPicker from './MonthPicker.svelte';
+  import TimeOffEdit from './TimeOffEdit.svelte';
+  import TimeOffSheet from './TimeOffSheet.svelte';
 
   interface Editor {
     id: string;
@@ -112,6 +116,7 @@
 
   let tbody = $state<HTMLElement>();
   let importBtn = $state<HTMLButtonElement>();
+  let timeOffBtn = $state<HTMLButtonElement>();
   let importOpen = $state(false);
   let pickerOpen = $state(false);
   let exporting = $state(false);
@@ -313,6 +318,20 @@
       defaultDate: defaultEntryDate($viewMonth),
     });
     if (saved) await showSaved(saved);
+  }
+
+  async function addTimeOff() {
+    if (!(await closeEditor(true))) return;
+    const iso = defaultEntryDate($viewMonth);
+    const firstDay = dayOff($month?.absences ?? [], iso) ? null : iso;
+    await openSheet<{ firstDay: string | null }, null>(TimeOffSheet, { firstDay });
+  }
+
+  async function editTimeOff(row: AbsenceRow) {
+    if (!(await closeEditor(true))) return;
+    const done = await openSheet<{ row: AbsenceRow }, 'saved' | 'deleted' | null>(TimeOffEdit, { row });
+    // its row in the list, where the focus would go back to, is gone
+    if (done === 'deleted') setTimeout(() => timeOffBtn?.focus(), 0);
   }
 
   async function showSaved(saved: SavedEntry) {
@@ -556,19 +575,21 @@
     try {
       const target = await pickExportMonth();
       if (!target) return;
-      await showExport(await api.export_month(target.year, target.month), 'Timesheet');
+      await showExport(await api.export_month(target.year, target.month));
     } finally {
       exporting = false;
     }
   }
 
-  async function showExport(r: Awaited<ReturnType<typeof api.export_month>>, what: string) {
+  async function showExport(r: Awaited<ReturnType<typeof api.export_month>>) {
     if (r.ok) {
       if (r.status === 'saved' && r.path) {
         if (exportToast !== null) dismiss(exportToast);
-        exportToast = toast(`${what} saved to:\n${r.path}`, {
+        // after the path, `message` names the dates whose times couldn't be read
+        const text = r.message ?? `Saved to:\n${r.path}`;
+        exportToast = toast(text, {
           tone: 'success',
-          ms: 10000,
+          ms: text.includes('\n\n') ? 20000 : 10000,
           action: revealExport,
           label: 'Show in folder',
           undo: false,
@@ -590,7 +611,7 @@
     if (!(await closeEditor(true))) return;
     exporting = true;
     try {
-      await showExport(await api.export_range(pick.start, pick.end, pick.kind), 'Hours');
+      await showExport(await api.export_range(pick.start, pick.end, pick.kind));
     } finally {
       exporting = false;
     }
@@ -701,6 +722,7 @@
     const offs = [
       registerEditGuard(() => closeEditor(true)),
       registerCommand('entry.add', addEntry),
+      registerCommand('absence.add', addTimeOff),
       registerCommand('entry.edit', editEntry),
       registerCommand('entry.delete', deleteEntry),
       registerCommand('entry.duplicate', duplicateEntry),
@@ -749,6 +771,9 @@
       >
         Import
       </Button>
+      <Button variant="secondary" icon="calendar" bind:el={timeOffBtn} aria-haspopup="dialog" tooltip="Holidays, sick leave and other days off" onclick={addTimeOff}>
+        Time off
+      </Button>
       <Button variant="primary" glow icon="plus" tooltip={{ text: 'Add a shift by hand', kbd: SHORTCUT_LABELS['entry.add'] }} onclick={addEntry}>
         Add entry
       </Button>
@@ -784,6 +809,20 @@
 
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="scroller" onwheel={onWheel}>
+    {#if $month?.absences?.length && !filtering}
+      <ul class="time-off" aria-label="Time off in {label}">
+        {#each $month.absences as a (a.id)}
+          <li>
+            <button type="button" aria-haspopup="dialog" title={a.note || undefined} onclick={() => editTimeOff(a)}>
+              <Icon name="calendar" size={15} />
+              <span class="off-what">{absenceText(a, false)} · {workdaysText(a.workdays)}</span>
+              {#if a.note}<span class="off-note">{a.note}</span>{/if}
+              <Icon name="edit" size={14} class="off-edit" />
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
     {#if $monthError && !$month}
       <div class="state" role="alert" in:fade>
         <Icon name="error" size={28} />
@@ -802,8 +841,9 @@
         <p class="hint">{EMPTY_HINT}</p>
         <div class="empty-actions">
           <Button variant="primary" icon="plus" onclick={addEntry}>Add entry</Button>
+          <Button variant="secondary" icon="calendar" onclick={addTimeOff}>Add time off</Button>
           {#if !isSameMonth($viewMonth, new Date())}
-            <Button variant="secondary" icon="calendar" onclick={() => goToCurrentMonth()}>
+            <Button variant="ghost" onclick={() => goToCurrentMonth()}>
               Back to {monthLabel(new Date().getFullYear(), new Date().getMonth() + 1)}
             </Button>
           {/if}
@@ -894,7 +934,7 @@
                   </td>
                 {/each}
                 <td class="c-hours num">
-                  {hours(e)}{#if e.break_minutes}<span class="brk" title={breakTitle(e)} role="img" aria-label={breakTitle(e)}>−{e.break_minutes}</span>{/if}
+                  {hours(e)}{#if e.break_minutes}<span class="brk" title={breakTitle(e)} role="img" aria-label={breakTitle(e)}>−{e.break_minutes}</span>{/if}{#if e.supplement}{@const extra = supplementTitle(e, $month?.pay_rate ?? 0)}<span class="brk" title={extra} role="img" aria-label={extra}>+{formatMoney(e.supplement)}</span>{/if}
                 </td>
               {:else if row.kind === 'week'}
                 <td colspan="5">
@@ -1093,6 +1133,61 @@
     scrollbar-gutter: stable;
   }
 
+  .time-off {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0 0 8px;
+    padding: 3px 0 0;
+    list-style: none;
+  }
+  .time-off button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 34px;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-sm);
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease-out);
+  }
+  .time-off button:hover {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+  .time-off button:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--focus-ring);
+  }
+  .time-off :global(svg) {
+    flex: none;
+    color: var(--accent-text);
+  }
+  .off-what {
+    font-weight: 600;
+  }
+  .off-note {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+  }
+  .time-off :global(.off-edit) {
+    margin-left: auto;
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+  .time-off button:is(:hover, :focus-visible) :global(.off-edit) {
+    opacity: 1;
+  }
+
   table {
     width: 100%;
     border-collapse: separate;
@@ -1218,6 +1313,7 @@
     }
   }
   .brk {
+    display: inline-block; /* a supplement goes on a second line whole */
     margin-left: 5px;
     color: var(--text-muted);
     font-size: var(--fs-xs);

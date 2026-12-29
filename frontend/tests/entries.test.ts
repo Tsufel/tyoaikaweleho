@@ -53,6 +53,7 @@ const row = (id: string, date: string, week_key: string, minutes = 480): EntryRo
   break_minutes: 0,
   break_auto: false,
   rate: null,
+  supplement: 0,
   overnight: false,
   display_date: date,
   time_out_display: '17:00',

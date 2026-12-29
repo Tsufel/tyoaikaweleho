@@ -95,7 +95,7 @@ current state (e.g. a different shift is now running) it returns
 |---|---|---|---|
 | `stop_shift` | `timer_stop` source `shortcut` (F5) | `stop` "Yes", `keep` "No" | `stop` / `keep`; icon warning when >14 h |
 | `long_shift` | `timer_stop` source `button` or `tray`, elapsed >14 h and <24 h | `stop`, `keep` | `stop` / `keep` |
-| `over_24h` | `timer_stop` any source, elapsed ≥24 h | `save` "Save until HH:MM", `discard` (danger), `keep` "Keep running" | `keep` / `keep` |
+| `over_24h` | `timer_stop` any source, elapsed ≥24 h | `save` "Save until HH:MM", `discard` (danger), `keep` "Keep running" ("Keep paused" while paused) | `keep` / `keep` |
 | `discard_shift` | after `over_24h=discard`; `recovery_resolve('discard')`; `timer_discard` | `discard` (danger), `cancel` | `cancel` / `cancel` |
 | `start_ahead` | `timer_start` mode `at`, picked time 0–6 h ahead of now | `now` "Start now (HH:MM)", `earlier` "From yesterday/today HH:MM", `cancel` | `now` / `cancel` |
 | `start_backdate` | `timer_start` mode `at`, resolved start ≥6 h behind now (not asked after `start_ahead`); `timer_adjust` moving the start earlier to ≥6 h behind (token = old `start_iso`, only `earlier` and `cancel` "Keep HH:MM", default `cancel`) | `now` "Start now (HH:MM)", `earlier` "From yesterday/today HH:MM", `cancel` | `now` / `cancel`; icon warning |
@@ -105,6 +105,7 @@ current state (e.g. a different shift is now running) it returns
 | `close_running` | `close_app` while a shift runs | `stop_close` "Stop, save & close", `close` "Close anyway", `cancel` "Stay open" | `stop_close` / `cancel` |
 | `remove_dlc` | `dlc_remove` | `remove` (danger), `cancel` | `cancel` / `cancel` |
 | `restore_backup` | `restore_backup` | `restore` "Restore" (danger), `cancel` | `cancel` / `cancel`; icon warning |
+| `rename_shift` | `rename_job_shift` when saved entries have the old name | `everywhere` "Rename everywhere", `list` "Only in the list" (not offered for a hidden shift, whose `everywhere` reads "Rename"), `cancel` | `everywhere` / `cancel` |
 
 Messages are the v1.3 texts (see `ui/timer_panel.py`, `ui/dialogs.py`,
 `ui/main_window.py`). `details` carries machine values for custom renderers:
@@ -186,9 +187,22 @@ The current shift must never be lost:
 |---|---|---|
 | `get_settings()` | — | `R<{settings: Settings, shifts: string[]}>` |
 | `save_settings(draft)` | `SettingsDraft` | `R<{settings: Settings, shifts: string[]}>` §6.9 |
-| `add_job_shift(name)` | `string` | `R<{added: boolean, shifts: string[]}>`; `added:false` + message `"'X' is already in the shift list."` when present (case-insensitive); `invalid` when blank |
+| `add_job_shift(name)` | `string` | `R<{added: boolean, shifts: string[]}>`; `added:false` + message `"'X' is already in the shift list."` when present (case-insensitive); `invalid` when blank. A hidden name is shown again. `added:true` emits `data:changed {reason:'shifts'}` |
+| `get_job_shifts()` | — | `ok{all: JobShift[], shifts: string[]}` (§8), for Settings → Job shifts. Read-only |
+| `rename_job_shift(name, new_name, confirm?)` | `string`, `string`, answers | needs `rename_shift` when entries have the old name; then `saved{all, shifts}` §6.9a. `ok` when nothing changes; `invalid(field:'new_name')` when blank, over 100 characters or with control characters; `error(not_found)` when `name` isn't in the list any more; `error(stale)` when the entries changed while asking; `error(save_failed)` |
+| `set_job_shift_hidden(name, hidden)` | `string`, `boolean` | `saved{all, shifts}` / `ok` (already so) / `invalid(field:'name')` for the last visible shift / `error(not_found\|save_failed)` §6.9a |
+| `reorder_job_shifts(names)` | `string[]`: every visible name, in the new order | `saved{all, shifts}` / `invalid(field:'names')` when they aren't exactly the visible ones / `error(save_failed)` |
 | `save_ui_prefs(prefs)` | `Partial<UiPrefs>` | `R<{settings: Settings}>` — instant toggles (Lulz/Lulz sound/Reduce effects/Liquid glass/UI zoom) that do not go through the Settings Save button |
 | `set_autostart(on)` | `boolean` | `saved{settings: Settings}` / `invalid(field:'autostart')` / `error(save_failed)` (only the installed app can be started with Windows). Written at once, not with the Settings Save button: Windows keeps it, data.json doesn't |
+
+### Time off & time balance
+| method | params | returns |
+|---|---|---|
+| `list_absences()` | — | `ok{absences: AbsenceRow[]}` (§8), by date. Read-only |
+| `save_absence(draft)` | `AbsenceDraft` (id absent = add) | `saved{absence: AbsenceRow, absences: AbsenceRow[]}` / `invalid(field: from\|to\|kind\|note)` / `error(not_found\|save_failed)` §6.9b |
+| `delete_absence(id)` | `string` | `ok{deleted: Absence, absences}`, no question / `error(not_found\|save_failed)` §6.9b |
+| `restore_absence(absence)` | a `deleted` from `delete_absence` | `saved{absence, absences}` with the same id / `invalid(field:'from')` when its days have been taken since / `invalid(field:'absence')` when it isn't one / `error(save_failed)` |
+| `get_balance()` | — | `ok{data: BalanceData}` (§10.4), also while the balance is off. Read-only |
 
 ### Your data (Settings → Your data)
 | method | params | returns |
@@ -230,17 +244,17 @@ their own pruning; `manual-*` and `pre-restore-*` are never pruned.
 |---|---|---|
 | `get_achievements()` | — | `R<{items: Achievement[], newly: string[], first_run: boolean}>` (§10.1). Read-only |
 | `ack_achievements(ids)` | `string[]` of catalogue ids | `R<{}>`; stores the met ones (unmet ids are skipped; `[]` still ends the first run); `invalid(field:'ids')` for anything else; `save_failed` |
-| `get_pet_stats()` | — | `R<{lifetime_minutes, days: {IsoDate: minutes}}>` (§10.2). Read-only |
+| `get_pet_stats()` | — | `R<{lifetime_minutes, days: {IsoDate: minutes}, off: IsoDate[]}>` (§10.2). Read-only |
 | `get_records()` | — | `R<RecordsData>` (§10.3): personal records for the Hall of fame. Read-only |
 
 ### Import / export / OCR
 | method | params | returns |
 |---|---|---|
-| `export_month(year, month)` | ints | Native save dialog (initial `Hours {Month YYYY}.xlsx`, `.xlsx`). `cancelled` / `saved{path}` / `error(file_locked\|internal)` with v1.3 messages. Uses stored format / include-pay / pay rate. |
-| `export_range(start, end, kind)` | `IsoDate`, `IsoDate`, `'xlsx'\|'csv'` | Export a date range (inclusive). A bad range (end before start, over ~10 years) or kind gives `invalid(field:'range'\|'kind')` without a dialog. Otherwise a native save dialog (initial `Hours 1.1.–31.12.2026.csv`, or `Hours 1.12.2025–31.1.2026.xlsx` across a year; the extension is added when missing). `cancelled` / `saved{path}` / `error(file_locked\|internal)`. `xlsx` is the Simple sheet for the range (stored include-pay and rate). `csv` is `Date;Shift;Start;End;Hours[;Earnings]` with `;` separators, decimal comma (`7,50`), dates as `2.3.2026`, UTF-8 with BOM and CRLF, so Finnish Excel opens it in columns; a running shift has no end or hours. **Show in folder** (`reveal_export`) finds it too. |
+| `export_month(year, month)` | ints | Native save dialog (initial `Hours {Month YYYY}.xlsx`, `.xlsx`). `cancelled` / `saved{path}` / `error(file_locked\|internal)` with v1.3 messages. Uses stored format / include-pay / pay rate. A shift whose stored times or date can't be read doesn't stop the export: it's in the file as text and counts as 0 hours, and `message` ends with a paragraph naming the dates ("Could not read the times on 5.3.2026. …"), so show `message`. |
+| `export_range(start, end, kind)` | `IsoDate`, `IsoDate`, `'xlsx'\|'csv'` | Export a date range (inclusive). A bad range (end before start, over ~10 years) or kind gives `invalid(field:'range'\|'kind')` without a dialog. Otherwise a native save dialog (initial `Hours 1.1.–31.12.2026.csv`, or `Hours 1.12.2025–31.1.2026.xlsx` across a year; the extension is added when missing). `cancelled` / `saved{path}` / `error(file_locked\|internal)`. `xlsx` is the Simple sheet for the range (stored include-pay and rate). `csv` is `Date;Shift;Start;End;Hours[;Earnings]` (supplements included in Earnings) with `;` separators, decimal comma (`7,50`), dates as `2.3.2026`, UTF-8 with BOM and CRLF, so Finnish Excel opens it in columns; a running shift has no end or hours. Unreadable times and dates as for `export_month`. **Show in folder** (`reveal_export`) finds it too. |
 | `reveal_export()` | — | Opens Explorer with the last file `export_month` saved this session selected (its folder if the file is gone). `ok` / `error(not_found)` (nothing exported yet, or the folder is gone) / `error(internal)`. The export toast's **Show in folder** calls it. |
-| `import_excel()` | — | Native multi-open dialog (`*.xlsx *.xlsm`; openpyxl can't read `.xls`, which gets an error line saying to save it as `.xlsx`). `cancelled` / `ok{imported, skipped, files, errors: string[], notes: string[]}`. Lines name the file by its base name. `notes` says why a file gave nothing (no dated rows, or dates with unreadable start times). Column A takes date cells, the Full export's own `Mon 02 Mar 2026` text or a typed date with a year; times take time cells, day fractions, `9:30`, `9.30` and `930`; anything that isn't a valid time is skipped, never clamped. Each file's new rows are written in one save, after a copy to `backups/pre-import-<timestamp>.json` (newest 5 kept); a failed copy skips that file into `errors`. |
-| `ocr_pick_and_extract()` | — | Native multi-open dialog (images). `cancelled` / `error(dlc_unavailable)` / `error(ocr_failed, errors)` when nothing extracted and errors / `ok{candidates: OcrCandidate[], errors}` (empty `candidates` → "No entries found") |
+| `import_excel()` | — | Native multi-open dialog (`*.xlsx *.xlsm`; openpyxl can't read `.xls`, which gets an error line saying to save it as `.xlsx`). `cancelled` / `ok{imported, skipped, files, errors: string[], notes: string[]}`. Lines name the file by its base name. `notes` says why a file gave nothing (no dated rows, or dates with unreadable start times). Column A takes date cells, the Full export's own `Mon 02 Mar 2026` text or a typed date with a year; times take time cells, day fractions, `9:30`, `9.30` and `930`; anything that isn't a valid time is skipped, never clamped. A break is a number of minutes, a time cell, or text like `30 min`, `1h 30min`, `1:30` and `0:30:00`; a break that can't be read, or isn't shorter than its shift, is imported as none and `notes` names the rows. Each file's new rows are written in one save, after a copy to `backups/pre-import-<timestamp>.json` (newest 5 kept); a failed copy skips that file into `errors`. |
+| `ocr_pick_and_extract()` | — | Native multi-open dialog (images). `cancelled` / `error(dlc_unavailable)` / `error(ocr_failed, errors)` when nothing extracted and errors / `ok{candidates: OcrCandidate[], errors}` (empty `candidates` → "No entries found"). `job_shift` is the longest of the user's own visible shifts that stands in the line, else what the add-on read (it only knows a fixed list of names, else the default shift). |
 | `ocr_save(rows)` | `OcrRow[]` (checked rows only, trimmed) | `R<{imported, skipped, invalid_skipped}>` status `saved` / `error(save_failed)`. Rows missing date or time_in are skipped and counted in `invalid_skipped` (v1.3 "Rows skipped" warning). |
 
 ### Updates & DLC
@@ -266,7 +280,8 @@ Order of checks (port of `TimerPanel.stop` / `toggle`):
    `"Shift under a minute — not saved"`.
 4. Elapsed ≥ 24 h → `needs_confirm(over_24h)` (capped end = start + 8 h,
    `details.capped_end`).
-   - `keep` → `cancelled`.
+   - `keep` → `cancelled`. While the shift is paused, this question and the
+     one in step 5 say "was paused after Xh YYm" and "Keep paused" instead.
    - `discard` → `needs_confirm(discard_shift)`; `discard` → clear session →
      `discarded`, message `"Shift discarded"`; `cancel` → `cancelled`.
    - `save` → time_out = capped end; go to 6.
@@ -502,7 +517,10 @@ Native close → Python `closing` handler cancels it and emits
 1. If a modal is open: restore/focus the window and that modal; stop.
 2. `editGuard.commitEdits()`; false → stop.
 3. `runFlow(api.close_app)`:
-   - Not running → placement saved, window destroyed.
+   - Not running → placement saved, window destroyed. That includes a shift
+     stopped from the tray menu while `close_running` was on screen: any answer
+     but `cancel` then closes. The question is out of date by then, so the page
+     listens for `timer:changed` with `running: false` while it is open.
    - Running → `needs_confirm(close_running)` ("A shift is running (started
      HH:MM, Xh YYm ago). …"; while paused "A shift is paused (started HH:MM,
      paused since HH:MM). …"). `cancel` → `cancelled`. `close` → quit (session
@@ -525,12 +543,68 @@ minutes and shorter than the shift it's for."; `invalid(target_hours)` (must be 
 minutes." (exact keys `enabled` bool, `mode`, `step` int; nothing is written);
 `invalid(reminders)` "The reminder time must be a time like 09:00." / "Choose
 at least one day for the reminder." / "Remind after a whole number of hours, 1
-to 23." (exact keys, see §8);
+to 23." (exact keys, see §8); `invalid(balance)` "The balance needs a date to
+count from (e.g. 1.1.2027)." / "Hours per day must be more than 0 and at most
+24." / "Choose at least one workday." / "The starting balance can be at most
+1000 hours either way." (exact keys, see §8); `invalid(supplements)`, the
+whole list, nothing written: "There can be at most 20 supplements." / "Give each
+supplement a name of at most 40 characters, with no control characters." / and,
+after the supplement's name and ": ", "Choose at least one day." / "The start
+must be a time like 18:00." / "The end must be a time like 22:00." / "The amount
+must be more than 0, and at most 1000 € an hour or 500 %." / "Give the first day
+it applies (e.g. 1.1.2027)." / "The last day must be a date, and not before the
+first." (exact keys, see §8);
 OSError → `error(save_failed)` "Settings could not be written: …". OK →
 `saved{settings, shifts}`. Back/Esc with unsaved changes asks "Save changes?"
 (frontend, yes/no/cancel); leaving without saving reverts the appearance
 preview via `set_theme`. Pay rate is shown with `repr`-style shortest text
 (`20.125` stays `20.125`) — `Settings.pay_rate_text`.
+
+### 6.9a Job shifts
+`shifts.txt` is the list: the visible names in display order, and still fine
+to edit in Notepad. `data.json` only adds `hidden_shifts: string[]`. Visible =
+the file's names, then names saved entries have that are neither in the file
+nor hidden; a name in the file is visible even when it is also in
+`hidden_shifts`. Names are the same when only case or outer spaces differ.
+Every change is written at once. A rename or a hide writes `data.json` first,
+adding or showing a name `shifts.txt` first, so a failure in between leaves a
+name visible, never lost.
+
+- **Rename.** `everywhere` changes every entry in one save. `list` leaves the
+  entries and hides the old name, or it would come back through them. A
+  `new_name` that is another shift already makes the two one, under that
+  shift's own spelling, and the question says so (without entries on the old
+  name nothing is asked). A hidden shift stays hidden, unless merged into a
+  visible one. The stored default, the running shift and an unfinished shift
+  waiting for recovery follow, whichever answer.
+- **Hide.** Entries keep the name. One that neither an entry nor the open
+  shift has is simply removed. Hiding the stored default clears it.
+- `Settings.default_job_shift` is the stored one (`''` = none, on purpose);
+  never set, or hidden: the first visible shift.
+
+`saved` (and `error(save_failed)`, as `data.json` may have been written by
+then) emits `data:changed {reason:'shifts'}` + `timer:changed`. A Settings
+form that is open holds its own `default_job_shift`: take the new one, or
+Save writes the old name back.
+
+### 6.9b Time off
+`absences` in data.json: date ranges with both ends included, sorted by `from`.
+Rows this version can't read are skipped and stay in the file; keys it doesn't
+know survive an edit, a delete and its Undo. Time off never adds hours, shifts
+or money, and isn't on exported sheets.
+
+`save_absence` takes dates as typed (`parse_date_input`: `5.7.2027`, `5.7.`,
+ISO). An empty `to` is one day; a `to` without a year is in the year of `from`.
+- `invalid(from)`: "Enter the first day (e.g. 5.7.2027)."; more than 10 years
+  back or 3 years ahead; or a day is taken: "Holiday 5.–16.7.2027 is already on
+  those days." (an edited row's own days are free).
+- `invalid(to)`: "Enter a last day on or after the first (e.g. 16.7.2027).";
+  over 3 years ahead; or over 366 days at a time.
+- `invalid(kind)`, and `invalid(note)` as for an entry's note.
+
+A change emits `data:changed {reason:'absence'}` + `timer:changed` (for
+`day_off`). Where it counts: no start reminder (§8 `reminders`), streaks (§9),
+the pet (§10.2), the balance (§10.4).
 
 ### 6.10 Updates / DLC
 Startup: Python checks in the background and emits `update:available`
@@ -576,19 +650,30 @@ Bootstrap = {
   than the shift, and `break_auto` says it came from the rule; both stored only
   when set).
 - `EntryRow = WorkEntry + {minutes: number|null, gross_minutes: number|null,
-  rate: number|null, overnight, display_date ("Tue 23 Sep 2026"),
+  rate: number|null, supplement, overnight, display_date ("Tue 23 Sep 2026"),
   time_out_display ("06:00 +1"), week_key ("2026-W39"), note ("" when none),
   break_minutes (0 when none), break_auto}`. `minutes` is **paid** time, the
   clock time `gross_minutes` without the break; `rate` is the one on the
-  entry's date (null while the settings can't be read). Every total of minutes
-  in this document is paid time, and earnings are summed entry by entry.
+  entry's date (null while the settings can't be read), and `supplement` the
+  euros the supplements (`Settings.supplements`) add to `minutes / 60 * rate`,
+  to the cent, 0 without any. Every total of minutes in this document is paid
+  time, and earnings are summed entry by entry, supplements included (added up
+  unrounded, so a total can differ by a cent from the rows' `supplement`s).
   `list_month` rows also carry `overlap: boolean` (overlaps another saved
   entry, including one from the day before) — the list shows a ⚠ by the date —
   and `overlap_with: WorkEntry[]`, the entries it overlaps (empty when none);
   the ⚠ names them and jumps to the first.
+- `JobShift {name, hidden, uses}`: a row of Settings → Job shifts, `uses` = how
+  many entries have it. `all` lists the visible ones in display order, then the
+  hidden; `shifts` the visible names.
+- `Absence {id, from, to, kind, note}`: time off (§6.9b), `kind`
+  `'holiday'|'sick'|'flex'|'other'` ("Holiday", "Sick leave", "Flex day",
+  "Other day off"), `note` `""` when none. `AbsenceRow = Absence + {workdays}`:
+  its days on the work week (`balance.days`) that aren't public holidays.
 - `TimerState {running, start_iso, start_epoch_ms, job_shift, default_job_shift,
-  default_start_time, pay_rate, recovery_pending, pauses}` — idle: start fields
-  null, `pauses` empty.
+  default_start_time, pay_rate, recovery_pending, pauses, day_off}` — idle: start fields
+  null, `pauses` empty. `day_off: AbsenceKind|null` is today's time off, for the
+  idle line.
   The JS clock ticks from `start_epoch_ms`; Python is authoritative on stop.
   `pauses: [startMs, endMs|null][]` in time order, epoch ms like
   `start_epoch_ms`; the shift is paused when the last one's end is null.
@@ -601,7 +686,9 @@ Bootstrap = {
   export_include_names:false, employee_name:'', manager_name:'',
   rounding:{enabled:false, mode:'nearest', step:30},
   reminders:{long:true, long_hours:10, start:false, start_time:'09:00',
-  start_days:[0,1,2,3,4]}, autostart:{available, on},
+  start_days:[0,1,2,3,4]}, balance:{enabled:false, from: IsoDate,
+  day_minutes:450, days:[0,1,2,3,4], opening_minutes:0},
+  supplements: Supplement[], autostart:{available, on},
   ui_prefs: {lulz:false, reduce_effects:false, lulz_sound:false,
   liquid_glass:false, target_hours:8, pet:'off', pet_name:'', pet_hint_seen:false,
   pet_skin:'classic', zoom:100, tray_icon:true, close_to_tray:false}}`. `pet_skin` is `'classic'|'cosmic'|'neon'|'gilded'|'legend'`
@@ -629,8 +716,28 @@ Bootstrap = {
   `long_hours` (1–23) since the start, breaks included, and once per pause
   after an hour paused. `start`: on `start_days` (0 = Monday, sorted, at least
   one while `start` is on), between 15 minutes and 4 hours after `start_time`
-  (`HH:MM`), when no timer runs and no shift is saved for the day. Read and
-  saved like `rounding`.
+  (`HH:MM`), when no timer runs and no shift is saved for the day. Never on a
+  day off or a public holiday. Read and saved like `rounding`.
+  `balance` is Settings → Time balance (§10.4), counted from `from` (default the
+  1st of this month): `day_minutes` (1–1440) are expected on each of `days`
+  (0 = Monday, sorted, at least one), `opening_minutes` (signed, within ±60 000)
+  is carried over. `days` is the work week for time off (`workdays`) even while
+  the balance is off. A bad stored value reads as the default, whole.
+  `supplements` is Settings → Supplements, `[]` until the user adds one:
+  `Supplement {name, days, from, to, unit:'eur'|'percent', amount, since,
+  until: IsoDate|null}`, at most 20, in the user's order. `name` is 1–40
+  characters, trimmed with inner whitespace collapsed; `days` 0 = Monday to
+  6 = Sunday and 7 = public holidays (sorted, at least one). `from`/`to` are
+  `HH:MM`; a `to` that isn't after `from` is on the next day, so `00:00` to
+  `00:00` is the whole day. `amount` is euros an hour, or percent of the
+  hourly rate on the shift's date (above 0, at most 1000 or 500). The date the
+  window starts on decides: its weekday, whether it is a public holiday, and
+  `since` ≤ it ≤ `until`. Rules that overlap add up, and an unpaid break is
+  shared out evenly over the shift (`PayRates.extra` in utils.py and
+  `lib/supplements.ts`, both checked against
+  `tests/fixtures/supplements.json`). A draft sends the whole list, or leaves
+  it out to keep it. A bad rule in data.json is left out here but stays in the
+  file.
   `autostart` is Start with Windows as Windows has it: `available` is false
   when the app isn't installed (or it can't be read). Changed by
   `set_autostart`, never by `save_settings`.
@@ -665,7 +772,8 @@ MonthData = { year, month, label: "October 2026", pay_rate,
   entries: EntryRow[],          // sorted by date, time_in
   weeks: WeekGroup[],           // ISO-week groups, sorted by (iso_year, week)
   total_minutes, earnings,
-  holidays?: Record<IsoDate, string> } // Finnish public holidays this month
+  holidays?: Record<IsoDate, string>,  // Finnish public holidays this month
+  absences?: AbsenceRow[] }            // time off touching this month, by date
 WeekGroup = { key:"2026-W39", iso_year, week, entry_ids: string[],
   minutes, earnings }
 ```
@@ -675,7 +783,10 @@ Easter (Pitkäperjantai to 2. pääsiäispäivä), Vappu, Helatorstai, Juhannusa
 and -päivä, Pyhäinpäivä, Itsenäisyyspäivä and Jouluaatto to Tapaninpäivä; two
 on one date are joined with " / ". The table marks rows on a holiday, with the
 name as a tooltip. Holidays on a weekday neither count toward nor break the
-workday streak (`streak_5`, `streak_10`, Hall of fame), like weekends. Export: on the 1st–5th, viewing
+workday streak (`streak_5`, `streak_10`, Hall of fame), like weekends. Time off
+with no hours is the same; a day off that was worked counts like any other day.
+A week in which every workday was free doesn't break `weeks_4` / `weeks_12`.
+An `AbsenceRow` here is whole, also when it goes on past the month. Export: on the 1st–5th, viewing
 the current month, Export first asks "Export which month?" with last month as
 the default when last month has shifts; exporting a month with no shifts asks
 first. After a save the toast offers **Show in folder** (`reveal_export`).
@@ -727,7 +838,9 @@ and pop up after the shift ends.
 
 `lifetime_minutes` sums every closed shift up to today; `days` has the minutes per
 start date for the last 56 days (today included, empty days left out). Open and
-future entries don't count, as for achievements. The frontend derives the pet
+future entries don't count, as for achievements. `off` has the days of time off in
+the same 56 days, in order, worked or not: one with no minutes in `days` should ask
+nothing of the pet, like a public holiday. The frontend derives the pet
 from it (`views/pet/petLogic.ts`): energy = hours in the last 7 days ÷ (target ×
 usual workdays in those 7 days), usual workdays being the weekdays worked on at
 least twice in the 8 weeks; level n needs 10·(n−1)^1.5 lifetime hours (level 1 at 0 h); the running
@@ -752,10 +865,31 @@ zero-length, not dated after today, each on its start date (so an overnight
 shift's 02:40 finish is `next_day` and beats a 23:00 one). Ties go to the
 earliest. Weeks are ISO weeks, so one can span two months or two years.
 `streak` follows `streak_5`'s rules with the `target_hours` UI pref: Mon–Fri
-only, weekends neither count nor break it, a weekday below target breaks it,
+only, weekends, public holidays and time off with no hours neither count nor
+break it, a weekday below target breaks it,
 and today doesn't break `current` before it is done. Every record is `null`
 (streaks 0) until something counts. The Achievements sheet shows it as the
 Hall of fame and asks on the same triggers as achievements.
+
+### 10.4 `get_balance` payload
+
+```ts
+BalanceData = { enabled, from: IsoDate,
+  as_of: IsoDate,                               // the last day counted
+  opening_minutes, balance_minutes,             // signed
+  week: {worked, target}, month: {worked, target},  // the current ones, minutes
+  months: [{key: '2026-12', label: 'December 2026', worked, target, balance}] }
+```
+`balance.py`, worked out on every call. Balance = opening + worked − target over
+`from` … yesterday, plus today once today's hours reach today's target (so on a
+day with no target, today always counts). Worked = paid minutes of closed
+shifts on their start date; the running shift counts once it's saved. The target
+of a day is `day_minutes` on `days`, and 0 on other days, on public holidays and
+on `holiday`, `sick` and `other` time off; a `flex` day keeps it, which is what
+uses up the balance. `week`, `month` and `months` cover the same days, so none
+before `from`. `months` are the last 12 counted, oldest first, ending with this
+month; `balance` is the running balance when the month ended, or as of now. With
+`from` still ahead it is empty and the balance is the opening one.
 
 ## 11. Events (Python → JS)
 
@@ -775,7 +909,7 @@ payload}}))`, emitted only by the `EventBus` pump thread. Subscribe with
 | `dlc:status` | `DlcStatus` |
 | `timer:changed` | `TimerState` — any timer change not initiated by the awaiting call (e.g. stop during close, or the tray menu) |
 | `timer:stop-requested` | `{}` — Stop in the tray menu needs an answer: the window is open, run the page's normal STOP |
-| `data:changed` | `{reason: 'import'\|'ocr'\|'recovery'\|'restore'\|'restore_backup'\|'timer'}` — refetch month/stats (`timer`: a shift saved from the tray menu) |
+| `data:changed` | `{reason: 'absence'\|'import'\|'ocr'\|'recovery'\|'restore'\|'restore_backup'\|'shifts'\|'timer'}` — refetch month/stats (`timer`: a shift saved from the tray menu; `shifts`: the job shift list, and maybe names in entries: refetch `get_job_shifts` too; `absence`: time off, refetch `list_absences` and `get_balance` too) |
 
 ## 12. Frontend file ownership
 
@@ -879,6 +1013,7 @@ foundation-owned stores/registries below; ask the foundation owner for changes.
   `commitEdits()`.
 - `shortcuts.ts`: `registerCommand(name, fn)`; foundation binds keys. Names:
   `timer.toggle` (F5), `timer.pause` (F6), `entry.add` (Ctrl+N), `entry.edit` (Enter/F2),
+  `absence.add` (command palette only),
   `entry.delete` (Delete), `undo` (Ctrl+Z), `export` (Ctrl+E), `import.menu`
   (Ctrl+I), `settings.open` (Ctrl+,), `month.prev` (Ctrl+←/PgUp),
   `month.next` (Ctrl+→/PgDn), `month.current` (Ctrl+Home), `settings.save`
@@ -945,20 +1080,12 @@ through untouched.
 **Shapes (2.3)**
 
 - `Settings` gains `employee_name`, `manager_name` (≤ 60, cleaned like
-  `pet_name`; **shipped early**, see §8) and `job_shifts: [{name, hidden}]`;
-  `shifts: string[]` keeps listing the visible ones.
+  `pet_name`; **shipped early**, see §8).
+- The shift manager **shipped early** too: `get_job_shifts`,
+  `rename_job_shift`, `set_job_shift_hidden`, `reorder_job_shifts` (§5, §6.9a).
 
 **Methods (2.3)**
 
 | method | params | returns |
 |---|---|---|
-| `rename_shift(old, new, confirm?)` | `string`, `string`, answers | needs `rename_shift` when entries use `old`; `R<{shifts, renamed_entries}>`; `invalid` when blank or a duplicate |
-| `set_shift_hidden(name, hidden)` | `string`, `boolean` | `R<{settings: Settings, shifts}>` |
-| `reorder_shifts(names)` | `string[]` (every name, new order) | `R<{settings: Settings, shifts}>`; `invalid` if the set differs |
 | `export_range(start, end, kind)` | `IsoDate`, `IsoDate`, `'xlsx'\|'csv'` | **Shipped early**, see §5 Import / export / OCR. `export_month` stays |
-
-**Confirm kinds**
-
-| kind | asked by | options (id) | default / cancel |
-|---|---|---|---|
-| `rename_shift` (2.3) | `rename_shift` when N entries use the old name | `everywhere` "Rename everywhere", `list_only` "Only in the list", `cancel` | `everywhere` / `cancel` |

@@ -1,8 +1,9 @@
 // Port of achievements.py for the dev mock (mock.ts). Keep the rules in step
 // with the Python engine; tests/test_achievements.py is the spec.
 
-import type { Achievement, AchievementTier, PayRateRow, PetStats, WorkEntry } from './types';
+import type { Achievement, AchievementTier, PayRateRow, PetStats, Supplement, WorkEntry } from './types';
 import { earningsOf, PAY_RATES_START, rateOn } from '../pay';
+import { supplementOf } from '../supplements';
 import { entryMinutes, fromIsoDate, isOvernight, toIsoDate } from '../time';
 import { isWorkday, prevWorkday } from '../holidays';
 
@@ -58,22 +59,28 @@ const clock = (t: string) => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(t);
   return m ? +m[1] * 60 + +m[2] : null;
 };
+/** achievements.free_days: time off a streak passes over, i.e. with no hours. */
+export const freeDays = (off: Iterable<string>, dayMin: ReadonlyMap<string, number>): Set<string> =>
+  new Set([...off].filter((d) => !dayMin.get(d)));
 // Calendar arithmetic, not ms, so DST changes don't shift the day.
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const weekday = (d: Date) => (d.getDay() + 6) % 7; // Mon 0 … Sun 6
 
 /** Hours, earnings and target days are net of breaks; how long and how late a
- *  shift ran (marathon, fire, night owl) goes by the clock. */
+ *  shift ran (marathon, fire, night owl) goes by the clock. *off* is the days
+ *  of time off, which neither count nor break a streak. */
 export function evaluateAchievements(
   entries: WorkEntry[],
   targetHours: number,
   rates: readonly PayRateRow[] | number,
   today: Date,
+  off: Iterable<string> = [],
+  supplements: readonly Supplement[] = [],
 ): Achievement[] {
   const target = Math.max(1, Number.isFinite(targetHours) && targetHours > 0 ? targetHours : 8);
   const targetMin = target * 60;
   const rows = typeof rates === 'number' ? [{ from: PAY_RATES_START, rate: rates }] : rates;
-  const paid: { minutes: number; rate: number }[] = [];
+  const paid: { minutes: number; rate: number; extra: number }[] = [];
   const todayIso = toIsoDate(today);
   const goals: Record<string, number> = {};
   for (const a of CATALOGUE) goals[a.id] = a.goal ?? 0;
@@ -104,7 +111,7 @@ export function evaluateAchievements(
     const net = netMinutes(e);
     const rate = rateOn(rows, d);
     totalMin += net;
-    if (Number.isFinite(rate) && rate > 0) paid.push({ minutes: net, rate });
+    if (Number.isFinite(rate) && rate > 0) paid.push({ minutes: net, rate, extra: supplementOf(supplements, rows, e) });
     longest = Math.max(longest, mins);
     dayMin.set(d, (dayMin.get(d) ?? 0) + net);
     dayShifts.set(d, (dayShifts.get(d) ?? 0) + 1);
@@ -127,6 +134,13 @@ export function evaluateAchievements(
     if (daysBetween(firstDay, day!) >= 365) hit('one_year', d);
   }
 
+  const free = freeDays(off, dayMin);
+  /** Whether *monday*'s week follows *last*, passing over weeks fully off. */
+  const nextWeek = (monday: Date, last: string) => {
+    let week = addDays(monday, -7);
+    while (toIsoDate(week) > last && ![0, 1, 2, 3, 4].some((i) => isWorkday(addDays(week, i), free))) week = addDays(week, -7);
+    return toIsoDate(week) === last;
+  };
   let targetDays = 0;
   let run = 0;
   let bestRun = 0;
@@ -142,19 +156,19 @@ export function evaluateAchievements(
       targetDays++;
       if (targetDays >= goals.target_10) hit('target_10', iso);
       if (targetDays >= goals.target_50) hit('target_50', iso);
-      if (isWorkday(d)) {
-        run = lastRunDay === toIsoDate(prevWorkday(d)) ? run + 1 : 1;
+      if (isWorkday(d, free)) {
+        run = lastRunDay === toIsoDate(prevWorkday(d, free)) ? run + 1 : 1;
         lastRunDay = iso;
         bestRun = Math.max(bestRun, run);
         for (const id of ['streak_5', 'streak_10']) if (run >= goals[id]) hit(id, iso);
       }
-    } else if (isWorkday(d)) {
+    } else if (isWorkday(d, free)) {
       run = 0;
       lastRunDay = null;
     }
     const monday = toIsoDate(addDays(d, -weekday(d)));
     if (monday !== lastWeek) {
-      weeks = lastWeek === toIsoDate(addDays(fromIsoDate(monday)!, -7)) ? weeks + 1 : 1;
+      weeks = lastWeek && nextWeek(fromIsoDate(monday)!, lastWeek) ? weeks + 1 : 1;
       lastWeek = monday;
       bestWeeks = Math.max(bestWeeks, weeks);
       for (const id of ['weeks_4', 'weeks_12']) if (weeks >= goals[id]) hit(id, iso);
@@ -211,8 +225,8 @@ export function withSeen(items: Achievement[], seen: Record<string, string>): Ac
 }
 
 /** Port of achievements.pet_stats: lifetime minutes, and minutes per start date
- *  for the last 56 days (today included). */
-export function petStats(entries: WorkEntry[], today: Date): PetStats {
+ *  for the last 56 days (today included), with the time off in them. */
+export function petStats(entries: WorkEntry[], today: Date, off: Iterable<string> = []): PetStats {
   const todayIso = toIsoDate(today);
   const first = toIsoDate(addDays(today, -55));
   let lifetime = 0;
@@ -224,5 +238,5 @@ export function petStats(entries: WorkEntry[], today: Date): PetStats {
     lifetime += mins;
     if (e.date >= first) days[e.date] = (days[e.date] ?? 0) + mins;
   }
-  return { lifetime_minutes: lifetime, days };
+  return { lifetime_minutes: lifetime, days, off: [...off].filter((d) => first <= d && d <= todayIso).sort() };
 }

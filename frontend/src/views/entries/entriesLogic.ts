@@ -320,7 +320,8 @@ export function jobsInMonth(m: MonthData | null): string[] {
  * from them (each shift at its own pay rate, like list_month). */
 export function filterMonth(m: MonthData, f: EntryFilter): MonthData {
   if (!isFiltering(f)) return m;
-  const pay = (rows: EntryRow[]) => earningsOf(rows.map((e) => ({ minutes: e.minutes ?? 0, rate: e.rate ?? m.pay_rate })));
+  const pay = (rows: EntryRow[]) =>
+    earningsOf(rows.map((e) => ({ minutes: e.minutes ?? 0, rate: e.rate ?? m.pay_rate, extra: e.supplement })));
   const q = f.text.trim().toLowerCase();
   const entries = m.entries.filter((e) => {
     if (f.job !== null && e.job_shift !== f.job) return false;
@@ -343,6 +344,15 @@ export function filterMonth(m: MonthData, f: EntryFilter): MonthData {
 export function breakTitle(e: Pick<EntryRow, 'gross_minutes' | 'break_minutes'>): string {
   if (!e.break_minutes || e.gross_minutes === null) return '';
   return `${formatDuration(e.gross_minutes)} on the clock, ${minutesText(e.break_minutes)} break`;
+}
+
+/** The supplement mark's tooltip: "€123.00 earned: €120.00 at €20.00/h and
+ *  €3.00 of supplements" ('' without any). */
+export function supplementTitle(e: Pick<EntryRow, 'minutes' | 'rate' | 'supplement'>, payRate: number): string {
+  if (!e.supplement || e.minutes === null) return '';
+  const rate = e.rate ?? payRate;
+  const base = (e.minutes / 60) * rate;
+  return `${formatMoney(base + e.supplement)} earned: ${formatMoney(base)} at ${formatMoney(rate)}/h and ${formatMoney(e.supplement)} of supplements`;
 }
 
 /** What the filter is showing: the job, or the quoted search text. */

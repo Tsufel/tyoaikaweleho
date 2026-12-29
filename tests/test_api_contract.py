@@ -192,6 +192,8 @@ def test_every_method_returns_json(rig):
         ("revert_entry", ({"bad": 1}, "x")),
         ("get_settings", ()), ("save_settings", ({},)), ("save_ui_prefs", ({"lulz": True},)),
         ("set_autostart", (True,)), ("add_job_shift", ("Night",)),
+        ("get_job_shifts", ()), ("rename_job_shift", ("Support", "Help desk", None)),
+        ("set_job_shift_hidden", ("Night", True)), ("reorder_job_shifts", ([],)),
         ("open_data_folder", ()), ("list_backups", ()), ("backup_now", ()),
         ("restore_backup", ("nope", None)),
         # error log; reveal_error_log(True) before any copy is not_found (no Explorer)
@@ -199,6 +201,9 @@ def test_every_method_returns_json(rig):
         ("get_stats", ("2026-09-01", "2026-09-30", "day")), ("get_stats_span", ()),
         ("get_achievements", ()), ("ack_achievements", (["first_shift"],)),
         ("ack_achievements", (["nope"],)), ("get_pet_stats", ()), ("get_records", ()),
+        ("list_absences", ()), ("get_balance", ()), ("delete_absence", ("missing",)),
+        ("save_absence", ({"from": "5.7.2027", "to": "", "kind": "holiday", "note": ""},)),
+        ("restore_absence", ({"id": "x"},)),
         ("export_month", (2026, 9)), ("reveal_export", ()), ("import_excel", ()), ("ocr_pick_and_extract", ()),
         ("ocr_save", ([],)), ("check_updates", ()), ("open_download_page", ()),
         ("install_update", ()),
@@ -590,6 +595,70 @@ def test_restore_backup_emits_data_changed_only_when_saved(rig):
     assert res["status"] == "saved"
     assert [n for n, _ in bus.events] == ["data:changed", "timer:changed"]
     assert bus.events[0][1] == {"reason": "restore_backup"}
+
+
+def test_job_shift_changes_tell_the_page(rig):
+    api, _w, _s, bus, _t = rig
+    changed = [("data:changed", {"reason": "shifts"}), ("timer:changed", api._c.timer_state())]
+    storage.save_entry(storage.WorkEntry(id="e", date="2026-09-01", job_shift="Sales",
+                                         time_in="09:00", time_out="17:00"))
+    bus.events.clear()
+    names = _check(api.get_job_shifts())["shifts"]
+    ask = _check(api.rename_job_shift("Sales", "Shop"))
+    assert ask["confirm"]["kind"] == "rename_shift"
+    assert _check(api.reorder_job_shifts(["Sales"]))["status"] == "invalid"
+    assert _check(api.set_job_shift_hidden("Sales", False))["status"] == "ok"
+    assert _check(api.add_job_shift("Sales"))["added"] is False
+    assert bus.events == []   # nothing changed yet
+    assert _check(api.set_job_shift_hidden("Support", True))["status"] == "saved"
+    assert bus.events == changed
+    bus.events.clear()
+    assert _check(api.add_job_shift("Support"))["added"] is True
+    assert bus.events == changed[:1]
+    bus.events.clear()
+    assert set(names) == set(api.get_job_shifts()["shifts"])
+    # the default is the first shift here, so the idle timer shows the new name
+    r = _check(api.rename_job_shift("Sales", "Shop", [
+        {"kind": "rename_shift", "choice": "everywhere", "token": ask["confirm"]["token"]}]))
+    assert r["status"] == "saved"
+    assert [n for n, _ in bus.events] == ["data:changed", "timer:changed"]
+    assert bus.events[1][1]["default_job_shift"] == "Shop"
+
+
+def test_restored_tray_settings_reach_the_shell(rig):
+    api, _w, shell, _b, _t = rig
+    storage.set_ui_prefs({"tray_icon": False, "close_to_tray": False})
+    name = _check(api.backup_now())["backup"]
+    storage.set_ui_prefs({"tray_icon": True, "close_to_tray": True})
+    ask = _check(api.restore_backup(name))
+    assert shell.calls == []   # only once it's restored
+    token = ask["confirm"]["token"]
+    res = _check(api.restore_backup(
+        name, [{"kind": "restore_backup", "choice": "restore", "token": token}]))
+    assert res["status"] == "saved"
+    [(what, prefs)] = shell.calls
+    assert what == "prefs" and prefs == storage.get_ui_prefs()
+    assert prefs["tray_icon"] is False and prefs["close_to_tray"] is False
+
+
+@pytest.mark.parametrize("choice, closes", [
+    ("stop_close", True), ("close", True), (None, True), ("cancel", False)])
+def test_shift_stopped_from_the_tray_while_closing_asks(rig, choice, closes):
+    api, _w, shell, bus, _t = rig
+    api._tray_action("start")
+    api._c._clock.now = datetime(2026, 9, 23, 12, 0)
+    ask = _check(api.close_app())
+    assert ask["confirm"]["kind"] == "close_running"
+    assert _check(api._tray_action("stop"))["status"] == "saved"
+    # what the page needs to drop its question
+    assert [p["running"] for n, p in bus.events if n == "timer:changed"][-1] is False
+    bus.events.clear()
+    reply = choice and [{"kind": "close_running", "choice": choice,
+                         "token": ask["confirm"]["token"]}]
+    r = _check(api.close_app(reply))
+    assert bool(r.get("quit")) is closes and ("quit" in shell.calls) is closes
+    assert r["status"] == ("ok" if closes else "cancelled")
+    assert len(storage.load_all_entries()) == 1
 
 
 # ── settings reach the shell, and the tray's own actions ─────────────────────

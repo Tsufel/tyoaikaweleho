@@ -1,6 +1,7 @@
 # Työaikaweleho v2.x — Timesheet day: names, shifts, export, restore (design plan)
 
-> Status: **planning** — only *Restore from backup* is built so far.
+> Status: **built, not released** (2026-12-29) — names on the sheet, range and CSV
+> export and restore are built; the shift manager is what is left.
 > Release: **2.3**. Soft-depends on [V2_ACCURATE_PAY_PLAN.md](V2_ACCURATE_PAY_PLAN.md)
 > (2.2: the export gains Break/Note columns there first).
 > Listed in [BACKLOG.md](BACKLOG.md). Interacts with
@@ -39,7 +40,7 @@ That chore has rough edges today:
 **Non-goals**
 - PDF export, emailing the sheet, signatures.
 - Editing backups or merging two backups.
-- Shift colours/icons (possible later on the same `job_shifts` list).
+- Shift colours/icons (possible later).
 
 ## Design
 
@@ -55,31 +56,37 @@ That chore has rough edges today:
 
 ### Shift manager
 
-- New top-level `job_shifts: [{"name": "Sales", "hidden": false}, …]` in
-  display order — the list moves into `data.json`, as the sync plan already
-  wants.
-- **Migration on first read**: from `shifts.txt` (or `_DEFAULT_SHIFTS` if
-  missing), in file order, all visible. Names used in entries but not in the
-  file are **not** added any more.
-- **Mirror for old versions**: every change rewrites `shifts.txt` as the
-  visible list, so 2.2 and older still show the right shifts. A name found in
-  `shifts.txt` but not in `job_shifts` (added by an older version) is
-  appended on read.
-- `get_job_shift_list()` returns visible names only. Pickers (timer
-  combobox, `EntryModal`, OCR preview) also show the entry's current value
-  when it is hidden or unknown, so editing an old entry never blanks it.
-- **Rename** (confirm kind `rename_shift`): "Also rename it in N past
-  entries?" — *Rename everywhere* (default) / *Only in the list* / *Cancel*.
-  Rewrites `job_shift` on matching entries in one save.
-- **Hide** ("Delete" in the UI): sets `hidden`; past entries untouched,
-  Stats keeps showing them by name. *Show hidden* toggles them back.
-- **Reorder**: drag handle; keyboard up/down buttons for accessibility.
-- **Default shift**: `get_default_job_shift()` returns the stored value when
-  it is visible, else the first visible shift, else `""`. No more `"GPSR"`
-  fallback (this part ships early, in 2.1.4). `import_excel` uses
-  `get_default_job_shift()` instead of its two hard-coded `"GPSR"`s, and the
-  OCR DLC (`image_ocr._KNOWN_SHIFTS` / `_SHIFT_PAT`) matches against the
-  user's list plus its built-in names.
+Changed 2026-12-29: an earlier draft moved the list into data.json with
+`shifts.txt` as a mirror. Two copies of one list drift apart, and people do
+edit the file in Notepad (Settings has a button for it).
+
+- **`shifts.txt` stays the list**: the visible names, in display order.
+  data.json only gets `hidden_shifts: ["GPSR", …]`.
+- `get_job_shift_list()` = the file's names, then names used in entries that
+  are neither in the file nor hidden (so an imported name still turns up). A
+  name in the file is visible even if it's also in `hidden_shifts`.
+- Pickers (timer combobox, `EntryModal`, OCR preview) also show the entry's
+  current value when it is hidden, so editing an old entry never blanks it.
+- `get_job_shifts()` → `ok{all: [{name, hidden, uses}], shifts}`: visible in order,
+  then hidden. `shifts` is the visible
+  names. The changes below return the same, and emit
+  `data:changed {reason: 'shifts'}`.
+- **Rename** `rename_job_shift(name, new, confirm?)`. When past entries use it,
+  confirm kind `rename_shift`: "Also rename it in N past entries?" with
+  `everywhere` (default) / `list` / `cancel`. `everywhere` changes all entries
+  in one save; `list` hides the old name, so it doesn't come back through the
+  entries. Renaming to a name already in the list merges the two, and the
+  question says so. The default shift and the running shift follow.
+- **Hide** `set_job_shift_hidden(name, hidden)`: past entries are untouched and
+  Stats still shows them by name. A name no entry uses is simply removed. The
+  last visible shift can't be hidden. Hiding the default clears it to the first
+  visible one.
+- **Reorder** `reorder_job_shifts(names)`: drag handle, and up/down buttons for
+  the keyboard. `invalid` when the names aren't the visible ones.
+- Order of writes: data.json, then `shifts.txt`. A failure in between leaves a
+  name visible, never lost.
+- UI: Settings → Job shifts becomes the list. Changes are saved at once, like
+  *Add a shift*.
 
 ### Export any range, and CSV
 
@@ -119,31 +126,31 @@ Built: see V2_UI_API.md §5 *Your data* for the contract. In short:
 
 ## Data model changes
 
-- Top level: `employee_name`, `manager_name`, `job_shifts`.
-- `shifts.txt` stays, as a mirror of the visible list.
+- Top level: `employee_name`, `manager_name`, `hidden_shifts`.
+- `shifts.txt` stays the list of visible names.
 - No entry changes.
 
 ## Migration
 
-- `job_shifts` is built from `shifts.txt` on first read; names and the
-  export keys default to `""`.
+- Nothing to convert: a missing `hidden_shifts` is an empty list, and names
+  and the export keys default to `""`.
 - **Downgrade table**
 
 | Going back to | What happens |
 |---|---|
-| 2.2 / 2.1.4 | Works. Unknown top-level keys survive (`_load_raw` / `_save_raw` keep the whole dict). Shifts come from the mirrored `shifts.txt`; a shift added there shows up again in 2.3. Names are just not written to the sheet. |
-| Restored backup older than 2.3 | Fine: missing keys are derived again on read. |
+| 2.2 / 2.1.4 | Works. Unknown top-level keys survive (`_load_raw` / `_save_raw` keep the whole dict). Shifts come from `shifts.txt`; a hidden name that entries use shows up in the list again there. Names are just not written to the sheet. |
+| Restored backup older than 2.3 | Fine: missing keys read as their defaults. |
 
 ## Sync interaction
 
-`employee_name`, `manager_name` and `job_shifts` are synced settings (whole
+`employee_name`, `manager_name` and `hidden_shifts` are synced settings (whole
 value, newer wins). Backups and restores are per machine. A restore on a
 synced machine is an ordinary edit: the next sync pushes it, newer wins.
 
 ## Testing plan
 
-- `tests/test_storage.py`: `job_shifts` migration, mirror both ways, hidden
-  names not re-added from entries, default fallback; update the two tests
+- `tests/test_storage.py`: `hidden_shifts`, a hidden
+  name written back into `shifts.txt` by hand, hidden names not re-added from entries, default fallback; update the two tests
   that expect `"GPSR"` (`test_default_job_shift_default` in
   `test_storage.py`, `test_parse_dm_no_shift_default_is_gpsr_when_unconfigured`
   in `test_image_ocr.py`).
@@ -160,7 +167,7 @@ synced machine is an ordinary edit: the next sync pushes it, newer wins.
 ## Implementation order
 
 1. EAS names (smallest, most visible).
-2. `job_shifts` + mirror + default fallback; shift manager UI.
+2. `hidden_shifts` + default fallback; shift manager UI.
 3. `export_range` (xlsx, then CSV) and the export sheet.
 4. Backups list and restore.
 5. Release 2.3.

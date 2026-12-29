@@ -3,6 +3,7 @@
   import { api, runFlow } from '../../lib/api';
   import { autoBreak, minutesText, parseBreak, untypedBreak } from '../../lib/breaks';
   import type { EntryDraft, EntryRow } from '../../lib/api/types';
+  import { withCurrent } from '../../lib/jobShifts';
   import { fade } from '../../lib/motion';
   import { askYesNo, reportError } from '../../lib/stores/confirm';
   import { viewMonth } from '../../lib/stores/entries';
@@ -219,7 +220,7 @@
         id="em-job"
         bind:value={job}
         bind:el={els.job_shift}
-        options={$shifts}
+        options={withCurrent($shifts, init.job_shift)}
         allowCustom
         label="Job / Shift"
         invalid={!!errors.job_shift}

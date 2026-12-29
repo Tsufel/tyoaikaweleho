@@ -381,3 +381,89 @@ def test_full_weeks_in_date_order_at_year_end(tmp_path, year, month, days):
     export_month(entries, year, month, str(out), fmt="Full")
     ws = load_workbook(str(out)).active
     assert _full_dates(ws) == [date.fromisoformat(d).strftime("%a %d %b %Y") for d in days]
+
+
+# ── a time or date nobody can read (a hand-edited data.json) ─────────────────
+
+NOTE_ONE = ("Could not read the times on 11.5.2026. That shift is in the file as text "
+            "and counts as 0 hours.")
+
+
+def _odd_entries(t_in="9x", t_out="17:00"):
+    good, odd = _sample_entries()
+    odd.time_in, odd.time_out = t_in, t_out
+    odd.break_minutes = 30
+    return [good, odd]
+
+
+def test_simple_keeps_an_unreadable_time_as_text(tmp_path):
+    out = tmp_path / "out.xlsx"
+    note = export_month(_odd_entries(), 2026, 5, str(out), fmt="Simple", include_pay=True,
+                        pay_rate=10.0)
+    assert note == NOTE_ONE
+    ws = load_workbook(str(out)).active
+    assert (ws["C3"].value, ws["C3"].data_type) == ("9x", "s")
+    assert ws["D3"].value.hour == 17 and _minutes(ws["E3"].value) == 0
+    assert _minutes(ws["G2"].value) == 8 * 60          # the week before it
+    assert _minutes(ws["G6"].value) == 8 * 60 and ws["H9"].value == pytest.approx(80)
+
+
+def test_full_keeps_an_unreadable_time_as_text(tmp_path):
+    out = tmp_path / "out.xlsx"
+    note = export_month(_odd_entries("09:00", "=5pm"), 2026, 5, str(out), fmt="Full", pay_rate=10.0)
+    assert note == NOTE_ONE
+    ws = load_workbook(str(out)).active
+    row = next(r for r in range(13, 30) if ws[f"B{r}"].value == "Support")
+    assert (ws[f"D{row}"].value, ws[f"D{row}"].data_type) == ("=5pm", "s")
+    assert _minutes(ws[f"E{row}"].value) == 0
+    subtotal = next(r for r in range(13, 40) if ws[f"D{r}"].value == "SUB-TOTAL")
+    assert ws[f"E{subtotal}"].value == pytest.approx(80)
+
+
+@pytest.mark.parametrize("kind", ["xlsx", "csv"])
+def test_a_range_keeps_an_unreadable_time_as_text(tmp_path, kind):
+    from datetime import date
+    from excel_export import export_range
+    out = tmp_path / f"out.{kind}"
+    note = export_range(_odd_entries("=9x"), date(2026, 5, 1), date(2026, 5, 31), str(out),
+                        kind=kind, include_pay=True, pay_rate=10.0)
+    assert note == NOTE_ONE
+    if kind == "csv":
+        rows = out.read_text(encoding="utf-8-sig").splitlines()
+        assert rows[2] == "11.5.2026;Support;'=9x;17:00;0,00;0,00"
+    else:
+        assert load_workbook(str(out)).active["C3"].value == "=9x"
+
+
+@pytest.mark.parametrize("fmt", ["Simple", "Full"])
+def test_an_unreadable_date_is_written_as_text(tmp_path, fmt):
+    entries = [*_sample_entries(),
+               WorkEntry(id="3", date="2026-05-99", job_shift="Sales", time_in="09:00",
+                         time_out="10:00"),
+               WorkEntry(id="4", date="2026-05-99", job_shift="Sales", time_in=9, time_out="\x01")]
+    out = tmp_path / "out.xlsx"
+    note = export_month(entries, 2026, 5, str(out), fmt=fmt)
+    assert note.splitlines() == [
+        "Could not read the times on 2026-05-99. That shift is in the file as text "
+        "and counts as 0 hours.",
+        "Could not read the date 2026-05-99. It is in the file as text."]
+    column = [c.value for c in load_workbook(str(out)).active["A"]]
+    assert column.count("2026-05-99") == 2
+
+
+def test_the_note_names_every_date_once():
+    from excel_export import _unread_note
+    entries = [WorkEntry(id=str(i), date=d, job_shift="Sales", time_in=t, time_out="")
+               for i, (d, t) in enumerate([("2026-05-12", "9x"), ("2026-05-11", "x"),
+                                           ("2026-05-12", "y"), ("2026-05-13", "09:00")])]
+    assert _unread_note(entries) == (
+        "Could not read the times on 11.5.2026, 12.5.2026. Those shifts are in the file "
+        "as text and count as 0 hours.")
+    assert _unread_note(entries[3:]) == _unread_note([]) == ""
+
+
+def _minutes(v) -> int:
+    """An [H]:MM cell as openpyxl reads it back: 0 is a time, others a timedelta."""
+    if isinstance(v, timedelta):
+        return round(v.total_seconds() / 60)
+    return v.hour * 60 + v.minute if hasattr(v, "hour") else round(v * 24 * 60)

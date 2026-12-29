@@ -56,9 +56,9 @@ def summarize(entries, start: date, end: date, granularity: str,
     achievements, so Shifts, Worked days and Longest agree.
 
     Minutes are net of breaks. *rates* is a PayRates, or a number for one
-    rate throughout; each shift earns its own date's rate. `pay_rate` is
-    the one in effect *today*, and `mixed_rates` says the shifts counted
-    here don't all have the same one."""
+    rate throughout; each shift earns its own date's rate and supplements.
+    `pay_rate` is the one in effect *today*, and `mixed_rates` says the
+    shifts counted here don't all have the same one."""
     if granularity not in GRANULARITIES:
         raise ValueError(f"granularity must be one of {GRANULARITIES}")
     rates = as_rates(rates)
@@ -94,21 +94,21 @@ def summarize(entries, start: date, end: date, granularity: str,
         if gross_minutes(e) <= 0:
             continue
         minutes = net_minutes(e)
-        rate = rates.on(d)
+        rate, extra = rates.on(d), rates.extra(e)
         used_rates.add(rate)
         total_minutes += minutes
-        total_pay.add(minutes, rate)
+        total_pay.add(minutes, rate, extra)
         shifts += 1
         at = index[_key_label(_bucket_start(d, granularity), granularity)[0]]
         bucket = buckets[at]
         bucket["minutes"] += minutes
         bucket["shifts"] += 1
-        bucket_pay[at].add(minutes, rate)
+        bucket_pay[at].add(minutes, rate, extra)
         s = by_shift.setdefault(e.job_shift, {"job_shift": e.job_shift, "minutes": 0,
                                               "earnings": 0.0, "shifts": 0})
         s["minutes"] += minutes
         s["shifts"] += 1
-        shift_pay.setdefault(e.job_shift, Pay()).add(minutes, rate)
+        shift_pay.setdefault(e.job_shift, Pay()).add(minutes, rate, extra)
         day_minutes[e.date] = day_minutes.get(e.date, 0) + minutes
         if longest is None or minutes > longest[1] or (
                 minutes == longest[1] and (e.date, e.time_in) < (longest[0].date, longest[0].time_in)):

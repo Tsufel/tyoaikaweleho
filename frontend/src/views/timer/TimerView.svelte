@@ -1,14 +1,15 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import { onFx } from '../../fx/fire/fxBus';
+  import { withCurrent } from '../../lib/jobShifts';
   import { fade, fly } from '../../lib/motion';
   import { lulz } from '../../lib/stores/motion';
   import { logChunkFailure } from '../../lib/lazyView';
   import { month } from '../../lib/stores/entries';
   import { offerRecovery, pendingRecovery } from '../../lib/stores/recovery';
   import { settings, shifts } from '../../lib/stores/settings';
-  import { elapsedSeconds, isPaused, liveEarnings, pausedSince, timer } from '../../lib/stores/timer';
-  import { formatClock, formatMoney, hhmm, parseTimeInput } from '../../lib/time';
+  import { elapsedSeconds, isPaused, liveEarnings, pausedSince, refreshTimer, timer } from '../../lib/stores/timer';
+  import { formatClock, formatMoney, hhmm, parseTimeInput, toIsoDate } from '../../lib/time';
   import { tooltip } from '../../lib/ui/actions';
   import { layoutPoint } from '../../lib/zoom';
   import Button from '../../lib/ui/Button.svelte';
@@ -118,6 +119,14 @@
   $effect(() => {
     if (dialStart != null && !dialDragging && !$busy && $wallClock >= dialResetAt) dialStart = null;
   });
+  // day_off is today's: ask again once midnight passes
+  const todayIso = $derived(toIsoDate(new Date($wallClock)));
+  let dayOffAsOf = untrack(() => todayIso);
+  $effect(() => {
+    if (todayIso === dayOffAsOf) return;
+    dayOffAsOf = todayIso;
+    void refreshTimer();
+  });
   const dialResetIn = $derived(Math.max(0, Math.ceil((dialResetAt - $wallClock) / 1000)));
   const dialTime = $derived(dialStart == null ? null : hhmm(new Date(dialStart)));
   const dialYesterday = $derived(dialStart != null && dialDay(dialStart, $wallClock) === 'yesterday');
@@ -154,6 +163,8 @@
   const blocked = $derived(!!$pendingRecovery || $timer.recovery_pending);
   /** One-click chips for the jobs worked most recently (from the loaded month). */
   const recent = $derived(recentJobs($month?.entries));
+  // a job picked under Recent jobs may be hidden from the list
+  const jobOptions = $derived(withCurrent($shifts, recent.find((job) => job === ($jobDraft || '').trim())));
   /** Saved minutes this ISO week (+ the running shift); null when the loaded month can't tell. */
   const weekSaved = $derived(weekMinutesSaved($month, new Date($wallClock)));
   const weekLine = $derived(
@@ -447,7 +458,7 @@
         onclick={() => (dialStart = null)}>Back to now{#if dialResetIn <= 10 && !dialDragging}<span class="num" aria-hidden="true"> ({dialResetIn}s)</span>{/if}</button
       >
     {:else}
-      {idleGreeting(new Date($wallClock))}{#if weekLine}{@render moreBtn()}{/if}
+      {idleGreeting(new Date($wallClock), $timer.day_off)}{#if weekLine}{@render moreBtn()}{/if}
     {/if}
   </p>
   {#if weekLine && detailsOpen}<p class="week num" in:fade={{ duration: 160 }}>{weekLine}</p>{/if}
@@ -506,7 +517,7 @@
           </div>
         {/if}
         <div class="job">
-          <Combobox id="timer-job" label="Job / shift" bind:value={$jobDraft} options={$shifts} placeholder="Job / shift" />
+          <Combobox id="timer-job" label="Job / shift" bind:value={$jobDraft} options={jobOptions} placeholder="Job / shift" />
         </div>
         {#if recent.length}
           <div class="recent" role="group" aria-label="Recent jobs">
@@ -596,7 +607,7 @@
         {#if edit === 'job'}
           <TextInput id="timer-edit" size="sm" bind:el={editInput} bind:value={editDraft} list="timer-edit-jobs" placeholder="Job / shift" />
           <datalist id="timer-edit-jobs">
-            {#each $shifts as s (s)}<option value={s}></option>{/each}
+            {#each withCurrent($shifts, $timer.job_shift) as s (s)}<option value={s}></option>{/each}
           </datalist>
         {:else}
           <TextInput

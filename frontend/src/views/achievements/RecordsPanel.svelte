@@ -1,11 +1,17 @@
 <script lang="ts">
   // Hall of fame: personal records from get_records (records.py), at the top of
-  // the Achievements sheet. Re-asked whenever achievements are (same triggers);
-  // a failed load just leaves the panel out, records never block anything.
+  // the Achievements sheet and as a card on Stats. Re-asked whenever
+  // achievements are (same triggers); a failed load just leaves the panel out,
+  // records never block anything.
   import { api } from '../../lib/api/bridge';
   import type { RecordsData } from '../../lib/api/types';
+  import { fly } from '../../lib/motion';
   import { achievements } from '../../lib/stores/achievements';
+  import GlassCard from '../../lib/ui/GlassCard.svelte';
   import { recordTiles } from './records';
+
+  /** `card`: Stats' card, which isn't there before the first shift. */
+  let { card = false }: { card?: boolean } = $props();
 
   let data = $state<RecordsData | null>(null);
   let seq = 0;
@@ -28,21 +34,37 @@
   const tiles = $derived(data ? recordTiles(data) : []);
 </script>
 
-{#if data}
+{#snippet list()}
+  <dl>
+    {#each tiles as t (t.label)}
+      <div class="tile">
+        <dt>{t.label}</dt>
+        <dd class="v">{t.value}</dd>
+        {#if t.sub}<dd class="sub">{t.sub}</dd>{/if}
+      </div>
+    {/each}
+  </dl>
+{/snippet}
+
+{#if card}
+  {#if data?.total_shifts && tiles.length}
+    <div in:fly={{ y: 16 }}>
+      <GlassCard tag="section" padding="18px 20px" aria-labelledby="stats-records">
+        <div class="head">
+          <h3 id="stats-records">Records and streaks</h3>
+          <span class="sub">All time</span>
+        </div>
+        {@render list()}
+      </GlassCard>
+    </div>
+  {/if}
+{:else if data}
   <section class="records" aria-labelledby="ach-records">
     <h3 id="ach-records">Hall of fame</h3>
     {#if data.total_shifts === 0}
       <p class="empty">Your records show up here after your first shift.</p>
     {:else}
-      <dl>
-        {#each tiles as t (t.label)}
-          <div class="tile">
-            <dt>{t.label}</dt>
-            <dd class="v">{t.value}</dd>
-            {#if t.sub}<dd class="sub">{t.sub}</dd>{/if}
-          </div>
-        {/each}
-      </dl>
+      {@render list()}
     {/if}
   </section>
 {/if}
@@ -54,7 +76,19 @@
     border: 1px solid color-mix(in srgb, var(--violet) 30%, transparent);
     background: color-mix(in srgb, var(--violet) 7%, transparent);
   }
-  h3 {
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .head h3 {
+    margin: 0;
+    font-size: var(--fs-md);
+    font-weight: 650;
+  }
+  .records h3 {
     margin: 0 0 8px;
     font-size: var(--fs-sm);
     font-weight: 700;

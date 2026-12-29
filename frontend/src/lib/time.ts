@@ -98,6 +98,9 @@ export function parseDateInput(raw: string | null | undefined, today: Date = new
   return isoFromYmd(...ymd);
 }
 
+/** utils.PAY_RATE_MAX */
+export const PAY_RATE_MAX = 10_000;
+
 /** '20', '20,50', '20.50 €' → number in (0, 10000], else null. */
 export function parsePayRate(raw: string): number | null {
   const s = raw.trim().replace(/€/g, '').trim().replace(/,/g, '.');
@@ -105,7 +108,7 @@ export function parsePayRate(raw: string): number | null {
     return null;
   }
   const rate = Number(s.replace(/_/g, ''));
-  if (!Number.isFinite(rate) || !(rate > 0 && rate <= 10_000)) return null;
+  if (!Number.isFinite(rate) || !(rate > 0 && rate <= PAY_RATE_MAX)) return null;
   return rate;
 }
 

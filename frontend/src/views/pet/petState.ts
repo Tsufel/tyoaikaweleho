@@ -56,6 +56,7 @@ function withLive(stats: PetStats, minutes: number, now: Date): PetStats {
   if (minutes <= 0) return stats;
   const today = toIsoDate(now);
   return {
+    ...stats,
     lifetime_minutes: stats.lifetime_minutes + minutes,
     days: { ...stats.days, [today]: (stats.days[today] ?? 0) + minutes },
   };
@@ -120,7 +121,7 @@ export const petView: Readable<PetView> = derived(
       skin: activeSkin($s.ui_prefs.pet_skin, rememberLevel(lvl?.level ?? null)),
       bazooka: $bazooka && pose === 'idle',
       overtime: progress >= 1,
-      streak: stats ? currentStreak(stats.days, target, now) : 0,
+      streak: stats ? currentStreak(stats.days, target, now, stats.off) : 0,
     };
   },
 );

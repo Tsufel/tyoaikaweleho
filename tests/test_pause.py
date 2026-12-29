@@ -526,12 +526,33 @@ def test_the_start_stays_before_the_pause_going_on(env, time, ok):
     assert ctrl.timer_adjust(r["timer"]["start_iso"], None, "Support")["status"] == "ok"
 
 
+def test_stop_questions_while_paused_do_not_offer_to_keep_it_running(env):
+    ctrl, clock = env
+    _started(ctrl, clock, (_at(9, 30, days=1), None))
+    clock.now = _at(10, days=1)
+    c = ctrl.timer_stop("button")["confirm"]
+    assert c["kind"] == "over_24h" and "running" not in c["message"]
+    assert [o["label"] for o in c["options"] if o["id"] == "keep"] == ["Keep paused"]
+    r = ctrl.timer_stop("button", _reply({"confirm": c}, "keep"))
+    assert r["status"] == "cancelled" and r["timer"]["pauses"][-1][1] is None
+
+
+def test_the_long_shift_question_while_paused(env):
+    ctrl, clock = env
+    _started(ctrl, clock, (_at(23, 30), None))
+    clock.now = _at(6, days=1)
+    c = ctrl.timer_stop("button")["confirm"]
+    assert c["kind"] == "long_shift" and "running" not in c["message"]
+    assert c["message"].endswith("No keeps it paused.")
+
+
 def test_closing_while_paused(env):
     ctrl, clock = env
     _started(ctrl, clock, (_at(16), None))
     clock.now = _at(18)
     ask = ctrl.close_app()
     assert "paused since 16:00" in ask["confirm"]["message"]
+    assert "keep it paused" in ask["confirm"]["message"]
     assert ask["confirm"]["details"]["elapsed_minutes"] == 7 * 60
     r = ctrl.close_app(_reply(ask, "stop_close"))
     assert r["quit"] and r["ended_at_pause"] is True

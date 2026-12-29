@@ -152,6 +152,29 @@ def test_start_window_past_midnight_belongs_to_the_day_it_began():
     assert Reminders().due(datetime(2026, 9, 26, 22, 30), None, rules, _never) == []
 
 
+def test_start_stays_quiet_on_a_day_off():
+    now = datetime(2026, 9, 23, 9, 20)
+    off = {date(2026, 9, 23)}
+    assert Reminders().due(now, None, RULES, _never, off.__contains__) == []
+    r = Reminders()
+    assert r.due(now, None, RULES, _never, off.__contains__) == []
+    off.clear()   # deleted again: it still comes
+    assert _kinds(r.due(now, None, RULES, _no_shift, off.__contains__)) == ["start"]
+
+
+def test_start_goes_by_the_day_it_began_for_time_off_too():
+    rules = {**RULES, "start_time": "22:00"}
+    now = datetime(2026, 9, 24, 0, 30)   # Wednesday's window
+    assert _kinds(Reminders().due(now, None, rules, _no_shift,
+                                  {date(2026, 9, 24)}.__contains__)) == ["start"]
+    assert Reminders().due(now, None, rules, _never, {date(2026, 9, 23)}.__contains__) == []
+
+
+def test_start_stays_quiet_on_a_public_holiday():
+    # Christmas Eve 2026 is a Thursday; nothing is even read
+    assert Reminders().due(datetime(2026, 12, 24, 9, 20), None, RULES, _never, _never) == []
+
+
 def test_an_error_reading_entries_leaves_the_reminder_for_the_next_time():
     r = Reminders()
     now = datetime(2026, 9, 23, 9, 20)

@@ -118,6 +118,7 @@ def test_norm_target_matches_timer():
     assert norm_target(-3) == 8.0
     assert norm_target(float("nan")) == 8.0
     assert norm_target(float("inf")) == 8.0
+    assert norm_target(10 ** 400) == 8.0
     assert norm_target(None) == 8.0
     assert norm_target(True) == 8.0
     assert norm_target(0.5) == 1.0
@@ -186,6 +187,36 @@ def test_streak_uses_best_run_for_progress():
     assert _by_id(entries)["streak_5"]["progress"]["cur"] == 4
 
 
+def test_streak_time_off_does_not_break_run():
+    # Mon-Wed, Thu 8 and Fri 9 Oct off, Mon-Tue
+    entries = _days(MON, 3) + _days(MON + timedelta(days=7), 2)
+    off = {MON + timedelta(days=3), MON + timedelta(days=4)}
+    assert _by_id(entries)["streak_5"]["met_on"] is None
+    assert _by_id(entries, off=off)["streak_5"]["met_on"] == "2026-10-13"
+    # one of the two isn't enough
+    assert _by_id(entries, off={MON + timedelta(days=3)})["streak_5"]["met_on"] is None
+
+
+def test_streak_a_day_off_that_was_worked_counts_like_any_other():
+    off = {MON + timedelta(days=2)}
+    assert _by_id(_days(MON, 5), off=off)["streak_5"]["met_on"] == "2026-10-09"
+    short = _days(MON, 2) + [_e(MON + timedelta(days=2), "08:00", "10:00")] \
+        + _days(MON + timedelta(days=3), 2)
+    assert _by_id(short, off=off)["streak_5"]["progress"]["cur"] == 2
+    # but a shift of no paid time is no hours
+    empty = _e(MON + timedelta(days=2), "08:00", "08:30")
+    empty.break_minutes = 30
+    entries = _days(MON, 2) + [empty] + _days(MON + timedelta(days=3), 2)
+    assert _by_id(entries, off=off)["streak_5"]["progress"]["cur"] == 4
+
+
+def test_pet_stats_has_the_days_off_of_the_window():
+    first = TODAY - timedelta(days=achievements.PET_WINDOW_DAYS - 1)
+    off = [TODAY + timedelta(days=1), TODAY, first, first - timedelta(days=1)]
+    assert achievements.pet_stats([], TODAY, off)["off"] == [first.isoformat(), TODAY.isoformat()]
+    assert achievements.pet_stats([], TODAY)["off"] == []
+
+
 # --- weeks_4 ----------------------------------------------------------------
 
 def test_weeks_in_a_row():
@@ -200,6 +231,16 @@ def test_weeks_gap_resets():
     a = _by_id(entries)
     assert a["weeks_4"]["met_on"] is None
     assert a["weeks_4"]["progress"]["cur"] == 3
+
+
+def test_weeks_in_a_row_pass_over_a_week_off():
+    entries = [_e(MON + timedelta(weeks=w), "08:00", "16:00") for w in (0, 1, 4, 5)]
+    away = {MON + timedelta(weeks=2, days=d) for d in range(12)}   # two weeks, Mon to Fri
+    assert _by_id(entries, today=date(2026, 12, 1))["weeks_4"]["progress"]["cur"] == 2
+    assert _by_id(entries, today=date(2026, 12, 1), off=away)["weeks_4"]["met_on"] == "2026-11-09"
+    # a workday left in one of them breaks it
+    away.remove(MON + timedelta(weeks=3))
+    assert _by_id(entries, today=date(2026, 12, 1), off=away)["weeks_4"]["met_on"] is None
 
 
 def test_weeks_are_iso_weeks_starting_monday():

@@ -71,6 +71,14 @@ export function confirm<K extends ConfirmKind>(req: ConfirmRequest<K>): Promise<
   return choose(req as ChoiceRequest) as Promise<ConfirmChoices[K]>;
 }
 
+/** Take a question off the screen because it no longer applies; the caller
+ *  gets its cancel answer. False when none of that kind is open. */
+export function dismissConfirm(kind: ConfirmKind): boolean {
+  const open = get(items).filter((d) => d.type === 'choice' && d.request.kind === kind);
+  for (const d of open) if (d.type === 'choice') d.resolve(d.request.cancel);
+  return open.length > 0;
+}
+
 /** Open a custom modal component; resolves with what it passes to `onclose`. */
 export function openSheet<P extends Record<string, unknown>, T>(
   component: Component<SheetProps<P, T>>,

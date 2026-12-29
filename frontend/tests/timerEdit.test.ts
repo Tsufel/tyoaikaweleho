@@ -22,7 +22,12 @@ const spies = vi.hoisted(() => {
   return { stopShiftAt: vi.fn(), adjustShift: vi.fn(), stopShift: vi.fn(), togglePause: vi.fn() };
 });
 
-vi.mock('../src/lib/api/bridge', () => ({ api: {}, ready: Promise.resolve(), isMock: true }));
+vi.mock('../src/lib/api/bridge', () => ({
+  // asked again when the clock passes midnight
+  api: { get_timer: async () => ({ ok: false }) },
+  ready: Promise.resolve(),
+  isMock: true,
+}));
 vi.mock('../src/views/timer/timerActions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/views/timer/timerActions')>()),
   stopShiftAt: spies.stopShiftAt,

@@ -103,7 +103,7 @@
   function onFocusIn(e: FocusEvent) {
     if (!isTop || !panel) return;
     const t = e.target as HTMLElement;
-    if (panel.contains(t) || t.closest?.('[data-popover], .ui-tooltip')) return;
+    if (panel.contains(t) || t.closest?.('[data-popover], .ui-tooltip, .toasts')) return;
     focusFirst();
   }
 

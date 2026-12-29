@@ -120,7 +120,7 @@ async function afterStop(r: StopResult): Promise<StopResult> {
       if (r.overlap_warning) {
         savedShiftToast(endedNote(savedToastText(mins, 0, false, brk), paused), r.rounded, r.entry, 'warning', 12000, r.overlap_warning);
       } else {
-        savedShiftToast(endedNote(savedToastText(mins, rate, get(lulz), brk), paused), r.rounded, r.entry, 'success', paused ? 6000 : 4000);
+        savedShiftToast(endedNote(savedToastText(mins, rate, get(lulz), brk, r.entry.supplement), paused), r.rounded, r.entry, 'success', paused ? 6000 : 4000);
       }
       await showEntry(r.entry);
     }

@@ -45,6 +45,8 @@
     type DailyEarnings,
     type KpiDelta,
   } from '../../charts/chartUtils';
+  import RecordsPanel from '../achievements/RecordsPanel.svelte';
+  import BalanceCard from './BalanceCard.svelte';
   import KpiTile from './KpiTile.svelte';
   import {
     GRANULARITIES,
@@ -257,6 +259,7 @@
   const runningTotals = $derived(data ? cumulative(data.buckets.map((b) => b.earnings)) : []);
 
   const oneRate = $derived($settings.pay_rates.length <= 1);
+  const extras = $derived($settings.supplements.length > 0);
   /** The rate of the shifts shown, when they all have the same one. */
   const shownRate = $derived(data?.longest?.entry.rate ?? data?.pay_rate ?? 0);
 
@@ -269,7 +272,7 @@
     const who = prev.period.phrase;
     const when = toIsoDate(new Date()) > data.end ? '' : ' at this point';
     const t = data.totals;
-    const earnDiff = earningsChange(t, before, oneRate ? data.pay_rate : null);
+    const earnDiff = earningsChange(t, before, oneRate && !extras ? data.pay_rate : null);
     // from whole minutes, not from averages the backend rounded: the same hours read "Same"
     const avgDiff =
       t.worked_days > 0 && before.worked_days > 0
@@ -402,9 +405,9 @@
       <Icon name="info" size={14} />
       <span>
         {#if oneRate}
-          Earnings use your pay rate, {formatMoney(data.pay_rate)}/h.
+          Earnings use your pay rate, {formatMoney(data.pay_rate)}/h{extras ? ', and your supplements' : ''}.
         {:else}
-          Each shift earns the pay rate of its own date.
+          Each shift earns the pay rate of its own date{extras ? ', and your supplements' : ''}.
         {/if}
         {#if data.open_entries > 0}
           {shiftsWord(data.open_entries)} without an end time {data.open_entries === 1 ? 'is' : 'are'} left out.
@@ -437,7 +440,7 @@
           delay={60}
           delta={deltas?.earnings}
         >
-          {#snippet sub()}{data!.mixed_rates ? 'at each shift’s own rate' : `at ${formatMoney(shownRate)}/h`}{/snippet}
+          {#snippet sub()}{data!.mixed_rates ? 'at each shift’s own rate' : `at ${formatMoney(shownRate)}/h`}{extras ? ' + supplements' : ''}{/snippet}
         </KpiTile>
       </div>
       <div in:fly={{ y: 14, delay: stagger(2, 50) }}>
@@ -642,6 +645,9 @@
         </div>
       </div>
     {/if}
+    <!-- all time, whatever the range -->
+    <BalanceCard />
+    <RecordsPanel card />
   {/if}
 </div>
 

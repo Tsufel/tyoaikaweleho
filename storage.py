@@ -1,6 +1,5 @@
 import contextlib
 import json
-import math
 import os
 import re
 import shutil
@@ -12,8 +11,8 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from utils import (PAY_RATES_START, ROUND_MODES, ROUND_STEPS, PayRates, is_rate,
-                   parse_date_input, parse_time_input)
+from utils import (PAY_RATES_START, PUBLIC_HOLIDAYS, ROUND_MODES, ROUND_STEPS, PayRates,
+                   is_number, is_rate, parse_date_input, parse_time_input)
 
 # Dev / test / smoke runs point this at a scratch folder so they never touch
 # the real data next to the exe (timer.py honours it for session.json too)
@@ -694,7 +693,9 @@ def _pay_rates(data: dict, today: date | None = None) -> PayRates:
 
 
 def get_pay_rates() -> PayRates:
-    return _pay_rates(_read_raw())
+    """The rate history, with the supplements that go on top."""
+    data = _read_raw()
+    return PayRates(_pay_rates(data).rows, _supplements(data))
 
 
 def get_pay_rate() -> float:
@@ -751,6 +752,98 @@ def _pay_rates_error(rows) -> str | None:
     if any(a >= b for a, b in zip(days, days[1:])):
         return "pay_rates rows must be in date order, one per date"
     return None
+
+
+# Settings → Supplements: extra pay by time of day, weekday (Monday = 0) and
+# public holiday (7), worked out by PayRates.extra. The agreements differ, so
+# there are none until the user adds them.
+SUPPLEMENTS_MAX = 20
+SUPPLEMENT_KEYS = ("name", "days", "from", "to", "unit", "amount", "since", "until")
+SUPPLEMENT_NAME_MAX = 40
+SUPPLEMENT_AMOUNT_MAX = {"eur": 1000, "percent": 500}
+
+
+def _supplement_name_error(v) -> str | None:
+    if not isinstance(v, str) or not 1 <= len(" ".join(v.split())) <= SUPPLEMENT_NAME_MAX:
+        return f"supplement.name must be text of 1 to {SUPPLEMENT_NAME_MAX} characters"
+    if any(unicodedata.category(c) in _BAD_NAME_CATEGORIES or c in _BIDI_CONTROLS for c in v):
+        return "supplement.name has control characters"
+    return None
+
+
+def _supplement_error(v) -> str | None:
+    """Why *v* can't be stored as one of the supplements, or None."""
+    if not isinstance(v, dict) or set(v) != set(SUPPLEMENT_KEYS):
+        return "a supplement must be {" + ", ".join(SUPPLEMENT_KEYS) + "}"
+    problem = _supplement_name_error(v["name"])
+    if problem:
+        return problem
+    days = v["days"]
+    if (not isinstance(days, list) or not days
+            or not all(type(d) is int and 0 <= d <= PUBLIC_HOLIDAYS for d in days)):
+        return "supplement.days must be weekdays 0 to 6 or 7 (public holidays), at least one"
+    for key in ("from", "to"):
+        if not isinstance(v[key], str) or parse_time_input(v[key]) != v[key]:
+            return f"supplement.{key} must be HH:MM"
+    if not isinstance(v["unit"], str) or v["unit"] not in SUPPLEMENT_AMOUNT_MAX:
+        return "supplement.unit must be eur or percent"
+    if not is_number(v["amount"]) or not 0 < v["amount"] <= SUPPLEMENT_AMOUNT_MAX[v["unit"]]:
+        return "supplement.amount must be above 0 and at most " \
+               f"{SUPPLEMENT_AMOUNT_MAX[v['unit']]}"
+    if not _is_iso_date(v["since"]):
+        return "supplement.since must be YYYY-MM-DD"
+    if v["until"] is not None and not (_is_iso_date(v["until"]) and v["until"] >= v["since"]):
+        return "supplement.until must be null or YYYY-MM-DD, not before since"
+    return None
+
+
+def _supplements_error(v) -> str | None:
+    """Why *v* can't be stored as supplements, or None when it can."""
+    if not isinstance(v, list) or len(v) > SUPPLEMENTS_MAX:
+        return f"supplements must be a list of at most {SUPPLEMENTS_MAX}"
+    return next(filter(None, map(_supplement_error, v)), None)
+
+
+def _clean_supplement(v: dict) -> dict:
+    return {**v, "name": " ".join(v["name"].split()), "days": sorted(set(v["days"])),
+            "amount": float(v["amount"])}
+
+
+def _read_supplements(data: dict) -> tuple[list[tuple[dict, dict]], list]:
+    """([(rule, its row as stored)], the rows this version can't use)."""
+    rows = data.get("supplements")
+    good, rest = [], []
+    for row in rows if isinstance(rows, list) else []:
+        rule = {k: row.get(k) for k in SUPPLEMENT_KEYS} if isinstance(row, dict) else None
+        if rule is None or len(good) == SUPPLEMENTS_MAX or _supplement_error(rule):
+            rest.append(row)
+        else:
+            good.append((_clean_supplement(rule), row))
+    return good, rest
+
+
+def _supplements(data: dict) -> list[dict]:
+    return [rule for rule, _row in _read_supplements(data)[0]]
+
+
+def get_supplements() -> list[dict]:
+    """[{name, days, from, to, unit, amount, since, until}]. A hand-edited
+    rule that can't be right is left out."""
+    return _supplements(_read_raw())
+
+
+def _put_supplements(data: dict, rules: list[dict]):
+    """Store *rules* in *data*. A rule that didn't change keeps its row as it
+    is, and rows this version can't use stay, after the others."""
+    rules = [_clean_supplement(r) for r in rules]
+    good, rest = _read_supplements(data)
+    if rules == [rule for rule, _row in good]:
+        return
+    out = []
+    for rule in rules:
+        same = next((i for i, (old, _row) in enumerate(good) if old == rule), None)
+        out.append(rule if same is None else good.pop(same)[1])
+    data["supplements"] = out + rest
 
 
 # Settings → Automatic break (off by default): shifts at least this long get
@@ -825,6 +918,124 @@ def get_reminders() -> dict:
     return _copy_reminders(REMINDERS_DEFAULT if _reminders_error(rules) else rules)
 
 
+# Settings → Time balance (balance.py; off by default). `days` is the work
+# week (Monday = 0), which time off counts its workdays by even while the
+# balance is off. The default counts from the 1st of the current month.
+BALANCE_DEFAULT = {"enabled": False, "day_minutes": 450, "days": [0, 1, 2, 3, 4],
+                   "opening_minutes": 0}
+BALANCE_OPENING_MAX = 1000 * 60
+
+
+def _balance_error(v) -> str | None:
+    """Why *v* can't be stored as balance, or None when it can."""
+    if not isinstance(v, dict) or set(v) != {"from", *BALANCE_DEFAULT}:
+        return "balance must be {enabled, from, day_minutes, days, opening_minutes}"
+    if not isinstance(v["enabled"], bool):
+        return "balance.enabled must be true or false"
+    if not _is_iso_date(v["from"]):
+        return "balance.from must be YYYY-MM-DD"
+    if type(v["day_minutes"]) is not int or not 1 <= v["day_minutes"] <= 24 * 60:
+        return f"balance.day_minutes must be 1 to {24 * 60}"
+    days = v["days"]
+    if (not isinstance(days, list) or not days
+            or not all(type(d) is int and 0 <= d <= 6 for d in days)
+            or days != sorted(set(days))):
+        return "balance.days must be weekdays 0 to 6, in order, once each, at least one"
+    opening = v["opening_minutes"]
+    if type(opening) is not int or abs(opening) > BALANCE_OPENING_MAX:
+        return f"balance.opening_minutes must be within {BALANCE_OPENING_MAX} either way"
+    return None
+
+
+def _copy_balance(v: dict) -> dict:
+    return {**v, "days": list(v["days"])}
+
+
+def get_balance_rule(today: date | None = None) -> dict:
+    """{enabled, from, day_minutes, days, opening_minutes}. A hand-edited
+    value that can't be right reads as the default."""
+    v = _read_raw().get("balance")
+    if isinstance(v, dict):
+        rule = {k: v.get(k) for k in ("enabled", "from", "day_minutes", "days",
+                                      "opening_minutes")}
+        if not _balance_error(rule):
+            return _copy_balance(rule)
+    first = (today or date.today()).replace(day=1).isoformat()
+    return _copy_balance({"from": first, **BALANCE_DEFAULT})
+
+
+# Time off (`absences`): date ranges, both ends included, sorted by `from`.
+# Rows this version can't read are skipped but stay in the file.
+ABSENCE_KINDS = {"holiday": "Holiday", "sick": "Sick leave", "flex": "Flex day",
+                 "other": "Other day off"}
+ABSENCE_KEYS = ("id", "from", "to", "kind", "note")
+ABSENCE_DAYS_MAX = 366
+
+
+def is_absence(a) -> bool:
+    return (isinstance(a, dict) and a.get("deleted") is not True
+            and isinstance(a.get("id"), str) and bool(a["id"])
+            and isinstance(a.get("kind"), str) and a["kind"] in ABSENCE_KINDS
+            and _is_iso_date(a.get("from")) and _is_iso_date(a.get("to"))
+            and 0 <= (date.fromisoformat(a["to"])
+                      - date.fromisoformat(a["from"])).days < ABSENCE_DAYS_MAX)
+
+
+def _absence_rows(data: dict) -> list:
+    """The stored list as it is, unreadable rows and all."""
+    rows = data.get("absences")
+    return rows if isinstance(rows, list) else []
+
+
+def get_absences() -> list[dict]:
+    """[{id, from, to, kind, note}], by date."""
+    out = []
+    for a in _absence_rows(_read_raw()):
+        if is_absence(a):
+            note = a.get("note")
+            out.append({**{k: a[k] for k in ABSENCE_KEYS[:-1]},
+                        "note": note if isinstance(note, str) else ""})
+    out.sort(key=lambda a: a["from"])
+    return out
+
+
+def absence_overlapping(first: str, last: str, besides: str = "") -> dict | None:
+    """The time off that shares a day with first..last (ISO dates), if any,
+    other than the row with id *besides*."""
+    return next((a for a in get_absences()
+                 if a["id"] != besides and a["from"] <= last and a["to"] >= first), None)
+
+
+def save_absence(row: dict):
+    """Add *row*, or put it in place of the one with its id, whose keys this
+    version doesn't know are kept. The caller has checked it."""
+    data = _load_raw()
+    rows, old = [], {}
+    for a in _absence_rows(data):
+        if is_absence(a) and a["id"] == row["id"]:
+            old = a
+        else:
+            rows.append(a)
+    rows.append({**old, **row})
+    rows.sort(key=lambda a: str(a.get("from") or "") if isinstance(a, dict) else "")
+    data["absences"] = rows
+    _save_raw(data)
+
+
+def delete_absence(absence_id: str) -> dict | None:
+    """Remove one and return it, with the keys this version doesn't know, for
+    save_absence to put back; None (and no write) when there is no such row."""
+    data = _load_raw()
+    gone = next((a for a in _absence_rows(data)
+                 if is_absence(a) and a["id"] == absence_id), None)
+    if gone is None:
+        return None
+    data["absences"] = [a for a in data["absences"] if a is not gone]
+    _save_raw(data)
+    note = gone.get("note")
+    return {**gone, "note": note if isinstance(note, str) else ""}
+
+
 def get_default_start_time() -> str:
     return _read_raw().get("default_start_time", "09:30")
 
@@ -868,20 +1079,65 @@ def _shift_lines(text: str) -> list[str]:
     return [ln for ln in lines if ln]
 
 
+def _shift_key(js) -> str:
+    """What makes two shift names the same one: case and outer spaces don't."""
+    return js.strip().casefold() if isinstance(js, str) else ""
+
+
+def _unique_shifts(names, seen=()) -> list[str]:
+    """*names* trimmed, blanks and repeats (ignoring case) left out, and
+    those whose key is in *seen*. The first spelling wins."""
+    seen, out = set(seen), []
+    for js in names:
+        key = _shift_key(js)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(js.strip())
+    return out
+
+
+def _hidden_shifts(data: dict) -> list[str]:
+    """data.json's hidden_shifts. One that is also in shifts.txt is visible."""
+    v = data.get("hidden_shifts")
+    return _unique_shifts(v) if isinstance(v, list) else []
+
+
+def _put_hidden_shifts(data: dict, names: list[str]):
+    if names:
+        data["hidden_shifts"] = names
+    else:
+        data.pop("hidden_shifts", None)
+
+
+def _visible_shifts(data: dict, lines: list[str]) -> list[str]:
+    """*lines* (shifts.txt), then names used in entries that are neither in
+    the file nor hidden, so an imported name still turns up."""
+    listed = _unique_shifts(lines)
+    known = {_shift_key(js) for js in (*listed, *_hidden_shifts(data))}
+    return listed + _unique_shifts((e.job_shift for e in _entries(data)), known)
+
+
 def get_job_shift_list() -> list[str]:
-    """Load shift list from shifts.txt (created with defaults if missing).
-    Also appends any previously-used shifts not already in the file. Names
-    are de-duplicated ignoring case; the first spelling (the file's) wins."""
+    """The visible shifts: those in shifts.txt (created with defaults if
+    missing) in its order, then previously-used ones that aren't hidden.
+    Names are de-duplicated ignoring case; the first spelling (the file's)
+    wins."""
     _ensure_shifts_file()
-    lines: list[str] = []
-    seen: set[str] = set()
-    used = (e.job_shift.strip() if isinstance(e.job_shift, str) else ""
-            for e in _entries(_read_raw()))
-    for js in (*_shift_lines(_read_shifts_text()), *used):
-        if js and js.casefold() not in seen:
-            seen.add(js.casefold())
-            lines.append(js)
-    return lines
+    return _visible_shifts(_read_raw(), _shift_lines(_read_shifts_text()))
+
+
+def get_job_shifts() -> list[dict]:
+    """[{name, hidden, uses}] for Settings → Job shifts: the visible ones in
+    order, then the hidden. uses = how many entries have it."""
+    visible = get_job_shift_list()
+    data = _read_raw()
+    hidden = _unique_shifts(_hidden_shifts(data), {_shift_key(js) for js in visible})
+    uses: dict[str, int] = {}
+    for e in _entries(data):
+        key = _shift_key(e.job_shift)
+        uses[key] = uses.get(key, 0) + 1
+    return [{"name": js, "hidden": i >= len(visible), "uses": uses.get(_shift_key(js), 0)}
+            for i, js in enumerate((*visible, *hidden))]
 
 
 def get_job_shift_history() -> list[str]:
@@ -890,23 +1146,48 @@ def get_job_shift_history() -> list[str]:
 
 
 def add_job_shift(js: str) -> bool:
-    """Append *js* to shifts.txt. Returns True if added, False if already present.
+    """Append *js* to shifts.txt; a hidden name is visible again with that.
+    Returns True if added, False if already present.
 
-    The file is rewritten whole through a temp file (as UTF-8, keeping every
-    line and its line ends), so a last line Notepad saved without a newline
-    doesn't get the new name glued on, and an ANSI file doesn't end up half
-    ANSI, half UTF-8."""
+    Every other line is kept as it is. A last line Notepad saved without a
+    newline doesn't get the new name glued on."""
     _ensure_shifts_file()
     text = _read_shifts_text()
-    if any(e.casefold() == js.casefold() for e in _shift_lines(text)):
+    if _shift_key(js) in map(_shift_key, _shift_lines(text)):
         return False
-    newline = "\r\n" if "\r\n" in text else ("\n" if "\n" in text else os.linesep)
+    newline = _newline_of(text)
     if text and not text.endswith(("\n", "\r")):
         text += newline
+    _write_shifts_text(text + js + newline)
+    _unhide_shift(js)
+    return True
+
+
+def _unhide_shift(js: str):
+    """Take *js* out of hidden_shifts once it's in shifts.txt. The file
+    already makes it visible, so a failure is only logged."""
+    try:
+        data = _load_raw()
+        hidden = _hidden_shifts(data)
+        left = [h for h in hidden if _shift_key(h) != _shift_key(js)]
+        if left != hidden:
+            _put_hidden_shifts(data, left)
+            _save_raw(data)
+    except (OSError, ValueError) as exc:
+        append_error_log(f"could not update hidden_shifts: {exc}")
+
+
+def _newline_of(text: str) -> str:
+    return "\r\n" if "\r\n" in text else ("\n" if "\n" in text else os.linesep)
+
+
+def _write_shifts_text(text: str):
+    """Replace shifts.txt whole through a temp file, always as UTF-8, so an
+    ANSI file doesn't end up half ANSI, half UTF-8."""
     tmp = SHIFTS_FILE + ".tmp"
     try:
         with open(tmp, "wb") as f:
-            f.write((text + js + newline).encode("utf-8"))
+            f.write(text.encode("utf-8"))
             f.flush()
             os.fsync(f.fileno())
         _replace(tmp, SHIFTS_FILE)
@@ -916,27 +1197,111 @@ def add_job_shift(js: str) -> bool:
         except OSError:
             pass
         raise
+
+
+def _write_shift_lines(names: list[str], text: str):
+    """Make *names* the lines of shifts.txt; *text* is what it holds now."""
+    if names != _shift_lines(text):
+        newline = _newline_of(text)
+        _write_shifts_text("".join(js + newline for js in names))
+
+
+# The changes below touch data.json first and shifts.txt second: a failure in
+# between leaves a name visible, never lost. (Showing one again only needs the
+# file, so add_job_shift writes that first.)
+
+def _rows_to_rename(data: dict, old: str, new: str) -> list[dict]:
+    return [e for e in data.get("entries", [])
+            if _is_entry(e) and _shift_key(e.get("job_shift")) == _shift_key(old)
+            and e["job_shift"] != new]
+
+
+def count_job_shift_renames(old: str, new: str) -> int:
+    """How many entries rename_job_shift(old, new, everywhere=True) changes."""
+    return len(_rows_to_rename(_read_raw(), old, new))
+
+
+def rename_job_shift(old: str, new: str, everywhere: bool):
+    """Rename *old* in the shift list, and in the entries when *everywhere*.
+    Entries that keep the old name get it hidden, or it would come back
+    through them. A *new* that is another shift already makes the two one.
+    The default shift follows; a hidden shift stays hidden."""
+    _ensure_shifts_file()
+    text = _read_shifts_text()
+    lines, data = _shift_lines(text), _load_raw()
+    old_key, new_key = _shift_key(old), _shift_key(new)
+    visible = {_shift_key(js) for js in _visible_shifts(data, lines)}
+    if everywhere:
+        for row in _rows_to_rename(data, old, new):
+            row["job_shift"] = new
+    hidden = [h for h in _hidden_shifts(data) if _shift_key(h) not in (old_key, new_key)]
+    if old_key != new_key and any(_shift_key(e.job_shift) == old_key for e in _entries(data)):
+        hidden.append(old)
+    if not visible & {old_key, new_key}:
+        hidden.append(new)
+    _put_hidden_shifts(data, hidden)
+    if _shift_key(data.get("default_job_shift")) == old_key:
+        data["default_job_shift"] = new
+    _save_raw(data)
+    if old_key not in visible:
+        return
+    if old_key != new_key and new_key in map(_shift_key, lines):
+        lines = [js for js in lines if _shift_key(js) != old_key]
+    elif old_key in map(_shift_key, lines):
+        lines = _unique_shifts(new if _shift_key(js) == old_key else js for js in lines)
+    else:   # it was only listed through the entries
+        lines = [*lines, new]
+    _write_shift_lines(lines, text)
+
+
+def hide_job_shift(js: str, in_use: bool = False):
+    """Take *js* off the shift list. Entries keep it; one that no entry uses
+    (nor the caller, *in_use*) is forgotten. A default that was *js* goes
+    back to the first visible shift."""
+    _ensure_shifts_file()
+    text = _read_shifts_text()
+    lines, data, key = _shift_lines(text), _load_raw(), _shift_key(js)
+    hidden = [h for h in _hidden_shifts(data) if _shift_key(h) != key]
+    if in_use or any(_shift_key(e.job_shift) == key for e in _entries(data)):
+        hidden.append(js)
+    was_default = _shift_key(data.get("default_job_shift")) == key
+    if was_default:
+        del data["default_job_shift"]
+    if was_default or hidden != _hidden_shifts(data):
+        _put_hidden_shifts(data, hidden)
+        _save_raw(data)
+    _write_shift_lines([ln for ln in lines if _shift_key(ln) != key], text)
+
+
+def reorder_job_shifts(names: list[str]) -> bool:
+    """Put the visible shifts in the order of *names*. False, changing
+    nothing, when those aren't exactly the visible ones."""
+    if not isinstance(names, list):
+        return False
+    visible = {_shift_key(js): js for js in get_job_shift_list()}
+    keys = [_shift_key(js) for js in names]
+    if len(keys) != len(visible) or set(keys) != set(visible):
+        return False
+    _write_shift_lines([visible[k] for k in keys], _read_shifts_text())
     return True
 
 
 def get_default_job_shift() -> str:
-    """The shift chosen in Settings ("" = none chosen on purpose). Never set:
-    the first shift in the list. Older versions fell back to a hard-coded
-    "GPSR" even when it wasn't a shift; that stays only for people who have
-    it in their list (in shifts.txt or used in an entry)."""
-    stored = _read_raw().get("default_job_shift")
-    if isinstance(stored, str):
+    """The shift chosen in Settings ("" = none chosen on purpose). Never set,
+    or hidden since: the first visible shift."""
+    data = _read_raw()
+    stored = data.get("default_job_shift")
+    hidden = {_shift_key(js) for js in _hidden_shifts(data)}
+    if isinstance(stored, str) and _shift_key(stored) not in hidden:
         return stored
     try:
         shifts = get_job_shift_list()
     except (OSError, ValueError):  # shifts.txt unreadable: the defaults plus shifts in use
-        shifts = list(_DEFAULT_SHIFTS) + [e.job_shift for e in _entries(_read_raw())]
-    if _LEGACY_DEFAULT_SHIFT in shifts:
-        return _LEGACY_DEFAULT_SHIFT
+        shifts = [js for js in _visible_shifts(data, _DEFAULT_SHIFTS)
+                  if _shift_key(js) not in hidden]
+    if isinstance(stored, str) and _shift_key(stored) in map(_shift_key, shifts):
+        return stored
     return shifts[0] if shifts else ""
-
-
-_LEGACY_DEFAULT_SHIFT = "GPSR"
 
 
 def set_default_job_shift(js: str):
@@ -1192,14 +1557,11 @@ def _clean_pet_name(v) -> str | None:
 
 
 def _valid_target_hours(v) -> bool:
-    return (isinstance(v, (int, float)) and not isinstance(v, bool)
-            and math.isfinite(v)
-            and TARGET_HOURS_RANGE[0] <= v <= TARGET_HOURS_RANGE[1])
+    return is_number(v) and TARGET_HOURS_RANGE[0] <= v <= TARGET_HOURS_RANGE[1]
 
 
 def _valid_zoom(v) -> bool:
-    return (isinstance(v, (int, float)) and not isinstance(v, bool)
-            and math.isfinite(v) and v == int(v) and int(v) in ZOOM_LEVELS)
+    return is_number(v) and v == int(v) and int(v) in ZOOM_LEVELS
 
 
 def _clean_ui_prefs(raw) -> dict:
@@ -1348,6 +1710,14 @@ def _check_setting(key: str, value):
         problem = _reminders_error(value)
         if problem:
             raise ValueError(problem)
+    elif key == "balance":
+        problem = _balance_error(value)
+        if problem:
+            raise ValueError(problem)
+    elif key == "supplements":
+        problem = _supplements_error(value)
+        if problem:
+            raise ValueError(problem)
     elif key == "default_start_time":
         if not isinstance(value, str) or parse_time_input(value) != value:
             raise ValueError("default_start_time must be HH:MM")
@@ -1380,8 +1750,8 @@ def save_settings(values: dict):
     them are stored. Keys are the data.json names (pay_rate,
     default_start_time, default_job_shift, export_format,
     export_include_pay, export_include_names, appearance_mode,
-    employee_name, manager_name, rounding, break_rule, reminders, ui_prefs —
-    which may be partial). pay_rates is the whole rate history as a list of
+    employee_name, manager_name, rounding, break_rule, reminders, balance,
+    supplements, ui_prefs — which may be partial). pay_rates is the whole rate history as a list of
     rows; a pay_rate on its own is a new rate from today.
     Raises ValueError, writing nothing, for a bad key or value."""
     for key, value in values.items():
@@ -1401,6 +1771,9 @@ def save_settings(values: dict):
     for key, value in values.items():
         if key in ("pay_rate", "pay_rates"):
             continue
+        if key == "supplements":
+            _put_supplements(data, value)
+            continue
         if key == "ui_prefs":
             value = merge_ui_prefs(data.get("ui_prefs"), value)
         elif key in SHEET_NAME_KEYS:
@@ -1409,6 +1782,8 @@ def save_settings(values: dict):
             value = dict(value)
         elif key == "reminders":
             value = _copy_reminders(value)
+        elif key == "balance":
+            value = _copy_balance(value)
         data[key] = value
     _save_raw(data)
 

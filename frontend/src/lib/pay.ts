@@ -2,7 +2,8 @@ import type { PayRateRow } from './api/types';
 
 // Pay by date and unpaid breaks. Python (utils.PayRates, utils.Pay,
 // utils.apply_break_rule) does the real sums; these copies serve Settings'
-// form, the Edit shift dialog's preview and the dev mock.
+// form, the Edit shift dialog's preview and the dev mock. What evenings and
+// weekends add is lib/supplements.ts.
 
 /** The date of the first row when the user hasn't said when the rate began. */
 export const PAY_RATES_START = '2000-01-01';
@@ -29,11 +30,15 @@ export function withoutRepeats(rows: readonly PayRateRow[]): PayRateRow[] {
 const money = (x: number) => Math.round(x * 100) / 100;
 
 /** Earnings of shifts at their own rates. Minutes are kept per rate and
- *  multiplied once, so one rate comes to exactly minutes / 60 × rate. */
-export function earningsOf(shifts: Iterable<{ minutes: number; rate: number }>): number {
+ *  multiplied once, so one rate comes to exactly minutes / 60 × rate. `extra`
+ *  is the shift's supplements. */
+export function earningsOf(shifts: Iterable<{ minutes: number; rate: number; extra?: number }>): number {
   const byRate = new Map<number, number>();
-  for (const { minutes, rate } of shifts) byRate.set(rate, (byRate.get(rate) ?? 0) + minutes);
   let total = 0;
+  for (const { minutes, rate, extra = 0 } of shifts) {
+    byRate.set(rate, (byRate.get(rate) ?? 0) + minutes);
+    total += extra;
+  }
   for (const [rate, minutes] of [...byRate].sort((a, b) => a[0] - b[0])) total += (minutes / 60) * rate;
   return money(total);
 }

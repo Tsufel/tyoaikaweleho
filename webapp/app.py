@@ -617,7 +617,7 @@ class _Shell:
             return
         try:
             due = self._reminders.due(now, self._c.clock(), storage.get_reminders(),
-                                      self._c.has_shift_on)
+                                      self._c.has_shift_on, self._c.is_day_off)
         except storage.DataFileCorrupt:
             # each read of it writes to error.log
             self._remind_after = time.monotonic() + DAMAGED_WAIT_S

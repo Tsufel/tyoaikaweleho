@@ -98,7 +98,7 @@
           aria-valuemax={100}
           aria-valuenow={v.energy.pct}
         ><span style="width: {v.energy.pct}%"></span></span>
-        <span class="note">{fmtHours(v.energy.hours)} h of {fmtHours(v.energy.goal)} h in the last 7 days. Days off never drain it.</span>
+        <span class="note">{#if v.energy.goal}{fmtHours(v.energy.hours)} h of {fmtHours(v.energy.goal)} h in the last 7 days.{:else}A week off.{/if} Days off never drain it.</span>
         {#if v.streak >= 2}
           <span class="streak">🔥 {v.streak} workdays at target in a row</span>
         {/if}

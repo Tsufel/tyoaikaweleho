@@ -326,7 +326,7 @@ def test_import_never_stores_invalid_times(tmp_path, tmp_storage):
     assert imported == 1
     e = storage.load_month(2026, 5)[0]
     assert (e.date, e.time_in, e.time_out) == ("2026-05-11", "09:00", "")
-    assert report == {"dated_rows": 2, "unreadable": 1}
+    assert report == {"dated_rows": 2, "unreadable": 1, "bad_breaks": []}
 
 
 def test_yearless_text_dates_are_not_guessed(tmp_path, tmp_storage):
@@ -334,7 +334,7 @@ def test_yearless_text_dates_are_not_guessed(tmp_path, tmp_storage):
     _make_eas_xlsx(p, [("2.3", "Sales", "8:30", "16:45")])
     report = {}
     assert import_from_file(p, report) == (0, 0)
-    assert report == {"dated_rows": 0, "unreadable": 0}
+    assert report == {"dated_rows": 0, "unreadable": 0, "bad_breaks": []}
 
 
 # ── round trip: the app's own exports import back unchanged ─────────────────

@@ -547,7 +547,10 @@ def test_a_sheet_without_breaks_goes_by_the_rule(tmp_storage, fmt):
     (0.25, 15), (0.5, 30), (0.75, 45), (1, 60), (1.5, 90), ("1,0", 60), (5, 5), ("1 min", 1), ("0,5", 30), ("0.25", 15), ("0,5 h", 30), ("1h", 60),
     # a time cell that lost its format
     (0.5 / 24, 30), (0.75 / 24, 45), (1 / 24, 60),
-    (None, 0), ("", 0), ("lounas", 0), (0, 0), (-30, 0), (30.5, 0), ("0,5 min", 0), (True, 0),
+    # as people write it
+    ("1h 30min", 90), ("1 h 30 min", 90), ("1H30", 90), ("1 t 30 min", 90), ("0:30:00", 30),
+    ("1:30", 90), ("30min", 30), (" 45 m ", 45),
+    (None, 0), ("", 0), ("-", 0), ("lounas", 0), (0, 0), (-30, 0), (30.5, 0), ("0,5 min", 0), (True, 0),
     (999, 0),      # longer than the shift: left out
 ])
 def test_typed_break_cells(tmp_storage, cell, minutes):
@@ -557,8 +560,37 @@ def test_typed_break_cells(tmp_storage, cell, minutes):
     ws.append([date(2026, 9, 1), "09:00", "17:00", cell])
     out = str(tmp_storage / "own.xlsx")
     wb.save(out)
-    assert import_excel.import_from_file(out)[0] == 1
+    report = {}
+    assert import_excel.import_from_file(out, report)[0] == 1
     assert [e.break_minutes for e in storage.load_all_entries()] == [minutes]
+    # a cell that says something but gave no break is reported by its row
+    assert report["bad_breaks"] == (
+        [] if minutes or cell in (None, "", "-") or cell is not True and cell == 0 else ["2"])
+
+
+def test_import_names_the_rows_whose_break_it_could_not_use(env, tmp_storage):
+    ctrl, _ = env
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Pvm", "Alku", "Loppu", "Tauko"])
+    for day, brk in enumerate(["lounas", "30 min", "9 h"], 1):
+        ws.append([date(2026, 9, day), "09:00", "17:00", brk])
+    wb.save(tmp_storage / "own.xlsx")
+    r = ctrl.import_excel([str(tmp_storage / "own.xlsx")])
+    note = ("own.xlsx: could not use the break on rows 2, 4. "
+            "Those shifts were imported with no break.")
+    assert r["imported"] == 3 and r["notes"] == [note] and r["errors"] == []
+    assert note in r["message"]
+    # the same rows again are duplicates: nothing imported, nothing to report
+    assert ctrl.import_excel([str(tmp_storage / "own.xlsx")])["notes"] == []
+    # with several sheets the row says which
+    ws2 = wb.create_sheet("Loka")
+    ws2.append(["Pvm", "Alku", "Loppu", "Tauko"])
+    ws2.append([date(2026, 10, 1), "09:00", "17:00", "?"])
+    wb.save(tmp_storage / "two.xlsx")
+    r = ctrl.import_excel([str(tmp_storage / "two.xlsx")])
+    assert r["notes"] == ["two.xlsx: could not use the break on row 2 on Loka. "
+                          "That shift was imported with no break."]
 
 
 def test_the_csv_export_opened_in_excel_keeps_its_breaks(tmp_storage):

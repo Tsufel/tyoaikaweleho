@@ -27,9 +27,10 @@ const FRI = new Date(2026, 9, 30, 12, 0);
 const iso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const day = (offset: number) => iso(new Date(2026, 9, 30 + offset));
-const stats = (days: Record<string, number>, lifetime?: number): PetStats => ({
+const stats = (days: Record<string, number>, lifetime?: number, off: string[] = []): PetStats => ({
   lifetime_minutes: lifetime ?? Object.values(days).reduce((a, b) => a + b, 0),
   days,
+  off,
 });
 /** Mon–Fri 8 h for the last `weeks` weeks before today (today excluded). */
 function workweeks(weeks: number, mins = 480, weekdays = [0, 1, 2, 3, 4]) {
@@ -103,6 +104,54 @@ describe('energy', () => {
   it('a bad target falls back to 8 h', () => {
     expect(energy(stats({}), FRI, Number.NaN).goal).toBe(40);
     expect(energy(stats({}), FRI, 0).goal).toBe(40);
+  });
+});
+
+describe('time off', () => {
+  /** workweeks(8) without the last `n` workdays before FRI and FRI itself. */
+  const without = (...offsets: number[]) =>
+    Object.fromEntries(Object.entries(workweeks(8)).filter(([d]) => !offsets.map(day).includes(d)));
+
+  it('leaves days off out of the goal', () => {
+    // Mon and Tue off, Wed and Thu worked, Fri (today) still to come
+    const days = without(-4, -3);
+    expect(energy(stats(days), FRI, 8)).toMatchObject({ hours: 16, goal: 40 });
+    expect(energy(stats(days, undefined, [day(-4), day(-3)]), FRI, 8)).toMatchObject({ hours: 16, goal: 24 });
+  });
+
+  it('counts a day off that was worked like any other', () => {
+    expect(energy(stats(workweeks(8), undefined, [day(-1)]), FRI, 8).goal).toBe(40);
+    // and today, once the timer runs
+    expect(energy(stats(workweeks(8), undefined, [day(0)]), FRI, 8).goal).toBe(32);
+    expect(energy(stats(workweeks(8), undefined, [day(0)]), FRI, 8, 30).goal).toBe(40);
+  });
+
+  it('a whole week off leaves it full', () => {
+    const week = [-6, -5, -4, -3, -2, -1, 0];
+    expect(energy(stats(without(...week), undefined, week.map(day)), FRI, 8)).toMatchObject({ pct: 100, goal: 0 });
+  });
+
+  it('treats a public holiday the same', () => {
+    // Independence Day 2027 is a Monday
+    expect(energy(stats({}), new Date(2027, 11, 10, 12), 8).goal).toBe(32);
+  });
+
+  it("doesn't send the pet to sleep", () => {
+    const gone = [-4, -3, -2, -1];
+    const pose = (off: string[]) =>
+      petPose({ running: false, progress: 0, now: FRI, stats: stats(without(...gone), undefined, off) });
+    expect(pose([])).toBe('sleep');
+    expect(pose(gone.map(day))).toBe('idle');
+  });
+
+  it('neither counts nor breaks the streak', () => {
+    const at = (...d: string[]) => Object.fromEntries(d.map((x) => [x, 480]));
+    const today = new Date(2026, 9, 9);
+    const days = at('2026-10-05', '2026-10-08', '2026-10-09');
+    expect(currentStreak(days, 8, today)).toBe(2);
+    expect(currentStreak(days, 8, today, ['2026-10-06', '2026-10-07'])).toBe(3);
+    // worked, but short of the target: that breaks it, day off or not
+    expect(currentStreak({ ...days, '2026-10-07': 60 }, 8, today, ['2026-10-06', '2026-10-07'])).toBe(2);
   });
 });
 

@@ -9,7 +9,7 @@ finish is the clock time.
 """
 from datetime import date, timedelta
 
-from achievements import countable_shifts, is_workday, norm_target, prev_workday
+from achievements import countable_shifts, free_days, is_workday, norm_target, prev_workday
 from utils import net_minutes, week_key
 from webapp.results import entry_row
 
@@ -21,18 +21,19 @@ def _hhmm(minute: int) -> str:
     return f"{m // 60:02d}:{m % 60:02d}"
 
 
-def _streaks(day_min: dict[date, int], target_min: float, today: date) -> dict:
+def _streaks(day_min: dict[date, int], target_min: float, today: date, off=()) -> dict:
     """Workdays at target in a row (achievements' streak_5 rules): Mon-Fri only,
-    weekends and public holidays neither count nor break a run, a workday
-    below target or without a shift breaks it. `current` ends today, and
-    today doesn't break it before it is done."""
+    weekends, public holidays and time off (*off*, dates) neither count nor
+    break a run, a workday below target or without a shift breaks it.
+    `current` ends today, and today doesn't break it before it is done."""
+    free = free_days(off, day_min)
     best = run = 0
     last = None
     for d in sorted(day_min):
-        if not is_workday(d):
+        if not is_workday(d, free):
             continue
         if day_min[d] >= target_min:
-            run = run + 1 if last == prev_workday(d) else 1
+            run = run + 1 if last == prev_workday(d, free) else 1
             last = d
             best = max(best, run)
         else:
@@ -40,17 +41,18 @@ def _streaks(day_min: dict[date, int], target_min: float, today: date) -> dict:
 
     current = 0
     d = today
-    if not is_workday(d) or day_min.get(d, 0) < target_min:
-        d = prev_workday(d)  # today: counts once done, never breaks it
+    if not is_workday(d, free) or day_min.get(d, 0) < target_min:
+        d = prev_workday(d, free)  # today: counts once done, never breaks it
     first = min(day_min) if day_min else today
     while d >= first and day_min.get(d, 0) >= target_min:
         current += 1
-        d = prev_workday(d)
+        d = prev_workday(d, free)
     return {"current": current, "best": best}
 
 
-def records(entries, target_hours=8.0, today: date | None = None) -> dict:
-    """RecordsData: every record is None (streaks 0) when nothing counts yet."""
+def records(entries, target_hours=8.0, today: date | None = None, off=()) -> dict:
+    """RecordsData: every record is None (streaks 0) when nothing counts yet.
+    *off* is the days of time off (dates), which streaks pass over."""
     today = today or date.today()
     target_min = norm_target(target_hours) * 60
     shifts = countable_shifts(entries, today)
@@ -107,5 +109,5 @@ def records(entries, target_hours=8.0, today: date | None = None) -> dict:
                            if earliest else None),
         "latest_finish": ({"entry": entry_row(latest[0]), "time": _hhmm(latest[1]),
                            "next_day": latest[1] >= DAY} if latest else None),
-        "streak": _streaks(day_min, target_min, today),
+        "streak": _streaks(day_min, target_min, today, off),
     }

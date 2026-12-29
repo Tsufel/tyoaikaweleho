@@ -45,8 +45,8 @@ function useSettings(prefs: Partial<Settings['ui_prefs']>) {
 
 beforeEach(() => {
   useSettings({ pet: 'familiar' });
-  petStats.set({ lifetime_minutes: 600, days: {} });
-  fakeApi.get_pet_stats.mockReset().mockResolvedValue({ ok: true, lifetime_minutes: 600, days: {} });
+  petStats.set({ lifetime_minutes: 600, days: {}, off: [] });
+  fakeApi.get_pet_stats.mockReset().mockResolvedValue({ ok: true, lifetime_minutes: 600, days: {}, off: [] });
   fakeApi.save_ui_prefs.mockReset().mockImplementation(async (prefs: Partial<Settings['ui_prefs']>) => {
     const s = get(settings);
     return { ok: true, status: 'ok', settings: { ...s, ui_prefs: { ...s.ui_prefs, ...prefs } } };
@@ -329,8 +329,8 @@ describe('PetSheet', () => {
 
   it('wears an unlocked look', async () => {
     // Lv 12: classic, cosmic and neon open
-    fakeApi.get_pet_stats.mockResolvedValue({ ok: true, lifetime_minutes: 300 * 60, days: {} });
-    petStats.set({ lifetime_minutes: 300 * 60, days: {} });
+    fakeApi.get_pet_stats.mockResolvedValue({ ok: true, lifetime_minutes: 300 * 60, days: {}, off: [] });
+    petStats.set({ lifetime_minutes: 300 * 60, days: {}, off: [] });
     render(PetSheet, { onclose: vi.fn() });
     await vi.waitFor(() => expect(look('Neon').getAttribute('aria-disabled')).toBe('false'));
     expect(look('Gilded').getAttribute('aria-disabled')).toBe('true');
@@ -355,7 +355,7 @@ describe('petView', () => {
   afterEach(() => setTimer(IDLE_TIMER));
 
   it("keeps a stopped shift's hours until the stats are re-read", () => {
-    const before = { lifetime_minutes: 600, days: {} };
+    const before = { lifetime_minutes: 600, days: {}, off: [] };
     petStats.set(before);
     setTimer({ ...IDLE_TIMER, running: true, start_epoch_ms: Date.now() - 60 * 60_000 });
     expect(get(petView).level!.hours).toBeCloseTo(11, 1);
@@ -365,7 +365,7 @@ describe('petView', () => {
     expect(get(petView).energy!.hours).toBeCloseTo(1, 1);
 
     // saved: the new numbers take over
-    petStats.set({ lifetime_minutes: 660, days: {} });
+    petStats.set({ lifetime_minutes: 660, days: {}, off: [] });
     expect(get(petView).level!.hours).toBe(11);
     // discarded: a re-read with the old numbers drops it
     petStats.set({ ...before });
@@ -376,14 +376,14 @@ describe('petView', () => {
 describe('looks', () => {
   it('draws a chosen look as classic until its level is reached', () => {
     useSettings({ pet: 'wizard', pet_skin: 'gilded' });
-    petStats.set({ lifetime_minutes: 600, days: {} });
+    petStats.set({ lifetime_minutes: 600, days: {}, off: [] });
     expect(get(petView).skin).toBe('classic');
-    petStats.set({ lifetime_minutes: 900 * 60, days: {} });
+    petStats.set({ lifetime_minutes: 900 * 60, days: {}, off: [] });
     expect(get(petView).skin).toBe('gilded');
     // still loading: the last level known decides
     petStats.set(null);
     expect(get(petView).skin).toBe('gilded');
-    petStats.set({ lifetime_minutes: 600, days: {} });
+    petStats.set({ lifetime_minutes: 600, days: {}, off: [] });
     expect(get(petView).skin).toBe('classic');
     petStats.set(null);
     expect(get(petView).skin).toBe('classic');
@@ -391,7 +391,7 @@ describe('looks', () => {
 
   it('remembers the level for the next start, so a locked look never flashes', () => {
     useSettings({ pet: 'wizard', pet_skin: 'gilded' });
-    petStats.set({ lifetime_minutes: 600, days: {} });
+    petStats.set({ lifetime_minutes: 600, days: {}, off: [] });
     expect(get(petView).skin).toBe('classic');
     expect(localStorage.getItem('weleho.petLevel')).toBe('2');
     // a first run (nothing remembered) keeps the choice while loading
@@ -416,7 +416,7 @@ describe('looks', () => {
   it('the companion offers to wear a look its level just unlocked', async () => {
     render(PetCompanion, {});
     await tick();
-    petStats.set({ lifetime_minutes: 80 * 60, days: {} });
+    petStats.set({ lifetime_minutes: 80 * 60, days: {}, off: [] });
     await tick();
     const t = get(toasts).find((x) => x.message.includes('Cosmic'));
     expect(t?.message).toBe('Tähti unlocked the Cosmic look at level 5');
@@ -428,7 +428,7 @@ describe('looks', () => {
   it('a running shift never announces a look, only saved hours do', async () => {
     vi.useFakeTimers({ now: new Date(2026, 9, 28, 14, 0), toFake: ['Date'] });
     try {
-      petStats.set({ lifetime_minutes: 79 * 60, days: {} });
+      petStats.set({ lifetime_minutes: 79 * 60, days: {}, off: [] });
       render(PetCompanion, {});
       await tick();
       // two hours into a shift: level 5 on the sheet, but the shift may be discarded
@@ -438,7 +438,7 @@ describe('looks', () => {
       expect(get(toasts).some((x) => x.message.includes('Cosmic'))).toBe(false);
       // saved: now it counts
       setTimer(IDLE_TIMER);
-      petStats.set({ lifetime_minutes: 81 * 60, days: {} });
+      petStats.set({ lifetime_minutes: 81 * 60, days: {}, off: [] });
       await tick();
       expect(get(toasts).some((x) => x.message.includes('Cosmic'))).toBe(true);
     } finally {
@@ -451,7 +451,7 @@ describe('looks', () => {
 describe('after-shift bazooka', () => {
   // a Wednesday afternoon with a shift logged today: awake
   const NOON = new Date(2026, 9, 28, 14, 0);
-  const awake = { lifetime_minutes: 600, days: { '2026-10-28': 480 } };
+  const awake = { lifetime_minutes: 600, days: { '2026-10-28': 480 }, off: [] };
   beforeEach(() => {
     vi.useFakeTimers({ now: NOON, toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     petStats.set(awake);
@@ -620,8 +620,8 @@ describe('pet sheet mood and streak', () => {
     // Wednesday, nothing logged yet today
     vi.useFakeTimers({ now: new Date(2026, 9, 28, 14, 0), toFake: ['Date'] });
     const days = { '2026-10-23': 480, '2026-10-26': 480, '2026-10-27': 480 };
-    fakeApi.get_pet_stats.mockResolvedValue({ ok: true, lifetime_minutes: 1440, days });
-    petStats.set({ lifetime_minutes: 1440, days });
+    fakeApi.get_pet_stats.mockResolvedValue({ ok: true, lifetime_minutes: 1440, days, off: [] });
+    petStats.set({ lifetime_minutes: 1440, days, off: [] });
     render(PetSheet, { onclose: vi.fn() });
     await vi.waitFor(() =>
       expect(document.querySelector('.streak')?.textContent).toBe('🔥 3 workdays at target in a row'),
@@ -631,8 +631,8 @@ describe('pet sheet mood and streak', () => {
   it('has no streak chip below two', async () => {
     vi.useFakeTimers({ now: new Date(2026, 9, 28, 14, 0), toFake: ['Date'] });
     const days = { '2026-10-27': 480 };
-    fakeApi.get_pet_stats.mockResolvedValue({ ok: true, lifetime_minutes: 480, days });
-    petStats.set({ lifetime_minutes: 480, days });
+    fakeApi.get_pet_stats.mockResolvedValue({ ok: true, lifetime_minutes: 480, days, off: [] });
+    petStats.set({ lifetime_minutes: 480, days, off: [] });
     render(PetSheet, { onclose: vi.fn() });
     await vi.waitFor(() => expect(document.body.textContent).toContain('Energy'));
     expect(document.querySelector('.streak')).toBeNull();
@@ -650,7 +650,7 @@ describe('pet chatter', () => {
   it('an awake pet greets you now and then when petted', async () => {
     // a Wednesday morning with a shift logged today: awake
     vi.useFakeTimers({ now: new Date(2026, 9, 28, 8, 0), toFake: ['Date'] });
-    petStats.set({ lifetime_minutes: 600, days: { '2026-10-28': 60 } });
+    petStats.set({ lifetime_minutes: 600, days: { '2026-10-28': 60 }, off: [] });
     render(PetCompanion, {});
     await tick();
     const roll = vi.spyOn(Math, 'random').mockReturnValue(0.9);

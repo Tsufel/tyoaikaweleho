@@ -85,6 +85,7 @@ def test_as_rates():
 @pytest.mark.parametrize("v, ok", [
     (20, True), (0.01, True), (0, False), (-1, False), (True, False), ("20", False),
     (None, False), (float("nan"), False), (float("inf"), False),
+    (10_000, True), (10_001, False), (10 ** 400, False), (1e308, False),   # hand-edited
 ])
 def test_is_rate(v, ok):
     assert is_rate(v) is ok
@@ -419,3 +420,15 @@ def test_the_history_is_plain_json(tmp_storage):
     storage.save_settings({"pay_rates": RAISE})
     saved = json.load(open(storage.DATA_FILE, encoding="utf-8"))["pay_rates"]
     assert saved == {"rows": RAISE, "mirror": PayRates(RAISE).current()}
+
+
+@pytest.mark.parametrize("rate", [10 ** 400, 1e308])
+def test_a_gigantic_hand_edited_rate_reads_as_none_set(tmp_storage, rate):
+    data = storage._load_raw()
+    data["pay_rate"] = rate
+    data["pay_rates"] = [{"from": "2026-01-01", "rate": rate}]
+    data["ui_prefs"] = {"target_hours": 10 ** 400, "zoom": 10 ** 400}
+    storage._save_raw(data)
+    assert storage.get_pay_rate() == 20.0
+    prefs = storage.get_ui_prefs()
+    assert (prefs["target_hours"], prefs["zoom"]) == (8.0, 100)

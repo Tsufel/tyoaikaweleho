@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Achievement, EntryRow, RecordsData } from '../src/lib/api/types';
+import { computeRecords } from '../src/lib/api/mockRecords';
 
 const fakeApi = vi.hoisted(() => ({ get_achievements: vi.fn(), ack_achievements: vi.fn(), get_records: vi.fn() }));
 
@@ -20,6 +21,7 @@ vi.mock('../src/lib/stores/settings', async () => {
 const ach = await import('../src/lib/stores/achievements');
 const AchievementUnlock = (await import('../src/views/achievements/AchievementUnlock.svelte')).default;
 const AchievementsSheet = (await import('../src/views/achievements/AchievementsSheet.svelte')).default;
+const RecordsPanel = (await import('../src/views/achievements/RecordsPanel.svelte')).default;
 const { settings } = await import('../src/lib/stores/settings');
 const { nextUp } = await import('../src/views/achievements/tiers');
 
@@ -55,6 +57,26 @@ afterEach(() => {
   vi.useRealTimers();
   cleanup();
   document.body.innerHTML = '';
+});
+
+describe('the records card on Stats', () => {
+  it('is left out before the first shift', async () => {
+    render(RecordsPanel, { card: true });
+    await vi.waitFor(() => expect(fakeApi.get_records).toHaveBeenCalled());
+    await tick();
+    expect(document.body.textContent!.trim()).toBe('');
+    expect(document.querySelector('section')).toBeNull();
+  });
+
+  it('shows the same records and the streak, all time', async () => {
+    const records = computeRecords([row('2026-10-05', '08:00', '16:00'), row('2026-10-06', '08:00', '17:00')], 8, new Date(2026, 9, 6, 20), (e) => e as EntryRow);
+    fakeApi.get_records.mockResolvedValue({ ok: true, status: 'ok', ...records });
+    render(RecordsPanel, { card: true });
+    const region = await screen.findByRole('region', { name: 'Records and streaks' });
+    expect(region.textContent).toContain('All time');
+    expect(region.textContent).toContain('9h 00m');
+    expect(region.textContent).toMatch(/Best streak\s*2 workdays/);
+  });
 });
 
 describe('AchievementUnlock', () => {
