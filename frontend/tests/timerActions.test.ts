@@ -11,6 +11,7 @@ const fakeApi = vi.hoisted(() => ({
   timer_pause: vi.fn(),
   timer_resume: vi.fn(),
   close_app: vi.fn(),
+  close_ack: vi.fn(),
   get_timer: vi.fn(),
   bootstrap: vi.fn(),
   list_month: vi.fn(),
@@ -30,7 +31,7 @@ const { dialogs } = await import('../src/lib/stores/confirm');
 const { setTimer, timer, IDLE_TIMER } = await import('../src/lib/stores/timer');
 const { toasts, clearToasts } = await import('../src/lib/stores/toasts');
 const actions = await import('../src/views/timer/timerActions');
-const { handleCloseRequest } = await import('../src/views/modals/closeFlow');
+const { handleCloseRequest, onCloseRequested } = await import('../src/views/modals/closeFlow');
 const { onFx } = await import('../src/fx/fire/fxBus');
 
 // ── dialog driver: answers each confirm with the next scripted choice ──
@@ -613,6 +614,28 @@ describe('close (§6.8)', () => {
       emitEvent('timer:changed', t);
     });
   };
+
+  it('answers Python at every X, also while the question is open', async () => {
+    setTimer(running);
+    fakeApi.close_ack.mockReset().mockResolvedValue({ ok: true, status: 'ok' });
+    let release!: (r: unknown) => void;
+    fakeApi.close_app.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    onCloseRequested();
+    onCloseRequested();
+    expect(fakeApi.close_ack).toHaveBeenCalledTimes(2);
+    // the one flow is still the only one
+    await vi.waitFor(() => expect(fakeApi.close_app).toHaveBeenCalledTimes(1));
+    release({ ok: true, status: 'cancelled', timer: running });
+    await Promise.resolve();
+
+    // a failed answer is no trouble for the page
+    fakeApi.close_ack.mockRejectedValueOnce(new Error('gone'));
+    fakeApi.close_app.mockResolvedValue({ ok: true, status: 'cancelled', timer: running });
+    await vi.waitFor(() => {
+      onCloseRequested();
+      expect(fakeApi.close_app.mock.calls.length).toBeGreaterThan(1);
+    });
+  });
 
   it('stopped from the tray meanwhile → the question goes away and the window stays', async () => {
     setTimer(running);

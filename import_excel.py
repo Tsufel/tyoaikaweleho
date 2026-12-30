@@ -10,7 +10,7 @@ from utils import (apply_break_rule, entry_minutes, gross_minutes, parse_date_in
 
 # The Full (EAS) export writes column A as text in this format
 _EXPORT_DATE_FORMAT = "%a %d %b %Y"
-_HAS_YEAR = re.compile(r"\d{4}")
+_HAS_YEAR = re.compile(r"\d{4}|\d{1,2}\.\d{1,2}\.\d{2}$")
 # "30", "30 min", "0,5" or "0,5 h" in a Break cell
 _BREAK_TEXT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(min|m|h|t)?\.?")
 # "1h 30min", "1 h 30 min", "1h30" (t is the Finnish h)
@@ -82,7 +82,7 @@ def _normalise_time(val) -> str | None:
 
 def _normalise_date(val) -> str | None:
     """Column A as ISO 'YYYY-MM-DD': a date cell, the Full export's own text
-    ('Mon 02 Mar 2026') or a typed date with a year ('2.3.2026')."""
+    ('Mon 02 Mar 2026') or a typed date with a year ('2.3.2026', '2.3.26')."""
     if isinstance(val, datetime):
         return val.strftime("%Y-%m-%d")
     if isinstance(val, date):
@@ -99,12 +99,91 @@ def _normalise_date(val) -> str | None:
     return parse_date_input(s)
 
 
+# headings of column B, by the layout they tell
+_SHIFT_HEADINGS = ("shift", "job", "job / shift", "job/shift", "vuoro", "työ",
+                   "työ / vuoro", "työvuoro")
+_START_HEADINGS = ("start", "start time", "in", "time in", "aloitus", "aloitusaika",
+                   "alkamisaika", "alku", "alkaa", "tulo")
+
+
+def _blank(val) -> bool:
+    return val is None or not str(val).strip()
+
+
+def _number_shift(b, c, d) -> bool:
+    """Whether *b*, which can be read as a time, is a shift called "8" or
+    "0800": two real time cells follow, and the second isn't the break or
+    the hours of a shift from *b* to the first."""
+    if isinstance(b, str):
+        if any(mark in b for mark in ":.,"):
+            return False
+    elif not isinstance(b, (int, float)) or b < 1:
+        return False
+    if not (isinstance(c, (dt_time, datetime)) and isinstance(d, (dt_time, datetime))):
+        return False
+    length = entry_minutes(_normalise_time(b), _normalise_time(c))
+    last = entry_minutes("00:00", _normalise_time(d))
+    # up to 2 h may be a break, and up to 2 h below the length the hours net of one
+    return last > 120 and not 0 <= length - last <= 120
+
+
+def _is_clock(val) -> bool:
+    return isinstance(val, (dt_time, datetime, timedelta))
+
+
+def _surely_time(val) -> bool:
+    """A value that reads as a time and can't well be a shift's name: a time
+    cell, "8:00" or 8.30, but not a bare 8 or "0800"."""
+    if isinstance(val, str):
+        return any(mark in val for mark in ":.,")
+    return _is_clock(val) or not float(val).is_integer()
+
+
 def _detect_format(ws) -> str:
-    """Return 'simple' (date|time_in|time_out) or 'eas' (date|shift|time_in|time_out)."""
+    """Return 'simple' (date|time_in|time_out) or 'eas' (date|shift|time_in|time_out).
+
+    A heading we know above column B decides, unless "Shift" is above time
+    cells (one heading over both times). Without one every dated row has a
+    vote; rows that could be either go with the first one, as does a tie."""
+    heading = first = None
+    votes = {"simple": 0, "eas": 0}
     for row in ws.iter_rows(min_row=1, values_only=True):
-        if row and _normalise_date(row[0]) is not None and len(row) > 1:
-            return "simple" if _normalise_time(row[1]) is not None else "eas"
-    return "eas"
+        if not row or len(row) < 2:
+            continue
+        b, c, d = (*row[1:4], None, None)[:3]
+        if _normalise_date(row[0]) is None:
+            if first is None and isinstance(b, str):
+                text = " ".join(b.split()).lower()
+                if text in _SHIFT_HEADINGS:
+                    heading = "eas"
+                elif text in _START_HEADINGS:
+                    heading = "simple"
+            continue
+        if _blank(b) and _blank(c) and _blank(d):
+            continue   # a day off, or a date in the title
+        if heading == "eas":
+            if _blank(b):
+                continue
+            return "simple" if _is_clock(b) and _normalise_time(c) else "eas"
+        if heading:
+            return heading
+        is_time = _normalise_time(b) is not None
+        if first is None:
+            first = "simple" if is_time else "eas"
+        if not is_time:
+            if _normalise_time(c) is not None:
+                votes["eas"] += 1
+        elif _number_shift(b, c, d):
+            votes["eas"] += 1
+        elif _surely_time(b):
+            votes["simple"] += 1
+        else:
+            votes[first] += 1
+    if heading:
+        return heading
+    if votes["simple"] == votes["eas"]:
+        return first or "eas"
+    return max(votes, key=votes.get)
 
 
 # heading → the unit of its plain numbers, None when only the number itself
@@ -122,6 +201,8 @@ def _headings(ws, first: int) -> dict[str, int]:
     found: dict[str, int] = {}
     for row in ws.iter_rows(min_row=1, values_only=True):
         if row and _normalise_date(row[0]) is not None:
+            if all(_blank(cell) for cell in row[1:4]):
+                continue   # a date in the title
             return found
         for i, cell in enumerate(row[first:], first):
             if isinstance(cell, str):
@@ -161,6 +242,12 @@ def _break_minutes(val, unit: str | None = None) -> int | None:
     return entry_minutes("00:00", t) if t else None
 
 
+def _no_time(val) -> bool:
+    """A time cell left empty on purpose: blank, a dash, or what our own
+    exports write for a shift that isn't finished."""
+    return _blank(val) or str(val).strip().lower() in ("-", "–", "in progress")
+
+
 def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
     """Parse a timesheet Excel file and insert entries into storage.
 
@@ -182,7 +269,10 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
     time column that isn't a valid time), so the caller can say why a file
     gave nothing, and 'bad_breaks' (the imported rows whose Break cell can't
     be read or isn't shorter than the shift, imported with no break: "7", or
-    "7 on Sheet2" in a workbook with several sheets).
+    "7 on Sheet2" in a workbook with several sheets). 'bad_starts' names the
+    rows left out because their start can't be read, and 'bad_ends' the rows
+    imported without an end because it can't be read. 'ids' are the new
+    entries' ids.
     """
     wb = load_workbook(path, data_only=True)
 
@@ -196,9 +286,16 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
     skipped = 0
     dated_rows = 0
     unreadable = 0
+    bad_starts: list[str] = []
+    bad_ends: list[str] = []
     bad_breaks: list[str] = []
 
     for ws in wb.worksheets:
+        def label(number: int, sheet: str = ws.title) -> str:
+            """A row as the notes name it."""
+            return (_("{row} on {sheet}", row=number, sheet=sheet)
+                    if len(wb.worksheets) > 1 else str(number))
+
         fmt = _detect_format(ws)
         headings = _headings(ws, 3 if fmt == "simple" else 4)
         break_head = next((h for h in headings if h in _BREAK_HEADINGS), None)
@@ -223,19 +320,26 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
             if fmt == "simple":
                 job_shift = default_js
                 raw_in = row[1] if len(row) > 1 else None
-                time_out = _normalise_time(row[2]) if len(row) > 2 else None
+                raw_out = row[2] if len(row) > 2 else None
             else:  # eas
                 raw_shift = row[1] if len(row) > 1 else None
                 job_shift = _one_line(raw_shift, storage.JOB_SHIFT_MAX)
                 if not job_shift or job_shift.lower() == "none":
                     job_shift = default_js
                 raw_in = row[2] if len(row) > 2 else None
-                time_out = _normalise_time(row[3]) if len(row) > 3 else None
+                raw_out = row[3] if len(row) > 3 else None
             time_in = _normalise_time(raw_in)
+            time_out = _normalise_time(raw_out)
 
             if not time_in:
-                if parsed_date is not None and raw_in is not None and str(raw_in).strip():
+                if parsed_date is not None and not _blank(raw_in):
                     unreadable += 1
+                # without a date of its own it may be a line of totals under
+                # the table, unless it has an end and a shift or a digit
+                if not _no_time(raw_in) and (parsed_date is not None or time_out and (
+                        any(ch.isdigit() for ch in str(raw_in))
+                        or fmt == "eas" and not _blank(row[1]))):
+                    bad_starts.append(label(number))
                 continue
 
             key = (date_str, time_in)
@@ -258,18 +362,23 @@ def import_from_file(path: str, report: dict | None = None) -> tuple[int, int]:
                 if brk is not None and brk < gross_minutes(entry):
                     entry.break_minutes = brk
                 elif brk != 0:
-                    bad_breaks.append(_("{row} on {sheet}", row=number, sheet=ws.title) if len(wb.worksheets) > 1
-                                      else str(number))
+                    bad_breaks.append(label(number))
             elif not own:
                 apply_break_rule(entry, rule)
+            if not time_out and not _no_time(raw_out):
+                bad_ends.append(label(number))
             new_entries.append(entry)
             existing_keys.add(key)
 
     if report is not None:
         report["dated_rows"] = dated_rows
         report["unreadable"] = unreadable
+        report["bad_starts"] = bad_starts
+        report["bad_ends"] = bad_ends
         report["bad_breaks"] = bad_breaks
     if new_entries:
         storage.pre_import_snapshot()
         storage.add_entries(new_entries)
+    if report is not None:
+        report["ids"] = [e.id for e in new_entries]
     return len(new_entries), skipped

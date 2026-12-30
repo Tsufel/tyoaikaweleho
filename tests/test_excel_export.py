@@ -335,10 +335,10 @@ def test_csv_range_bytes(tmp_path):
     raw = out.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf")
     assert raw.decode("utf-8-sig").split("\r\n") == [
-        "Date;Shift;Start;End;Hours;Earnings",
-        "2.3.2026;Support;09:00;16:30;7,50;150,00",
-        "31.3.2026;Sales;08:00;;;",
-        "31.3.2026;Sales;22:00;02:15;4,25;85,00",
+        "Date;Shift;Start;End;Hours;Earnings;Minutes",
+        "2.3.2026;Support;09:00;16:30;7,50;150,00;450",
+        "31.3.2026;Sales;08:00;;;;",
+        "31.3.2026;Sales;22:00;02:15;4,25;85,00;255",
         "",
     ]
 
@@ -348,7 +348,7 @@ def test_csv_without_pay_has_no_earnings(tmp_path):
     out = tmp_path / "out.csv"
     export_csv(_range_entries()[:1], str(out))
     assert out.read_text(encoding="utf-8-sig").splitlines() == [
-        "Date;Shift;Start;End;Hours", "28.2.2026;Sales;09:00;17:00;8,00"]
+        "Date;Shift;Start;End;Hours;Minutes", "28.2.2026;Sales;09:00;17:00;8,00;480"]
 
 
 def test_xlsx_range_is_a_simple_sheet_of_the_range(tmp_path):
@@ -430,7 +430,7 @@ def test_a_range_keeps_an_unreadable_time_as_text(tmp_path, kind):
     assert note == NOTE_ONE
     if kind == "csv":
         rows = out.read_text(encoding="utf-8-sig").splitlines()
-        assert rows[2] == "11.5.2026;Support;'=9x;17:00;0,00;0,00"
+        assert rows[2] == "11.5.2026;Support;'=9x;17:00;0,00;0,00;0"
     else:
         assert load_workbook(str(out)).active["C3"].value == "=9x"
 
@@ -456,10 +456,47 @@ def test_the_note_names_every_date_once():
     entries = [WorkEntry(id=str(i), date=d, job_shift="Sales", time_in=t, time_out="")
                for i, (d, t) in enumerate([("2026-05-12", "9x"), ("2026-05-11", "x"),
                                            ("2026-05-12", "y"), ("2026-05-13", "09:00")])]
+    # a shift is named once, for its worst fault: 11.5. and 12.5. have no end either
     assert _unread_note(entries) == (
         "Could not read the times on 11.5.2026, 12.5.2026. Those shifts are in the file "
-        "as text and count as 0 hours.")
-    assert _unread_note(entries[3:]) == _unread_note([]) == ""
+        "as text and count as 0 hours.\n"
+        "The shift on 13.5.2026 has no end time, so it counts as 0 hours.")
+    assert _unread_note(_sample_entries()) == _unread_note([]) == ""
+
+
+# ── shifts with no end ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("fmt", ["Simple", "Full"])
+def test_a_month_export_names_the_open_shift(tmp_path, fmt):
+    entries = [*_sample_entries(),
+               WorkEntry(id="3", date="2026-05-12", job_shift="Sales", time_in="09:00",
+                         time_out="")]
+    out = tmp_path / "out.xlsx"
+    assert export_month(entries, 2026, 5, str(out), fmt=fmt) == (
+        "The shift on 12.5.2026 has no end time, so it counts as 0 hours.")
+    assert out.exists()
+    assert export_month(entries[:2], 2026, 5, str(out), fmt=fmt) == ""
+
+
+def test_a_csv_export_names_the_open_shifts(tmp_path):
+    from datetime import date
+    from excel_export import export_range
+    out = tmp_path / "out.csv"
+    entries = [WorkEntry(id=str(i), date=d, job_shift="Sales", time_in=t, time_out="")
+               for i, (d, t) in enumerate([("2026-05-12", "09:00"), ("2026-05-12", "18:00"),
+                                           ("2026-05-03", "09:00")])]
+    note = export_range(entries, date(2026, 5, 1), date(2026, 5, 31), str(out), kind="csv")
+    assert note == ("The shifts on 3.5.2026, 12.5.2026 have no end time, "
+                    "so they count as 0 hours.")
+    assert len(out.read_text(encoding="utf-8-sig").splitlines()) == 4
+
+
+def test_the_open_shift_note_names_ten_dates():
+    from excel_export import _unread_note
+    entries = [WorkEntry(id=str(d), date=f"2026-05-{d:02d}", job_shift="", time_in="09:00",
+                         time_out="") for d in range(1, 13)]
+    assert "9.5.2026, 10.5.2026, … have" in _unread_note(entries)
+    assert "10.5.2026 have" in _unread_note(entries[:10])
 
 
 def _minutes(v) -> int:
@@ -485,4 +522,124 @@ def test_csv_earnings_round_a_half_cent_up(tmp_path):
     # 7.25 h at 20.50 = 148.625
     export_csv([WorkEntry(id="1", date="2026-05-10", job_shift="Sales",
                           time_in="08:00", time_out="15:15")], str(out), True, 20.5)
-    assert out.read_text(encoding="utf-8-sig").splitlines()[1].endswith(";7,25;148,63")
+    assert out.read_text(encoding="utf-8-sig").splitlines()[1].endswith(";7,25;148,63;435")
+
+
+RULES = [{"name": "Evening", "days": [0, 1, 2, 3, 4], "from": "18:00", "to": "22:00",
+          "unit": "eur", "amount": 1.5, "since": "2026-01-01", "until": None}]
+RATES = [{"from": "2000-01-01", "rate": 20.0}, {"from": "2026-05-12", "rate": 22.0}]
+
+
+def _csv_columns(path) -> dict[str, list[str]]:
+    import csv
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        head, *rows = csv.reader(f, delimiter=";")
+    return {name: [r[i] for r in rows] for i, name in enumerate(head)}
+
+
+def test_csv_hours_have_the_decimals_they_need(tmp_path):
+    from excel_export import export_csv
+    out = tmp_path / "out.csv"
+    ends = ["08:20", "08:20", "08:20", "15:30", ""]
+    export_csv([WorkEntry(id=str(i), date=f"2026-05-0{i}", job_shift="Sales",
+                          time_in="08:00", time_out=end) for i, end in enumerate(ends, 1)],
+               str(out), True, 20.0)
+    cols = _csv_columns(out)
+    assert cols["Hours"] == ["0,3333", "0,3333", "0,3333", "7,50", ""]
+    assert cols["Minutes"] == ["20", "20", "20", "450", ""]
+    # one hour at 20.00 in three rows: a cent moves, none is lost
+    assert cols["Earnings"] == ["6,67", "6,66", "6,67", "150,00", ""]
+
+
+def test_csv_columns_add_up_to_the_apps_totals(tmp_path):
+    from excel_export import _earned, export_csv
+    from utils import PayRates, net_minutes, round_money
+    rates = PayRates([{"from": "2000-01-01", "rate": 13.37}, {"from": "2026-05-15", "rate": 14.05}], RULES)
+    entries = [WorkEntry(id=str(d), date=f"2026-05-{d:02d}", job_shift="Sales",
+                         time_in=f"14:{d:02d}", time_out=f"2{d % 4}:{59 - d}",
+                         break_minutes=d % 7) for d in range(1, 30)]
+    out = tmp_path / "out.csv"
+    export_csv(entries, str(out), True, rates)
+    cols = _csv_columns(out)
+    cents = sum(round(float(v.replace(",", ".")) * 100) for v in cols["Earnings"])
+    assert cents == round(round_money(_earned(entries, rates)) * 100)
+    assert sum(map(int, cols["Minutes"])) == sum(net_minutes(e) for e in entries)
+
+
+# ── supplements and printing ─────────────────────────────────────────────────
+
+def _evenings():
+    # 11.5. and 12.5.2026 are Monday and Tuesday
+    return [WorkEntry(id=str(i), date=f"2026-05-{d}", job_shift="Sales", time_in="14:00",
+                      time_out="20:00", note="late") for i, d in enumerate((11, 12))]
+
+
+def _labelled(ws, label, column):
+    rows = [c.row for row in ws for c in row if c.value == label]
+    return [(r, ws[f"{column}{r}"].value) for r in rows]
+
+
+def test_simple_names_the_supplements(tmp_path, tmp_storage):
+    from import_excel import import_from_file
+    from storage import load_month
+    from utils import PayRates
+    out = str(tmp_path / "out.xlsx")
+    export_month(_evenings(), 2026, 5, out, include_pay=True, pay_rate=PayRates(RATES, RULES))
+    ws = load_workbook(out).active
+    [(row, value)] = _labelled(ws, "Supplements", "H")
+    assert value == 6.0 and ws[f"G{row}"].font.bold      # 2 + 2 hours at 1.50
+    assert ws[f"H{row}"].number_format == ws[f"H{row + 1}"].number_format
+    assert ws[f"G{row - 1}"].value == "From 12.5.2026"
+    assert _labelled(ws, "Earned", "H") == [(row + 1, 258.0)]
+    assert [ws.cell(row, col).value for col in (1, 2, 3)] == [None] * 3
+    # and the next import sees the shifts only
+    report = {}
+    assert import_from_file(out, report) == (2, 0)
+    assert report["bad_starts"] == report["bad_ends"] == []
+    assert [(e.job_shift, e.time_in, e.time_out) for e in load_month(2026, 5)] == [
+        ("Sales", "14:00", "20:00")] * 2
+    # without pay, or with no rule that applies, there is no such row
+    export_month(_evenings(), 2026, 5, out, pay_rate=PayRates(RATES, RULES))
+    assert _labelled(load_workbook(out).active, "Supplements", "H") == []
+    export_month(_evenings(), 2026, 5, out, include_pay=True, pay_rate=PayRates(RATES))
+    ws = load_workbook(out).active
+    assert _labelled(ws, "Supplements", "H") == []
+    assert _labelled(ws, "Earned", "H") == [(row, 252.0)]
+
+
+def test_full_names_the_supplements(tmp_path, tmp_storage):
+    from import_excel import import_from_file
+    from utils import PayRates
+    plain, out = str(tmp_path / "plain.xlsx"), str(tmp_path / "out.xlsx")
+    export_month(_evenings(), 2026, 5, plain, fmt="Full", pay_rate=PayRates(RATES))
+    export_month(_evenings(), 2026, 5, out, fmt="Full", pay_rate=PayRates(RATES, RULES))
+    before, ws = load_workbook(plain).active, load_workbook(out).active
+    assert _labelled(before, "SUPPLEMENTS", "E") == []
+    [(row, value)] = _labelled(ws, "SUPPLEMENTS", "E")
+    assert value == 6.0
+    assert ws[f"E{row}"].number_format == ws[f"E{row + 1}"].number_format
+    # SUB-TOTAL keeps its cell
+    assert _labelled(before, "SUB-TOTAL", "E") == [(row + 1, 252.0)]
+    assert _labelled(ws, "SUB-TOTAL", "E") == [(row + 1, 258.0)]
+    assert import_from_file(out) == (2, 0)
+
+
+@pytest.mark.parametrize("fmt, note, orientation, rows", [
+    ("Simple", "", "portrait", "$1:$1"),
+    ("Simple", "late", "landscape", "$1:$1"),
+    ("Full", "", "landscape", "$11:$11"),
+])
+def test_sheets_print_on_a4(tmp_path, fmt, note, orientation, rows):
+    entries = _sample_entries()
+    entries[0].note = note
+    out = tmp_path / "out.xlsx"
+    export_month(entries, 2026, 5, str(out), fmt=fmt)
+    ws = load_workbook(str(out)).active
+    page = ws.page_setup
+    assert ws.sheet_properties.pageSetUpPr.fitToPage is True
+    assert (int(page.paperSize), page.fitToWidth, page.fitToHeight) == (9, 1, 0)
+    assert page.orientation == orientation and ws.print_title_rows == rows
+    margins = ws.page_margins
+    assert {margins.left, margins.right, margins.top, margins.bottom} == {0.5}
+    assert ws.print_options.horizontalCentered is True
+    assert ws.oddFooter.center.text == "&P / &N"

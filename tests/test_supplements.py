@@ -363,8 +363,8 @@ def test_exports_include_them(ctrl, tmp_path):
     out = tmp_path / "range.csv"
     assert ctrl.export_range("2027-01-01", "2027-01-31", "csv", str(out))["status"] == "saved"
     rows = out.read_text(encoding="utf-8-sig").splitlines()
-    assert rows[0] == "Date;Shift;Start;End;Hours;Earnings"        # no new column
-    assert rows[1].endswith(";6,00;123,00") and rows[2].endswith(";8,00;320,00")
+    assert rows[0] == "Date;Shift;Start;End;Hours;Earnings;Minutes"    # none of their own
+    assert rows[1].endswith(";6,00;123,00;360") and rows[2].endswith(";8,00;320,00;480")
 
 
 def _sheet_bytes(path):

@@ -9,7 +9,7 @@
   import wizard from '../../assets/wizard.webp';
   import { api, runFlow } from '../../lib/api';
   import { absenceText, dayOff, workdaysText } from '../../lib/absences';
-  import type { AbsenceRow, EntryDraft, EntryRow, OverlapRef, SaveUndo, WorkEntry } from '../../lib/api/types';
+  import type { AbsenceRow, EntryDraft, EntryRow, MonthData, OverlapRef, SaveUndo, WorkEntry } from '../../lib/api/types';
   import { t, tn, upperFirst } from '../../lib/i18n';
   import { fade, flip, fly, stagger } from '../../lib/motion';
   import { registerCommand, SHORTCUT_LABELS } from '../../lib/shortcuts';
@@ -36,7 +36,9 @@
   import Icon from '../../lib/ui/Icon.svelte';
   import Menu, { type MenuItem } from '../../lib/ui/Menu.svelte';
   import Spinner from '../../lib/ui/Spinner.svelte';
+  import { toastLift } from '../../lib/ui/toastLift';
   import { openOcrImport } from '../ocr/ocrImport';
+  import { showImportResult } from './importResult';
   import { installDlc } from '../settings/updateFlow';
   import {
     buildRows,
@@ -73,6 +75,8 @@
     type SavedEntry,
   } from './entriesLogic';
   import EntryModal from './EntryModal.svelte';
+  import { askAboutMissing } from './missingDays';
+  import MissingDays from './MissingDays.svelte';
   import MonthPicker from './MonthPicker.svelte';
   import TimeOffEdit from './TimeOffEdit.svelte';
   import TimeOffSheet from './TimeOffSheet.svelte';
@@ -118,6 +122,9 @@
   let importBtn = $state<HTMLButtonElement>();
   let timeOffBtn = $state<HTMLButtonElement>();
   let importOpen = $state(false);
+  /** The empty month has an Import button of its own, for the same menu. */
+  let emptyImportBtn = $state<HTMLButtonElement>();
+  let importAnchor = $state<HTMLButtonElement>();
   let pickerOpen = $state(false);
   let exporting = $state(false);
   let moreExportBtn = $state<HTMLButtonElement>();
@@ -311,13 +318,18 @@
 
   type SheetProps = { entry: EntryRow | null; defaultDate: string; template?: EntryDraft | null };
 
-  async function addEntry() {
-    if (!(await closeEditor(true))) return;
-    const saved = await openSheet<SheetProps, SavedEntry | null>(EntryModal, {
-      entry: null,
-      defaultDate: defaultEntryDate($viewMonth),
-    });
+  async function addEntryOn(iso: string): Promise<boolean> {
+    if (!(await closeEditor(true))) return false;
+    const saved = await openSheet<SheetProps, SavedEntry | null>(EntryModal, { entry: null, defaultDate: iso });
     if (saved) await showSaved(saved);
+    return !!saved;
+  }
+
+  const addEntry = async () => void (await addEntryOn(defaultEntryDate($viewMonth)));
+
+  async function addMissing(iso: string) {
+    // the day's button, where the focus would go back to, is gone
+    if (await addEntryOn(iso)) focusRow($selectedId);
   }
 
   async function addTimeOff() {
@@ -365,7 +377,7 @@
       const description = r.description ?? '';
       await refreshMonth({ select: after === id ? null : after });
       focusRow($selectedId);
-      toast(t('Deleted {shift}.', { shift: description }), { action: () => restore(deleted, description), tone: 'info' });
+      toast(t('Deleted the shift {shift}.', { shift: description }), { action: () => restore(deleted, description), tone: 'info' });
       return;
     }
     if (r.status === 'error' && r.error.code === 'not_found') await refreshMonth();
@@ -522,12 +534,12 @@
     const r = await api.restore_entry(entry);
     if (r.ok && r.status === 'saved' && r.entry) {
       await showEntry(r.entry);
-      toast(t('Restored {shift}.', { shift: description }), { tone: 'success', ms: 4000 });
+      toast(t('Restored the shift {shift}.', { shift: description }), { tone: 'success', ms: 4000 });
       return;
     }
     await reportError(r, t('Could not restore'));
     if (r.status === 'error' && r.error.code === 'internal') return;
-    toast(t('Could not restore {shift}.', { shift: description }), {
+    toast(t('Could not restore the shift {shift}.', { shift: description }), {
       action: () => restore(entry, description),
       label: t('Retry'),
       tone: 'error',
@@ -581,6 +593,10 @@
     try {
       const target = await pickExportMonth();
       if (!target) return;
+      if (!(await askAboutMissing(target.data))) {
+        await setViewMonth(target.year, target.month);
+        return;
+      }
       await showExport(await api.export_month(target.year, target.month));
     } finally {
       exporting = false;
@@ -625,13 +641,15 @@
 
   /** The month to export, or null when the user backed out. Early in a
    * month (1st–5th) on the current month, last month is offered first —
-   * that's the timesheet usually due then. An empty month asks first. */
-  async function pickExportMonth(): Promise<{ year: number; month: number } | null> {
+   * that's the timesheet usually due then. An empty month asks first.
+   * `data` is the month's shifts, null when there are none or they can't be read. */
+  async function pickExportMonth(): Promise<{ year: number; month: number; data: MonthData | null } | null> {
     const view = { year: $viewMonth.year, month: $viewMonth.month };
     const prev = earlyExportMonth(view, new Date());
     if (prev) {
       const pr = await api.list_month(prev.year, prev.month);
-      const prevCount = pr.ok && pr.status === 'ok' ? pr.data.entries.length : 0;
+      const data = pr.ok && pr.status === 'ok' ? pr.data : null;
+      const prevCount = data?.entries.length ?? 0;
       if (prevCount > 0) {
         const prevLabel = monthLabel(prev.year, prev.month);
         const c = await choose({
@@ -650,7 +668,7 @@
           cancel: 'cancel',
           icon: 'question',
         });
-        if (c === 'prev') return prev;
+        if (c === 'prev') return { ...prev, data };
         if (c !== 'current') return null;
       }
     }
@@ -663,12 +681,17 @@
       );
       if (!ok) return null;
     }
-    return view;
+    return { ...view, data: shown?.entries.length ? shown : null };
   }
 
   async function revealExport() {
     const r = await api.reveal_export();
     if (!r.ok) await reportError(r, t('Could not open the folder'));
+  }
+
+  function toggleImport(from: HTMLButtonElement | undefined) {
+    importOpen = !(importOpen && importAnchor === from);
+    importAnchor = from;
   }
 
   async function importExcel() {
@@ -683,7 +706,7 @@
         return;
       }
       await refreshMonth();
-      await alert(t('Import complete'), importSummary(r), r.errors.length ? 'warning' : 'success');
+      await showImportResult(r, importSummary(r), r.errors.length || r.notes.length ? 'warning' : 'success');
     } finally {
       importing = false;
     }
@@ -691,6 +714,11 @@
 
   async function importOcr() {
     if (!(await closeEditor(true))) return;
+    if ($dlc.state === 'incompatible' && $dlc.built_in) {
+      // run from source: nothing to update from here, so say what's wrong
+      await alert(t('Image OCR needs an update'), $dlc.message ?? '', 'warning');
+      return;
+    }
     if ($dlc.state === 'incompatible') {
       // e.g. a v1.x DLC carried over from the old app: offer the update here
       // rather than hiding the item and leaving the fix in Settings
@@ -742,6 +770,7 @@
       registerCommand('entry.filter', focusFilter),
       registerCommand('export', exportMonth),
       registerCommand('import.menu', () => {
+        importAnchor = importBtn;
         importOpen = true;
       }),
       registerCommand('month.prev', () => void shiftMonth(-1)),
@@ -777,9 +806,9 @@
         bind:el={importBtn}
         loading={importing}
         aria-haspopup="menu"
-        aria-expanded={importOpen}
+        aria-expanded={importOpen && importAnchor === importBtn}
         tooltip={{ text: t('Import shifts'), kbd: SHORTCUT_LABELS['import.menu'] }}
-        onclick={() => (importOpen = !importOpen)}
+        onclick={() => toggleImport(importBtn)}
       >
         {t('Import')}
       </Button>
@@ -835,6 +864,11 @@
         {/each}
       </ul>
     {/if}
+    {#if $month && !filtering}
+      {#key $month.label}
+        <MissingDays month={$month} onadd={addMissing} onhide={() => setTimeout(() => timeOffBtn?.focus(), 0)} />
+      {/key}
+    {/if}
     {#if $monthError && !$month}
       <div class="state" role="alert" in:fade>
         <Icon name="error" size={28} />
@@ -854,6 +888,17 @@
         <div class="empty-actions">
           <Button variant="primary" icon="plus" onclick={addEntry}>{t('Add entry')}</Button>
           <Button variant="secondary" icon="calendar" onclick={addTimeOff}>{t('Add time off')}</Button>
+          <Button
+            variant="ghost"
+            icon="download"
+            bind:el={emptyImportBtn}
+            loading={importing}
+            aria-haspopup="menu"
+            aria-expanded={importOpen && importAnchor === emptyImportBtn}
+            onclick={() => toggleImport(emptyImportBtn)}
+          >
+            {t('Import')}
+          </Button>
           {#if !isSameMonth($viewMonth, today)}
             <Button variant="ghost" onclick={() => goToCurrentMonth()}>
               {t('Back to {month}', { month: monthLabel(today.getFullYear(), today.getMonth() + 1) })}
@@ -965,7 +1010,7 @@
     {/if}
   </div>
 
-  <footer class="foot">
+  <footer class="foot" use:toastLift>
     <div class="sel-actions">
       <Button
         variant="secondary"
@@ -1035,7 +1080,7 @@
 </section>
 
 {#if importOpen}
-  <Menu anchor={importBtn} items={importItems} label={t('Import')} onselect={onImportPick} onclose={() => (importOpen = false)} />
+  <Menu anchor={importAnchor} items={importItems} label={t('Import')} onselect={onImportPick} onclose={() => (importOpen = false)} />
 {/if}
 
 {#if moreExportOpen}
@@ -1142,7 +1187,8 @@
 
   .scroller {
     flex: 1;
-    min-height: 160px;
+    /* The heading and one row: in a low window the table gives way before the footer */
+    min-height: 84px;
     overflow: auto;
     overscroll-behavior: contain;
     padding: 0 10px;

@@ -30,10 +30,20 @@ describe('fuzzyScore', () => {
     expect(fuzzyScore('zz', 'Zoom in')).toBeNull();
   });
 
+  it('starts a word and stays in it', () => {
+    expect(fuzzyScore('opst', 'Open Settings')).toBeNull();
+    expect(fuzzyScore('xprt', 'Export to Excel')).toBeNull();
+    // only after a first word that starts one, and never a single letter
+    expect(fuzzyScore('xl ex', 'Export to Excel')).toBeNull();
+    expect(fuzzyScore('ex c', 'Export to Excel')).toBeNull();
+    expect(fuzzyScore('excel expo', 'Export to Excel')).toBeNull();
+    expect(fuzzyScore('next  MO', 'Next month')).toBe(fuzzyScore('next mo', 'Next month'));
+  });
+
   it('a word start beats a match inside a word, which beats scattered letters', () => {
     const start = fuzzyScore('set', 'Open Settings')!;
     const inside = fuzzyScore('ett', 'Open Settings')!;
-    const scattered = fuzzyScore('opst', 'Open Settings')!;
+    const scattered = fuzzyScore('stgs', 'Open Settings')!;
     expect(start).toBeGreaterThan(inside);
     expect(inside).toBeGreaterThan(scattered);
   });
@@ -55,6 +65,19 @@ describe('filterItems', () => {
     expect(filterItems(PALETTE_ITEMS, 'spreadsheet').map((i) => i.cmd)).toEqual(['export']);
     const r = filterItems(PALETTE_ITEMS, 'back').map((i) => i.cmd);
     expect(r).toContain('stats.back');
+    // Import has Excel among its keywords only
+    expect(filterItems(PALETTE_ITEMS, 'excel').map((i) => i.cmd)).toEqual(['export', 'import.menu']);
+  });
+
+  it('takes keywords from their first letter on, one by one', () => {
+    const found = (q: string) => filterItems(PALETTE_ITEMS, q).map((i) => i.cmd);
+    expect(found('sick le')).toEqual(['absence.add']);
+    expect(found('readsheet')).toEqual([]);
+    expect(found('sprdsht')).toEqual([]);
+    // some words in the label, the others in the keywords
+    expect(found('import image')).toEqual(['import.menu']);
+    expect(found('zoom larger')).toEqual(['zoom.in']);
+    expect(found('import spreadsheet')).toEqual([]);
   });
 });
 
@@ -112,5 +135,32 @@ describe('the palette list', () => {
     // time off is planned rarely enough to do without keys of its own
     for (const it of PALETTE_ITEMS) if (it.cmd !== 'absence.add') expect(listed, it.cmd).toContain(it.cmd);
     expect(itemKeys(PALETTE_ITEMS.find((i) => i.cmd === 'zoom.in')!)).toBe('Ctrl+=');
+  });
+});
+
+// last: it loads the modules again, once per language
+describe('what people type', () => {
+  const first: Record<'en' | 'fi', [string, string][]> = {
+    en: [
+      ['ex xl', 'export'], ['exp', 'export'], ['lunch', 'timer.pause'], ['break', 'timer.pause'], ['pau', 'timer.pause'],
+      ['month', 'month.next'], ['next mo', 'month.next'], ['settings', 'settings.open'], ['language', 'settings.open'], ['holiday', 'absence.add'], ['s', 'timer.toggle'],
+    ],
+    // the English words find them too
+    fi: [
+      ['vie', 'export'], ['tauko', 'timer.pause'], ['lounas', 'timer.pause'], ['asetukset', 'settings.open'], ['kieli', 'settings.open'], ['seur kuu', 'month.next'],
+      ['pys', 'timer.toggle'], ['lunch', 'timer.pause'], ['spreadsheet', 'export'], ['v', 'export'],
+    ],
+  };
+
+  it.each(['en', 'fi'] as const)('finds its command first (%s)', async (lang) => {
+    window.history.replaceState(null, '', `/?lang=${lang}`);
+    vi.resetModules();
+    const m = await import('../src/lib/commandPalette');
+    const found = (q: string) => m.filterItems(m.PALETTE_ITEMS, q).map((i) => i.cmd);
+    expect(m.PALETTE_ITEMS[0].label).toBe(lang === 'fi' ? 'Käynnistä tai pysäytä ajastin' : 'Start or stop the timer');
+    for (const [q, cmd] of first[lang]) expect(found(q)[0], q).toBe(cmd);
+    for (const q of ['qwzx', 'xx yy']) expect(found(q), q).toEqual([]);
+    window.history.replaceState(null, '', '/');
+    vi.resetModules();
   });
 });

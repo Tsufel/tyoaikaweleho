@@ -883,6 +883,21 @@ def test_ui_prefs_zoom(tmp_storage):
     assert storage.get_ui_prefs()["zoom"] == 100
 
 
+def test_ui_prefs_tray_told(tmp_storage):
+    assert storage.get_ui_prefs()["tray_told"] is False   # a file from 2.2
+    assert storage.set_ui_prefs({"tray_told": True})["tray_told"] is True
+    storage.set_ui_prefs({"zoom": 110})
+    assert storage.get_ui_prefs()["tray_told"] is True
+    # the Settings form sends the prefs it loaded, maybe from before the note
+    assert storage.set_ui_prefs({"tray_told": False, "lulz": True})["tray_told"] is True
+    with pytest.raises(ValueError):
+        storage.set_ui_prefs({"tray_told": "yes"})
+    data = storage._load_raw()
+    data["ui_prefs"]["tray_told"] = "yes"
+    storage._save_raw(data)
+    assert storage.get_ui_prefs()["tray_told"] is False
+
+
 def test_ui_prefs_language(tmp_storage):
     assert storage.get_ui_prefs()["language"] == "en"
     assert storage.set_ui_prefs({"language": "fi"})["language"] == "fi"
@@ -906,6 +921,22 @@ def _raw_append(*rows):
     data = storage._load_raw()
     data["entries"].extend(rows)
     storage._save_raw(data)
+
+
+def test_delete_entries_is_one_save_and_leaves_skipped_rows(tmp_storage, monkeypatch):
+    tomb, no_date = {"id": "a", "deleted": True, "date": "2026-06-01"}, {"id": "b", "x": 1}
+    mine = [_entry(date=f"2026-06-0{d}") for d in (3, 4, 5)]
+    storage.add_entries(mine)
+    _raw_append(tomb, no_date, "not a row")
+    saves, save_raw = [], storage._save_raw
+    monkeypatch.setattr(storage, "_save_raw", lambda data: (saves.append(1), save_raw(data)))
+    assert storage.delete_entries([mine[0].id, mine[2].id, "a", "b", "nope"]) == 2
+    assert len(saves) == 1
+    assert [e.id for e in storage.load_all_entries()] == [mine[1].id]
+    rows = storage._load_raw()["entries"]
+    assert tomb in rows and no_date in rows and "not a row" in rows
+    assert storage.delete_entries(["nope"]) == storage.delete_entries([]) == 0
+    assert len(saves) == 1
 
 
 def _future_row(id_="f1", date="2026-06-02"):

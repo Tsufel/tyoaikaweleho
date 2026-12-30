@@ -30,6 +30,7 @@ SMOKE_TIMEOUT_S = 30.0
 PLACEMENT_LOCK_TIMEOUT_S = 2.0
 _QUIT_DELAY_S = 0.05
 _HUNG_RENDERER_S = 5.0
+CLOSE_ANSWER_S = 10.0       # a page that hasn't answered X by then is taken for dead
 TICK_S = 15.0               # window title, tray icon and reminders
 WINDOW_WAIT_S = 20.0
 # tray_icon off: how long the icon stays for a notification
@@ -256,6 +257,8 @@ class _Shell:
         self._reveal_lock = threading.Lock()
         self._revealed = False
         self._close_guard = False
+        # when the page was first asked to close, while it hasn't answered
+        self._close_asked: float | None = None
         self._quitting = False
         self.ready = threading.Event()
         self.renderer_ok = True
@@ -270,7 +273,7 @@ class _Shell:
         self._action_busy = threading.Lock()   # one tray action at a time
         self._note_until: float | None = None  # tray_icon off: icon up for a note
         self._note_shown = 0.0
-        self._told_where = False               # "still here" is said once a run
+        self._told_where = False               # "still here" is said once (tray_told)
         self._reminders = Reminders()
         self._remind_after = 0.0
         self._logged: set = set()
@@ -308,8 +311,8 @@ class _Shell:
                 self.window.native.Hide()
                 self._spawn(self._after_hide)
                 return False
-            if self._close_guard and self._bus.ready:
-                self._bus.emit("close:requested")
+            if self._close_guard and self._bus.ready and not self._page_dead():
+                self._ask_page_to_close()
                 return False
         self.save_placement()
         self._quitting = True
@@ -319,10 +322,37 @@ class _Shell:
     def _after_hide(self):
         self.save_placement()
         self.on_visibility()
-        if not self._told_where:
+        if not self._told_where and not self._prefs.get("tray_told"):
             self._told_where = True
             self.notify(_("Still open in the tray"),
-                        _("Click the icon to bring the window back. Quit is in its menu."))
+                        _("Click the icon to bring the window back. If you can't see it, "
+                          "click the ^ arrow by the clock. Quit is in its menu."))
+            self._keep_tray_told()
+
+    def _keep_tray_told(self):
+        """The note has been shown: not again after a restart either."""
+        lock = self._c._lock
+        if not lock.acquire(timeout=PLACEMENT_LOCK_TIMEOUT_S):
+            return
+        try:
+            storage.set_ui_prefs({"tray_told": True})
+        except Exception:
+            storage.append_error_log("[app] save tray_told\n" + traceback.format_exc())
+        finally:
+            lock.release()
+
+    def _ask_page_to_close(self):
+        # noted first: the page may answer (close_ack) before emit returns
+        if self._close_asked is None:
+            self._close_asked = time.monotonic()
+        self._bus.emit("close:requested")
+
+    def _page_dead(self) -> bool:
+        """An earlier close request is still unanswered: the page's script has
+        failed, though the browser itself is alive. A page that has a question
+        open has answered, however long that takes."""
+        asked = self._close_asked
+        return asked is not None and time.monotonic() - asked >= CLOSE_ANSWER_S
 
     def _system_close(self) -> bool:
         """Windows shutdown/logoff, Restart Manager or Task Manager: never
@@ -442,6 +472,12 @@ class _Shell:
 
     def set_close_guard(self, enabled: bool):
         self._close_guard = bool(enabled)
+        # a page that has loaded again: a request to the one before it is void
+        self._close_asked = None
+
+    def close_ack(self):
+        """The page got close:requested."""
+        self._close_asked = None
 
     def quit(self):
         self._quitting = True
@@ -458,10 +494,11 @@ class _Shell:
             return
         running = self._c.clock() is not None
         if ((self._revealed or running) and self._close_guard
-                and self._bus.ready and not self._bus.stalled(_HUNG_RENDERER_S)):
+                and self._bus.ready and not self._bus.stalled(_HUNG_RENDERER_S)
+                and not self._page_dead()):
             if running:
                 self.open_window()
-            self._bus.emit("close:requested")
+            self._ask_page_to_close()
             # idle there's normally nothing to see; if the page can't finish
             # (an edit it can't save), show why
             if not running and not self._tick_stop.wait(QUIT_WAIT_S):

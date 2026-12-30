@@ -46,7 +46,7 @@ export const PALETTE_ITEMS: PaletteItem[] = [
   { cmd: 'view.shifts', label: t('Show Shifts'), keywords: t('view list##search'), routes: MAIN_STATS },
   { cmd: 'view.stats', label: t('Show Stats'), keywords: t('view charts statistics##search'), routes: MAIN_STATS },
   { cmd: 'stats.back', label: t('Leave Stats'), keywords: t('close back##search'), routes: ['stats'] },
-  { cmd: 'settings.open', label: t('Open Settings'), keywords: t('preferences options##search'), routes: MAIN_STATS },
+  { cmd: 'settings.open', label: t('Open Settings'), keywords: t('preferences options language##search'), routes: MAIN_STATS },
   { cmd: 'settings.save', label: t('Save Settings'), routes: ['settings'] },
   { cmd: 'settings.back', label: t('Leave Settings'), keywords: t('close back##search'), routes: ['settings'] },
   { cmd: 'zoom.in', label: t('Zoom in'), keywords: t('bigger larger text size##search') },
@@ -66,30 +66,60 @@ export function itemKeys(it: PaletteItem): string | undefined {
 }
 
 const isWordStart = (s: string, i: number) => i === 0 || /[\s\-/]/.test(s[i - 1]);
+const queryWords = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
+
+/** The letters of `q` in order inside the word of `s` at `at`..`end`, from its
+ *  first letter or, with `inside`, from any. Null when they aren't there. */
+function lettersInWord(q: string, s: string, at: number, end: number, inside: boolean): number | null {
+  let score = 0;
+  let from = at;
+  let prev = -2;
+  for (const ch of q) {
+    const j = s.indexOf(ch, from);
+    if (j < 0 || j >= end || (prev < 0 && !inside && j !== at)) return null;
+    score += (j === prev + 1 ? 6 : 0) + (j === at ? 4 : 0) - Math.min(j - from, 10) * 0.1;
+    prev = j;
+    from = j + 1;
+  }
+  return score;
+}
+
+/** The best score of the query's words, each in its own word of `s` from
+ *  `from` on and in the same order. */
+function wordsInOrder(words: string[], s: string, from = 0, first = true): number | null {
+  if (!words.length) return 0;
+  let best: number | null = null;
+  for (let at = from; at < s.length; at++) {
+    if (!isWordStart(s, at)) continue;
+    let end = at;
+    while (end < s.length && (end === at || !isWordStart(s, end))) end++;
+    const here = lettersInWord(words[0], s, at, end, !first && words[0].length > 1);
+    const rest = here === null ? null : wordsInOrder(words.slice(1), s, end, false);
+    if (here !== null && rest !== null && (best === null || here + rest > best)) best = here + rest;
+  }
+  return best;
+}
 
 /** How well `query` matches `text`, or null for no match. Higher is better:
- *  a whole-word or prefix hit beats a substring, which beats the letters in
- *  order ("ex xl" finds "Export to Excel"). Case-insensitive. */
+ *  a whole-word or prefix hit beats a substring, which beats letters in order.
+ *  Those start a word and stay in it; after the first word of the query, two
+ *  or more may also be from inside one ("ex xl" finds "Export to Excel").
+ *  Case-insensitive. */
 export function fuzzyScore(query: string, text: string): number | null {
-  const q = query.trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!q) return 0;
+  const words = queryWords(query);
+  if (!words.length) return 0;
+  const q = words.join(' ');
   const s = text.toLowerCase();
   const at = s.indexOf(q);
   if (at >= 0) return 1000 - at + (isWordStart(s, at) ? 500 : 0);
-  // every word of the query, in order, as a run of letters in order
-  let score = 0;
-  let from = 0;
-  for (const word of q.split(' ')) {
-    let prev = -2;
-    for (const ch of word) {
-      const j = s.indexOf(ch, from);
-      if (j < 0) return null;
-      score += (j === prev + 1 ? 6 : 0) + (isWordStart(s, j) ? 4 : 0) - Math.min(j - from, 10) * 0.1;
-      prev = j;
-      from = j + 1;
-    }
-  }
-  return score;
+  return wordsInOrder(words, s);
+}
+
+/** Every word of the query starts one of the keywords, or is in the label. */
+function matchesKeywords(query: string, it: PaletteItem): boolean {
+  const label = it.label.toLowerCase();
+  const keys = (it.keywords ?? '').toLowerCase().split(/[\s\-/]+/);
+  return queryWords(query).every((w) => keys.some((k) => k.startsWith(w)) || wordsInOrder([w], label) !== null);
 }
 
 /** The items matching `query`, best first (ties keep list order). */
@@ -98,10 +128,9 @@ export function filterItems(items: PaletteItem[], query: string): PaletteItem[] 
   const scored: { it: PaletteItem; s: number; i: number }[] = [];
   items.forEach((it, i) => {
     const label = fuzzyScore(query, it.label);
-    const words = it.keywords ? fuzzyScore(query, `${it.label} ${it.keywords}`) : null;
     // a hit in the label counts more than one that needs the keywords
-    const s = label !== null ? label + 100 : words;
-    if (s !== null) scored.push({ it, s, i });
+    if (label !== null) scored.push({ it, s: label, i });
+    else if (matchesKeywords(query, it)) scored.push({ it, s: -Infinity, i });
   });
-  return scored.sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.it);
+  return scored.sort((a, b) => (a.s === b.s ? a.i - b.i : b.s - a.s)).map((x) => x.it);
 }

@@ -414,8 +414,8 @@ def test_csv_pays_each_row_its_own_rate(tmp_path):
     excel_export.export_csv([_entry("2026-05-14"), _entry("2026-05-15")], out,
                             include_pay=True, pay_rate=PayRates(RAISE))
     rows = open(out, encoding="utf-8-sig").read().splitlines()
-    assert rows[0] == "Date;Shift;Start;End;Hours;Earnings"
-    assert rows[1].endswith(";160,00") and rows[2].endswith(";176,00")
+    assert rows[0] == "Date;Shift;Start;End;Hours;Earnings;Minutes"
+    assert rows[1].endswith(";160,00;480") and rows[2].endswith(";176,00;480")
 
 
 def test_month_and_range_exports_use_the_history(env, tmp_path):

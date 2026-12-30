@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+import i18n
 import storage
 import timer as tm
 from services import dlc
@@ -215,6 +216,103 @@ def test_stop_under_a_minute_discards(env, tmp_timer):
     assert r["status"] == "discarded" and r["message"] == "Shift under a minute — not saved"
     assert storage.load_all_entries() == []
     assert not os.path.exists(tm._SESSION_FILE)
+
+
+@pytest.mark.parametrize("source", ["button", "shortcut", "tray", "close"])
+@pytest.mark.parametrize("paused", [False, True])
+def test_stop_with_the_clock_behind_the_start_keeps_the_shift(env, tmp_timer, source, paused):
+    """Someone set the PC's clock back: that isn't a shift under a minute."""
+    ctrl, clock = env
+    _started(ctrl, clock)
+    if paused:
+        clock.now = T0 + timedelta(hours=2)
+        assert ctrl.timer_pause()["ok"]
+    session = tmp_timer / "session.json"
+    before = ctrl.clock(), session.read_bytes()
+    clock.now = T0 - timedelta(hours=2)
+    if source == "close":
+        token = ctrl.close_app()["confirm"]["token"]
+        r = ctrl.close_app(_answer("close_running", "stop_close", token))
+        assert not r.get("quit")
+    else:
+        r = ctrl.timer_stop(source)
+    assert r["status"] == "error" and r["error"]["code"] == "clock_behind"
+    assert "clock shows 08:00" in r["message"] and "started (10:00)" in r["message"]
+    assert r["timer"]["running"] and (ctrl.clock(), session.read_bytes()) == before
+    assert storage.load_all_entries() == []
+    # the clock is right again: the same shift saves as usual
+    clock.now = T0 + timedelta(hours=8)
+    r = ctrl.timer_stop()
+    assert r["status"] == "saved"
+    assert r["entry"]["time_out"] == ("12:00" if paused else "18:00")
+
+
+def test_pause_with_the_clock_behind_the_start_is_refused(env):
+    """Paused at its own start, the shift would end there and be discarded."""
+    ctrl, clock = env
+    _started(ctrl, clock)
+    clock.now = T0 - timedelta(hours=2)
+    r = ctrl.timer_pause()
+    assert r["error"]["code"] == "clock_behind" and "was not paused" in r["message"]
+    assert r["timer"]["running"] and not ctrl.clock()["pauses"]
+    clock.now = T0 + timedelta(hours=8)
+    assert ctrl.timer_stop()["entry"]["time_out"] == "18:00"
+
+
+def test_stop_with_the_clock_on_another_day_names_both(env):
+    ctrl, clock = env
+    _started(ctrl, clock)
+    clock.now = datetime(2026, 9, 21, 9, 5)
+    en = ctrl.timer_stop()["message"]
+    i18n.set_language("fi")
+    fi = ctrl.timer_stop()["message"]
+    assert "shows Mon 09:05" in en and "(Wed 10:00)" in en
+    assert "näyttää ma 09:05" in fi and "vasta ke 10:00." in fi
+
+
+def test_stop_with_the_clock_barely_behind_is_a_mis_click(env, tmp_timer):
+    ctrl, clock = env
+    _started(ctrl, clock)
+    clock.now = T0 - timedelta(seconds=30)
+    assert ctrl.timer_stop()["status"] == "discarded"
+    assert not os.path.exists(tm._SESSION_FILE)
+
+
+@pytest.mark.parametrize("choice", ["close", "stop_close", "cancel"])
+def test_closing_with_the_clock_behind_can_leave_the_shift_on(env, tmp_timer, choice):
+    ctrl, clock = env
+    _started(ctrl, clock)
+    clock.now = T0 - timedelta(hours=2)
+    token = ctrl.close_app()["confirm"]["token"]
+    clock.now += timedelta(seconds=3)   # nobody answers within the second
+    r = ctrl.close_app(_answer("close_running", choice, token))
+    assert bool(r.get("quit")) == (choice == "close")
+    if choice == "stop_close":
+        assert r["error"]["code"] == "clock_behind"
+    elif choice == "cancel":
+        assert r["status"] == "cancelled"
+    assert os.path.exists(tm._SESSION_FILE) and storage.load_all_entries() == []
+
+
+def test_a_clock_set_right_while_the_close_question_is_open_saves(env):
+    ctrl, clock = env
+    _started(ctrl, clock)
+    clock.now = T0 - timedelta(hours=2)
+    token = ctrl.close_app()["confirm"]["token"]
+    clock.now = T0 + timedelta(hours=8)
+    assert ctrl.close_app(_answer("close_running", "stop_close", token))["quit"]
+    assert [e.time_out for e in storage.load_all_entries()] == ["18:00"]
+
+
+def test_moving_the_start_back_saves_with_the_clock_behind(env):
+    ctrl, clock = env
+    start = _started(ctrl, clock)
+    clock.now = T0 - timedelta(hours=2)
+    assert ctrl.timer_stop()["error"]["code"] == "clock_behind"
+    assert ctrl.timer_adjust(start, "06:30")["ok"]
+    r = ctrl.timer_stop()
+    assert r["status"] == "saved"
+    assert (r["entry"]["time_in"], r["entry"]["time_out"]) == ("06:30", "08:00")
 
 
 def test_stop_saves(env, tmp_timer):
@@ -1055,10 +1153,10 @@ def test_delete_flow(env):
     assert ctrl.delete_entry(e.id, _answer("delete_entry", "cancel", token))["status"] == "cancelled"
     r = ctrl.delete_entry(e.id, _answer("delete_entry", "delete", token))
     assert r["status"] == "ok" and r["deleted"]["id"] == e.id
-    assert r["message"] == "Deleted on Wed 23 Sep, 09:00–17:00."
+    assert r["message"] == "Deleted the shift on Wed 23 Sep, 09:00–17:00."
     assert storage.load_all_entries() == []
     r = ctrl.restore_entry(r["deleted"])
-    assert r["status"] == "saved" and r["message"].startswith("Restored on Wed 23 Sep")
+    assert r["status"] == "saved" and r["message"].startswith("Restored the shift on Wed 23 Sep")
     assert storage.load_all_entries()[0].id == e.id
 
 
@@ -1109,7 +1207,7 @@ def test_get_settings_defaults(env):
                              "liquid_glass": False, "target_hours": 8.0, "pet": "off",
                              "pet_name": "", "pet_hint_seen": False, "pet_skin": "classic",
                              "zoom": 100, "tray_icon": True, "close_to_tray": False,
-                             "language": "en"}
+                             "tray_told": False, "language": "en"}
 
 
 def test_save_settings(env):
@@ -1427,6 +1525,31 @@ def test_export_filename():
     assert ShiftController.export_filename(2026, 9) == "Hours September 2026.xlsx"
 
 
+def test_exports_say_when_the_timer_still_runs(env, tmp_path):
+    ctrl, clock = env
+    _add("2026-09-01")
+    month, csv = str(tmp_path / "m.xlsx"), str(tmp_path / "r.csv")
+    assert ctrl.export_month(2026, 9, month)["message"] == f"Timesheet saved to:\n{month}"
+    _started(ctrl, clock)
+    note = ("The shift you started on 23.9.2026 is still open in the timer, "
+            "so it isn't in the file.")
+    for paused in (False, True):
+        if paused:
+            clock.now += timedelta(hours=1)
+            assert ctrl.timer_pause()["ok"]
+        r = ctrl.export_month(2026, 9, month)
+        assert r["message"] == f"Timesheet saved to:\n{month}\n\n{note}"
+        r = ctrl.export_range("2026-09-23", "2026-09-23", "csv", csv)
+        assert r["message"] == f"Hours saved to:\n{csv}\n\n{note}"
+    # another month, or a range that ends the day before
+    assert note not in ctrl.export_month(2026, 8, month)["message"]
+    assert note not in ctrl.export_range("2026-09-01", "2026-09-22", "csv", csv)["message"]
+    # after the notes about the shifts in the file, a line each
+    _add("2026-09-02", t_out="")
+    assert ctrl.export_month(2026, 9, month)["message"].split("\n\n")[1] == (
+        "The shift on 2.9.2026 has no end time, so it counts as 0 hours.\n" + note)
+
+
 def test_export_month(env, monkeypatch):
     import excel_export
     ctrl, _ = env
@@ -1495,6 +1618,123 @@ def test_import_excel_says_why_nothing_was_found(env, tmp_path):
     assert "No timesheet rows found in Notes.xlsx" in r["message"]
 
 
+def _workbook(path, *rows, more=None):
+    from openpyxl import Workbook
+    wb = Workbook()
+    for row in rows:
+        wb.active.append(row)
+    for title, sheet in (more or {}).items():
+        ws = wb.create_sheet(title)
+        for row in sheet:
+            ws.append(row)
+    wb.save(path)
+    return str(path)
+
+
+def test_import_excel_names_the_rows_it_could_not_read(env, tmp_path):
+    ctrl, _ = env
+    good = (datetime(2026, 5, 4), "Sales", "9:00", "17:00")
+    bad_start = (datetime(2026, 5, 5), "Sales", "nine", "17:00")
+    bad_end = (datetime(2026, 5, 6), "Sales", "9:00", "five")
+    r = ctrl.import_excel([_workbook(
+        tmp_path / "A.xlsx", good, bad_start, bad_end,
+        (datetime(2026, 5, 7), "Sales", "9:00", "In progress"))])
+    assert r["imported"] == 3
+    assert r["notes"] == [
+        "A.xlsx: could not read the start time on row 2. That row was left out.",
+        "A.xlsx: could not read the end time on row 3. That shift was imported without an end."]
+    # sheets are named when there are several
+    more = {"Sheet2": [(datetime(2026, 6, d), "Sales", "9:00", "17:00") for d in range(1, 7)]
+            + [(datetime(2026, 6, 7), "Sales", "?", "17:00"),
+               (datetime(2026, 6, 8), "Sales", "?", "17:00")]}
+    r = ctrl.import_excel([_workbook(tmp_path / "B.xlsx", more=more)])
+    assert r["notes"] == ["B.xlsx: could not read the start times on rows 7 on Sheet2, "
+                          "8 on Sheet2. Those rows were left out."]
+    # nothing but bad starts: the note that says so, and only that
+    r = ctrl.import_excel([_workbook(tmp_path / "C.xlsx", bad_start, bad_start)])
+    assert r["notes"] == ["C.xlsx: found dates, but the start times weren't readable times "
+                          "(e.g. 9:30 or 9.30)."]
+    # ten rows at most
+    r = ctrl.import_excel([_workbook(tmp_path / "D.xlsx", good, *[bad_start] * 11)])
+    assert "on rows 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, …. Those rows" in r["notes"][0]
+
+
+# ── undo of an import ────────────────────────────────────────────────────────
+
+def _import_two(ctrl, tmp_path):
+    """Two shifts over New Year, beside one that was there before."""
+    old = _add("2026-12-30")
+    r = ctrl.import_excel([
+        _workbook(tmp_path / "jan.xlsx", (datetime(2027, 1, 2), "Sales", "9:00", "17:00")),
+        _workbook(tmp_path / "dec.xlsx", (datetime(2026, 12, 30), "Sales", "9:00", "17:00"),
+                  (datetime(2026, 12, 31), "Sales", "9:00", "17:00"))])
+    assert (r["imported"], r["skipped"]) == (2, 1)
+    return old, r
+
+
+def test_undo_import_removes_what_it_added(env, tmp_path, monkeypatch):
+    ctrl, _ = env
+    old, r = _import_two(ctrl, tmp_path)
+    assert r["months"] == ["2026-12", "2027-01"]
+    # one that adds nothing leaves the undo of the one before
+    again = ctrl.import_excel([str(tmp_path / "jan.xlsx")])
+    assert (again["undo"], again["months"]) == (None, [])
+    saves, save_raw = [], storage._save_raw
+    monkeypatch.setattr(storage, "_save_raw", lambda data: (saves.append(1), save_raw(data)))
+    for token in (None, "x", 7):
+        assert ctrl.undo_import(token)["error"]["code"] == "stale"
+    u = ctrl.undo_import(r["undo"])
+    assert (u["status"], u["removed"], u["kept"]) == ("saved", 2, 0)
+    assert u["message"] == "Removed 2 imported shifts." and len(saves) == 1
+    assert [e.id for e in storage.load_all_entries()] == [old.id]
+    u = ctrl.undo_import(r["undo"])
+    assert u["error"]["code"] == "stale"
+    assert u["message"] == "That import can no longer be undone."
+
+
+def test_undo_import_keeps_a_shift_edited_since(env, tmp_path):
+    ctrl, _ = env
+    old, r = _import_two(ctrl, tmp_path)
+    e = next(e for e in storage.load_all_entries() if e.date == "2027-01-02")
+    assert ctrl.update_entry_field(e.id, "time_out", "18:00")["status"] == "saved"
+    u = ctrl.undo_import(r["undo"])
+    assert (u["removed"], u["kept"]) == (1, 1)
+    assert u["message"] == "Removed 1 imported shift. 1 was edited since and stays."
+    assert [x.id for x in storage.load_all_entries()] == [old.id, e.id]
+
+
+def test_undo_import_skips_a_shift_deleted_since(env, tmp_path):
+    ctrl, _ = env
+    _old, r = _import_two(ctrl, tmp_path)
+    storage.delete_entry(storage.load_all_entries()[-1].id)
+    u = ctrl.undo_import(r["undo"])
+    assert (u["removed"], u["kept"]) == (1, 0)
+
+
+def test_undo_import_after_a_restored_backup(env, tmp_path):
+    ctrl, _ = env
+    first = _add("2026-11-01")
+    name = ctrl.backup_now()["backup"]
+    _old, r = _import_two(ctrl, tmp_path)
+    token = ctrl.restore_backup(name)["confirm"]["token"]
+    assert ctrl.restore_backup(name, _answer("restore_backup", "restore", token))["ok"]
+    assert ctrl.undo_import(r["undo"])["error"]["code"] == "stale"
+    assert [e.id for e in storage.load_all_entries()] == [first.id]
+
+
+def test_undo_import_can_be_tried_again_after_a_failed_save(env, tmp_path, monkeypatch):
+    ctrl, _ = env
+    _old, r = _import_two(ctrl, tmp_path)
+    with monkeypatch.context() as m:
+        m.setattr(storage, "_save_raw", _fail)
+        u = ctrl.undo_import(r["undo"])
+    assert u["error"]["code"] == "save_failed"
+    assert u["message"] == "The import could not be undone:\n\nlocked"
+    assert len(storage.load_all_entries()) == 3
+    assert ctrl.undo_import(r["undo"])["removed"] == 2
+
+
+
 # ── OCR / DLC / updates ──────────────────────────────────────────────────────
 
 class FakeOcr:
@@ -1522,6 +1762,23 @@ def test_ocr_extract_maps_candidates(env):
     assert c[1]["confidence"] == "uncertain" and "_raw_line" not in c[0]
 
 
+def test_ocr_extract_gives_december_its_own_year(env):
+    """The add-on reads a date without a year as this year's."""
+    ctrl, clock = env
+    clock.now = datetime(2027, 1, 2, 9, 0)
+
+    def date_of(line, iso):
+        found = [{"date": iso, "time_in": "09:00", "_raw_line": line, "_confidence": "ok"}]
+        return ctrl.ocr_extract(["a.png"], module=FakeOcr(found))["candidates"][0]["date"]
+
+    assert date_of("Thu 31.12. 9-17", "2027-12-31") == "2026-12-31"
+    assert date_of("Mon 4.1. 9-17", "2027-01-04") == "2027-01-04"
+    # a year in the line stands, right or wrong
+    for line in ("31.12.2027 9-17", "31.12.27 9-17", "31/12/27 9-17", "2027-12-31 9-17"):
+        assert date_of(line, "2027-12-31") == "2027-12-31"
+    assert date_of("9-17", "") == ""
+
+
 def test_ocr_extract_errors(env, monkeypatch):
     ctrl, _ = env
     assert ctrl.ocr_extract([], module=FakeOcr())["status"] == "cancelled"
@@ -1531,6 +1788,22 @@ def test_ocr_extract_errors(env, monkeypatch):
     assert r["ok"] and r["candidates"] == [] and "No timesheet entries" in r["message"]
     monkeypatch.setattr(dlc, "module", lambda: None)
     assert ctrl.ocr_extract(["a.png"])["error"]["code"] == "dlc_unavailable"
+
+
+def test_save_entry_without_a_year(env):
+    ctrl, clock = env
+    clock.now = datetime(2027, 1, 1, 9, 0)
+    draft = {"job_shift": "Sales", "time_in": "09:00", "time_out": "17:00"}
+    new_year = ctrl.save_entry({**draft, "date": "31.12."})["entry"]
+    assert new_year["date"] == "2026-12-31"
+    assert ctrl.save_entry({**draft, "date": "30.12.26"})["entry"]["date"] == "2026-12-30"
+    assert ctrl.save_entry({**draft, "date": "31.12.2027"})["entry"]["date"] == "2027-12-31"
+    # the page sends the date it shows: an old shift stays where it is
+    clock.now = datetime(2028, 3, 1, 9, 0)
+    edited = ctrl.save_entry({**draft, "id": new_year["id"], "date": "2026-12-31",
+                              "time_out": "16:00"})
+    assert edited["entry"]["date"] == "2026-12-31"
+    assert edited["entry"]["time_out"] == "16:00"
 
 
 def test_ocr_save(env):
@@ -1543,9 +1816,10 @@ def test_ocr_save(env):
     assert mod.saved[0]["job_shift"] == ""
 
 
-def _dlc_state(monkeypatch, state="ok", version="2.0.0", error=None):
+def _dlc_state(monkeypatch, state="ok", version="2.0.0", error=None, managed=True):
     monkeypatch.setattr(dlc, "load_status",
                         lambda: {"state": state, "version": version, "error": error})
+    monkeypatch.setattr(dlc, "managed", lambda: managed)
 
 
 def test_dlc_status(env, monkeypatch):
@@ -1557,8 +1831,27 @@ def test_dlc_status(env, monkeypatch):
     _dlc_state(monkeypatch)
     ctrl.dlc_update_version = "2.1.0"
     assert ctrl.dlc_status()["update_version"] == "2.1.0"
+    assert ctrl.dlc_status()["built_in"] is False
     ctrl.dlc_update_version = "1.0.0"
     assert ctrl.dlc_status()["update_version"] is None
+
+
+def test_dlc_from_source_is_built_in(env, monkeypatch):
+    import updater
+    ctrl, _ = env
+    _dlc_state(monkeypatch, managed=False)
+    ctrl.dlc_update_version = "2.1.0"
+    s = ctrl.dlc_status()
+    assert s["built_in"] is True and s["update_version"] is None and s["ocr_available"]
+    r = ctrl.dlc_remove()   # refused without asking first
+    assert r["status"] == "error" and r["error"]["code"] == "dlc_failed"
+    assert "part of the source folder" in r["message"] and r["dlc"]["built_in"]
+    assert ctrl.dlc_install()["error"]["code"] == "dlc_failed"
+    monkeypatch.setattr(updater, "fetch_latest_release", lambda: None)
+    monkeypatch.setattr(updater, "fetch_latest_dlc_version", lambda: "2.1.0")
+    assert ctrl.check_updates("2.0.0")["dlc"] is None
+    _dlc_state(monkeypatch, "incompatible", None, "boom", managed=False)
+    assert ctrl.dlc_status()["message"].endswith("source folder could not be loaded (boom).")
 
 
 def test_dlc_remove_flow(env, monkeypatch):
@@ -1848,7 +2141,7 @@ def test_achievements_ack_skips_unmet_and_rejects_unknown(env):
 def test_pet_stats(env):
     ctrl, clock = env  # today is 2026-09-23
     r = ctrl.get_pet_stats()
-    assert r["ok"] and r == {**r, "lifetime_minutes": 0, "days": {}}
+    assert r["ok"] and r == {**r, "lifetime_minutes": 0, "days": {}, "first_shift": None}
     _add("2026-07-01", "08:00", "16:00")  # outside the 8-week window, still lifetime
     _add("2026-07-30", "09:00", "10:00")  # first day of the 8-week window
     _add("2026-09-22", "22:00", "02:00")  # overnight: counts on its start date
@@ -1858,6 +2151,7 @@ def test_pet_stats(env):
     json.dumps(r, allow_nan=False)
     assert r["lifetime_minutes"] == 480 + 60 + 240 + 90
     assert r["days"] == {"2026-07-30": 60, "2026-09-22": 330}
+    assert r["first_shift"] == "2026-07-01"
 
 
 def test_records(env):

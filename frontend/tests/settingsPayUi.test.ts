@@ -17,6 +17,31 @@ import SettingsView from '../src/views/settings/SettingsView.svelte';
 const START = '2000-01-01';
 const ahead = `${new Date().getFullYear() + 1}-02-01`;
 
+describe('Include pay in the export card', () => {
+  it('says that the Full timesheet always shows pay, for both formats', async () => {
+    // neither exists in jsdom
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    Element.prototype.animate ??= function () {
+      return { cancel() {}, finish() {}, pause() {}, play() {}, currentTime: 0, onfinish: null, finished: Promise.resolve() } as unknown as Animation;
+    };
+    const host = document.body.appendChild(document.createElement('div'));
+    for (const export_format of ['Simple', 'Full'] as const) {
+      settings.set({ ...DEFAULT_SETTINGS, export_format });
+      const app = mount(SettingsView, { target: host });
+      flushSync();
+      const card = host.querySelector('[aria-labelledby="s-out"]')!;
+      expect(card.textContent!.split('The Full timesheet always shows pay.')).toHaveLength(2);
+      expect(card.textContent).toContain('to Simple timesheets and CSV files.');
+      // stands out when it matters
+      expect(!!card.querySelector('.pay-warning')).toBe(export_format === 'Full');
+      expect(card.querySelector<HTMLButtonElement>('[aria-label="Include pay in export"]')!.matches(':disabled')).toBe(false);
+      await unmount(app);
+    }
+    host.remove();
+    settings.set(DEFAULT_SETTINGS);
+  });
+});
+
 describe('a rate change left in the add row', () => {
   let app: ReturnType<typeof mount> | undefined;
   let host: HTMLElement;

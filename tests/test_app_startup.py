@@ -266,6 +266,28 @@ def test_x_asks_the_page_when_not_closing_to_tray(make_shell, prefs):
     assert shell._bus.names() == ["close:requested"]
 
 
+def test_still_open_in_the_tray_is_said_once(make_shell, tmp_storage):
+    shell = make_shell(None, close_to_tray=True)
+    shell.on_closing()
+    [(title, text)] = shell._tray.balloons
+    assert title == "Still open in the tray" and "^ arrow" in text
+    assert storage.get_ui_prefs()["tray_told"] is True
+    # after a restart too
+    shell = make_shell(None, close_to_tray=True)
+    assert shell.on_closing() is False and shell.window.hidden
+    assert shell._tray.balloons == []
+
+
+def test_tray_note_that_cannot_be_noted_down_still_hides(make_shell, tmp_storage, monkeypatch):
+    monkeypatch.setattr(storage, "set_ui_prefs", _locked)
+    shell = make_shell(None, close_to_tray=True)
+    assert shell.on_closing() is False and shell.window.hidden
+    assert _error_log(tmp_storage).count("[app] save tray_told") == 1
+    shell.open_window()
+    shell.on_closing()   # not again in this run
+    assert shell.window.hidden and len(shell._tray.balloons) == 1
+
+
 def test_close_to_tray_is_ignored_without_an_icon(make_shell, tmp_storage):
     _Icon.fail = True
     shell = make_shell(T9, close_to_tray=True)
@@ -288,6 +310,81 @@ def test_shutdown_hung_page_and_quit_really_close(make_shell, monkeypatch):
     shell = make_shell(T9, close_to_tray=True)
     shell._quitting = True
     assert closes(shell)
+
+
+@pytest.fixture
+def seconds(monkeypatch):
+    """The shell's time.monotonic, in a list to move it on."""
+    now = [1000.0]
+    monkeypatch.setattr(app.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(app, "QUIT_WAIT_S", 0.01)
+    return now
+
+
+def _press_x(shell):
+    shell.on_closing()
+
+
+def _press_quit(shell):
+    shell.request_quit()
+
+
+@pytest.mark.parametrize("press", [_press_x, _press_quit])
+@pytest.mark.parametrize("start", [None, T9])
+def test_a_page_that_never_answers_can_be_closed(make_shell, seconds, press, start):
+    shell = make_shell(start)
+    icon = shell._tray
+    press(shell)
+    seconds[0] += 5
+    press(shell)
+    assert shell._bus.names().count("close:requested") == 2 and not shell._quitting
+    seconds[0] += 4.9
+    press(shell)
+    assert not shell._quitting   # ten seconds from the first one, not the last
+    seconds[0] += 0.1
+    press(shell)
+    assert shell._quitting and not icon.alive and shell.placements
+    assert shell._bus.names().count("close:requested") == 3
+
+
+@pytest.mark.parametrize("press", [_press_x, _press_quit])
+def test_a_page_that_answered_is_never_forced(make_shell, seconds, press):
+    shell = make_shell(T9)
+    for n in range(1, 4):   # its question stays open for as long as it takes
+        press(shell)
+        shell.close_ack()
+        assert not shell._quitting and shell._bus.names().count("close:requested") == n
+        seconds[0] += 60
+
+
+def test_a_page_that_loads_again_owes_no_answer(make_shell, seconds):
+    shell = make_shell(T9)
+    shell.on_closing()
+    shell.set_close_guard(True)   # the new page: a language change, say
+    seconds[0] += 60
+    assert shell.on_closing() is False and not shell._quitting
+
+
+def test_a_dead_page_still_hides_to_the_tray(make_shell, seconds):
+    shell = make_shell(T9, close_to_tray=True)
+    shell.request_quit()
+    seconds[0] += 60
+    assert shell.on_closing() is False and shell.window.hidden and not shell._quitting
+    shell.request_quit()
+    assert shell._quitting
+
+
+def test_a_forced_close_keeps_the_shift_for_recovery(make_shell, seconds, tmp_timer):
+    from timer import WorkTimer
+    from webapp.controller import ShiftController
+    shell = make_shell()
+    shell._c = ShiftController(timer=WorkTimer(), clock=lambda: T9)
+    assert shell._c.timer_start("now", job_shift="Sales")["ok"]
+    before = (tmp_timer / "session.json").read_bytes()
+    assert shell.on_closing() is False
+    seconds[0] += app.CLOSE_ANSWER_S
+    assert shell.on_closing() is True
+    assert (tmp_timer / "session.json").read_bytes() == before
 
 
 def test_shutdown_is_never_held_up_and_can_be_cancelled(make_shell, monkeypatch):
@@ -874,7 +971,7 @@ def test_restored_language_says_so_itself(make_shell, tmp_timer, monkeypatch, ba
 
 @pytest.mark.parametrize("paused, title, state, reminder", [
     (False, "3:00 · ", "3:00 · alkoi 09:00", "Vieläkö töissä?"),
-    (True, "Tauolla · ", "Tauolla · 1:00 · alkoi 09:00", "Vieläkö tauolla?")])
+    (True, "Tauolla · ", "Tauko 10:00 · 1:00 · alkoi 09:00", "Vieläkö tauolla?")])
 def test_language_change_keeps_the_timer(make_shell, tmp_timer, monkeypatch, paused, title,
                                          state, reminder):
     """Settings → Language with the clock running: the same shift goes on, and

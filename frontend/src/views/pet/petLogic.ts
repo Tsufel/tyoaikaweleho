@@ -196,13 +196,46 @@ export function currentStreak(days: PetStats['days'], targetHours: number, today
   return run;
 }
 
-/** What an awake pet says now and then when petted, by time of day. */
+/** The first day of PetStats.days: 56 days, today included. */
+export const petWindowStart = (now: Date): string => toIsoDate(addDays(now, -55));
+
+/** What the time of year adds to an awake pet's lines; [] on most days. */
+export function seasonLines(now: Date): string[] {
+  const m = now.getMonth() + 1;
+  const d = now.getDate();
+  if ((m === 1 && d <= 6) || (m === 12 && d >= 27)) return ['Hyvää uutta vuotta!'];
+  if (m === 2 && d === 14) return ['Hyvää ystävänpäivää!'];
+  if ((m === 4 && d === 30) || (m === 5 && d === 1)) return ['Hauskaa vappua!'];
+  // Midsummer Eve is the Friday of 19-25 June
+  const eve = d - (now.getDay() === 6 ? 1 : 0);
+  if (m === 6 && now.getDay() >= 5 && eve >= 19 && eve <= 25) return ['Hyvää juhannusta!'];
+  if (m === 10 && d === 31) return ['Pöö!'];
+  if (m === 12 && d === 6) return ['Hyvää itsenäisyyspäivää!'];
+  if (m === 12 && d >= 24 && d <= 26) return ['Hyvää joulua!'];
+  return [];
+}
+
+/** What an awake pet says now and then when petted, by time of year and day. */
 export function happyLines(now: Date): string[] {
   const h = now.getHours();
-  if (h < 10) return ['Huomenta!', 'Moro!'];
-  if (h < 15) return ['Kahvitauko?', 'Moro!'];
-  if (h >= 18) return ['Iltavuoro?', 'Moro!'];
-  return ['Moro!', 'Jaksaa jaksaa!'];
+  const season = seasonLines(now);
+  if (h < 10) return [...season, 'Huomenta!', 'Moro!'];
+  if (h < 15) return [...season, 'Kahvitauko?', 'Moro!'];
+  if (h >= 18) return [...season, 'Iltavuoro?', 'Moro!'];
+  return [...season, 'Moro!', 'Jaksaa jaksaa!'];
+}
+
+/** The line for a full year, or several, since the first shift; null on other
+ *  days. A first shift on 29 Feb is kept on 28 Feb in the other years. */
+export function anniversaryLine(firstShift: string | null | undefined, now: Date): string | null {
+  const first = firstShift ? fromIsoDate(firstShift) : null;
+  if (!first) return null;
+  const years = now.getFullYear() - first.getFullYear();
+  if (years < 1) return null;
+  const day = new Date(now.getFullYear(), first.getMonth(), first.getDate());
+  if (day.getMonth() !== first.getMonth()) day.setDate(0);
+  if (toIsoDate(day) !== toIsoDate(now)) return null;
+  return years === 1 ? 'Vuosi täynnä! Hienosti tehty.' : `${years} vuotta täynnä! Hienosti tehty.`;
 }
 /** One pet in this many gets a line from an awake pet. */
 export const CHAT_CHANCE = 1 / 3;

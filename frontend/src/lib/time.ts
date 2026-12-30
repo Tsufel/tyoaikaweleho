@@ -102,14 +102,16 @@ function fromIsoFormat(s: string): [number, number, number] | null {
   return null;
 }
 
-/** Loose date → ISO "YYYY-MM-DD", or null. '2026-6-2', '20260602', '2.6.2026', '2.6.', '2.6'. */
+const DOTTED_DATE = /^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}|\d{2})?)?$/;
+
+/** Loose date → ISO "YYYY-MM-DD", or null. '2026-6-2', '20260602', '2.6.2026', '2.6.26', '2.6.', '2.6'. */
 export function parseDateInput(raw: string | null | undefined, today: Date = new Date()): string | null {
   if (raw == null) return null;
   const s = raw.trim();
   let ymd: [number, number, number] | null = null;
-  let m = /^(\d{1,2})\.(\d{1,2})(?:\.(\d{4})?)?$/.exec(s);
+  let m = DOTTED_DATE.exec(s);
   if (m) {
-    const y = m[3] ? +m[3] : today.getFullYear();
+    const y = !m[3] ? today.getFullYear() : m[3].length === 2 ? 2000 + +m[3] : +m[3];
     ymd = [y, +m[2], +m[1]];
   } else if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) {
     ymd = [+m[1], +m[2], +m[3]];
@@ -119,6 +121,20 @@ export function parseDateInput(raw: string | null | undefined, today: Date = new
   if (!ymd || ymd[0] < 1 || !validYmd(...ymd)) return null;
   if (ymd[0] < 1900 || ymd[0] > 9999) return null;
   return isoFromYmd(...ymd);
+}
+
+/** utils.SHIFT_DAYS_AHEAD: a shift this far ahead is last year's */
+const SHIFT_DAYS_AHEAD = 60;
+
+/** utils.parse_shift_date: parseDateInput for the day of a shift. "31.12."
+ *  typed on 1 January is yesterday, not eleven months ahead. */
+export function parseShiftDate(raw: string | null | undefined, today: Date = new Date()): string | null {
+  const iso = parseDateInput(raw, today);
+  const m = DOTTED_DATE.exec(raw?.trim() ?? '');
+  if (!iso || !m || m[3]) return iso;
+  const latest = new Date(today.getFullYear(), today.getMonth(), today.getDate() + SHIFT_DAYS_AHEAD);
+  const [y, mo, d] = iso.split('-').map(Number);
+  return iso > toIsoDate(latest) && validYmd(y - 1, mo, d) ? isoFromYmd(y - 1, mo, d) : iso;
 }
 
 /** utils.PAY_RATE_MAX */
@@ -330,6 +346,15 @@ export const weekdayOn = (d: Date) => `${WEEKDAYS[(d.getDay() + 6) % 7]}${finnis
 export function dayMonth(d: Date, year = false): string {
   if (finnish) return `${d.getDate()}.${d.getMonth() + 1}.${year ? d.getFullYear() : ''}`;
   return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}${year ? ` ${d.getFullYear()}` : ''}`;
+}
+
+/** 'Mon 5 Jan' or 'Mon 5 Jan 2026', 'ma 5.1.' or 'ma 5.1.2026' */
+export const weekdayDate = (d: Date, year = false) => `${WEEKDAYS_SHORT[(d.getDay() + 6) % 7]} ${dayMonth(d, year)}`;
+
+/** An ISO date as a form shows it: '2026-01-05', '5.1.2026'. */
+export function dateFieldText(iso: string): string {
+  const d = finnish ? fromIsoDate(iso) : null;
+  return d ? dayMonth(d, true) : iso;
 }
 
 /** Shift a {year, month} by delta months. */

@@ -61,7 +61,9 @@ Every mutating / flow method returns:
 
 ### Error codes
 `save_failed` (OSError writing data.json — locked/AV/etc.), `not_found`,
-`recovery_pending`, `already_running`, `not_running`, `stale`
+`recovery_pending`, `already_running`, `not_running`, `clock_behind` (STOP
+or pause while the PC's clock is a minute or more before the shift's start:
+nothing is saved or paused and the timer stays on), `stale`
 (confirm token no longer matches), `file_locked` (export target open in
 Excel), `dlc_unavailable`, `dlc_failed`, `network`, `not_frozen`
 (update from source), `update_failed`, `ocr_failed`, `internal`.
@@ -152,6 +154,7 @@ The current shift must never be lost:
 | `bootstrap()` | — | `R<{data: Bootstrap}>` (§7). Also records `last_seen_version` (after computing `changelog`; only when it changed, so a normal launch writes nothing). |
 | `frontend_ready()` | — | `R<{}>`. Shows the hidden window (restores placement/maximised). Watchdog shows it anyway after 6 s. |
 | `set_close_guard(enabled)` | `boolean` | `R<{}>`. `true` once the page handles `close:requested`; while `false` the native close just closes (session stays → recovery). |
+| `close_ack()` | — | `R<{}>`. The page got `close:requested`: sent first for every one, also while a question or dialog is open. X or the tray menu's Quit pressed 10 s or more after a request that got none closes without asking the page (§6.8). |
 | `open_window()` | — | `R<{}>`. Shows the window, hidden or minimised, and brings it to the front: for a question after Quit in the tray menu. |
 | `close_app(confirm?)` | `ConfirmAnswer[]` | see §6.8. On success the window is destroyed (Promise may never resolve). |
 | `set_theme(appearance, dark)` | `'System'\|'Light'\|'Dark'`, `boolean` (effective) | `R<{}>`. Live preview: native title-bar dark mode/caption colour only; persisted only via `save_settings`. |
@@ -164,7 +167,7 @@ The current shift must never be lost:
 | `get_timer()` | — | `R<{timer: T}>` |
 | `timer_start(mode, time?, job_shift?, confirm?)` | `'now'\|'at'`, `HH:MM` (for `at`), `string`, answers | `R<{timer: T}>` status `ok` / `cancelled` / `needs_confirm(start_ahead\|start_backdate)` / `error(already_running\|recovery_pending)` / `invalid(field:'time')` |
 | `timer_stop(source, confirm?)` | `'button'\|'shortcut'\|'close'` (and `'tray'`, from Python only), answers | `R<{timer: T, entry?: E, overlap_warning?, rounded?, clock_change?, ended_at_pause?: true}>` §6.1 |
-| `timer_pause()` | — | `R<{timer: T}>` status `ok` (already paused: nothing changes) / `error(not_running\|save_failed)` §6.1a |
+| `timer_pause()` | — | `R<{timer: T}>` status `ok` (already paused: nothing changes) / `error(not_running\|save_failed\|clock_behind)` §6.1a |
 | `timer_resume()` | — | `R<{timer: T}>` status `ok` (not paused: nothing changes) / `error(not_running\|save_failed)` §6.1a |
 | `timer_discard(confirm?)` | answers | `R<{timer: T}>` needs `discard_shift`; → `discarded`; idle → `error(not_running)` |
 | `get_recovery()` | — | `R<{timer: T, recovery: Recovery\|null, data_recovery: DataRecovery\|null}>`. Read-only re-check for §6.3 (the Review link, `recovery_pending`); unlike `bootstrap` it writes nothing. `data_recovery` is a data.json repair since bootstrap, handed over once. |
@@ -246,18 +249,19 @@ their own pruning; `manual-*` and `pre-restore-*` are never pruned.
 |---|---|---|
 | `get_achievements()` | — | `R<{items: Achievement[], newly: string[], first_run: boolean}>` (§10.1). Read-only |
 | `ack_achievements(ids)` | `string[]` of catalogue ids | `R<{}>`; stores the met ones (unmet ids are skipped; `[]` still ends the first run); `invalid(field:'ids')` for anything else; `save_failed` |
-| `get_pet_stats()` | — | `R<{lifetime_minutes, days: {IsoDate: minutes}, off: IsoDate[]}>` (§10.2). Read-only |
+| `get_pet_stats()` | — | `R<{lifetime_minutes, days: {IsoDate: minutes}, off: IsoDate[], first_shift: IsoDate|null}>` (§10.2). Read-only |
 | `get_records()` | — | `R<RecordsData>` (§10.3): personal records for the Hall of fame. Read-only |
 
 ### Import / export / OCR
 | method | params | returns |
 |---|---|---|
-| `export_month(year, month)` | ints | Native save dialog (initial `Hours {Month YYYY}.xlsx`, `.xlsx`). `cancelled` / `saved{path}` / `error(file_locked\|internal)` with v1.3 messages. Uses stored format / include-pay / pay rate. A shift whose stored times or date can't be read doesn't stop the export: it's in the file as text and counts as 0 hours, and `message` ends with a paragraph naming the dates ("Could not read the times on 5.3.2026. …"), so show `message`. |
-| `export_range(start, end, kind)` | `IsoDate`, `IsoDate`, `'xlsx'\|'csv'` | Export a date range (inclusive). A bad range (end before start, over ~10 years) or kind gives `invalid(field:'range'\|'kind')` without a dialog. Otherwise a native save dialog (initial `Hours 1.1.–31.12.2026.csv`, or `Hours 1.12.2025–31.1.2026.xlsx` across a year; the extension is added when missing). `cancelled` / `saved{path}` / `error(file_locked\|internal)`. `xlsx` is the Simple sheet for the range (stored include-pay and rate). `csv` is `Date;Shift;Start;End;Hours[;Earnings]` (supplements included in Earnings) with `;` separators, decimal comma (`7,50`), dates as `2.3.2026`, UTF-8 with BOM and CRLF, so Finnish Excel opens it in columns; a running shift has no end or hours. Unreadable times and dates as for `export_month`. **Show in folder** (`reveal_export`) finds it too. |
+| `export_month(year, month)` | ints | Native save dialog (initial `Hours {Month YYYY}.xlsx`, `.xlsx`). `cancelled` / `saved{path}` / `error(file_locked\|internal)` with v1.3 messages. Uses stored format / include-pay / pay rate. A shift whose stored times or date can't be read doesn't stop the export: it's in the file as text and counts as 0 hours, and `message` ends with a paragraph naming the dates ("Could not read the times on 5.3.2026. …"), so show `message`. That paragraph also names shifts with no end time (ten dates at most) and says when a shift started in that month is still open in the timer, which the file goes without. |
+| `export_range(start, end, kind)` | `IsoDate`, `IsoDate`, `'xlsx'\|'csv'` | Export a date range (inclusive). A bad range (end before start, over ~10 years) or kind gives `invalid(field:'range'\|'kind')` without a dialog. Otherwise a native save dialog (initial `Hours 1.1.–31.12.2026.csv`, or `Hours 1.12.2025–31.1.2026.xlsx` across a year; the extension is added when missing). `cancelled` / `saved{path}` / `error(file_locked\|internal)`. `xlsx` is the Simple sheet for the range (stored include-pay and rate). `csv` is `Date;Shift;Start;End[;Break];Hours[;Earnings][;Note];Minutes` (supplements included in Earnings; Break and Note only when some shift has one) with `;` separators, decimal comma (`7,50`, or four decimals when two aren't exact: `7,3333`), dates as `2.3.2026`, UTF-8 with BOM and CRLF, so Finnish Excel opens it in columns; a shift with no end has no hours, earnings or minutes. Earnings add up to the app's total to the cent. Unreadable times, shifts with no end and the timer as for `export_month`. **Show in folder** (`reveal_export`) finds it too. |
 | `reveal_export()` | — | Opens Explorer with the last file `export_month` saved this session selected (its folder if the file is gone). `ok` / `error(not_found)` (nothing exported yet, or the folder is gone) / `error(internal)`. The export toast's **Show in folder** calls it. |
-| `import_excel()` | — | Native multi-open dialog (`*.xlsx *.xlsm`; openpyxl can't read `.xls`, which gets an error line saying to save it as `.xlsx`). `cancelled` / `ok{imported, skipped, files, errors: string[], notes: string[]}`. Lines name the file by its base name. `notes` says why a file gave nothing (no dated rows, or dates with unreadable start times). Column A takes date cells, the Full export's own `Mon 02 Mar 2026` text or a typed date with a year; times take time cells, day fractions, `9:30`, `9.30` and `930`; anything that isn't a valid time is skipped, never clamped. A break is a number of minutes, a time cell, or text like `30 min`, `1h 30min`, `1:30` and `0:30:00`; a break that can't be read, or isn't shorter than its shift, is imported as none and `notes` names the rows. Each file's new rows are written in one save, after a copy to `backups/pre-import-<timestamp>.json` (newest 5 kept); a failed copy skips that file into `errors`. |
+| `import_excel()` | — | Native multi-open dialog (`*.xlsx *.xlsm`; openpyxl can't read `.xls`, which gets an error line saying to save it as `.xlsx`). `cancelled` / `ok{imported, skipped, files, errors: string[], notes: string[], undo: string\|null, months: string[]}`. Lines name the file by its base name. `notes` says why a file gave nothing (no dated rows, or dates with unreadable start times), and names the rows (ten at most) left out for an unreadable start or imported without an end that can't be read. `undo` is the token for `undo_import` (null when nothing was added) and `months` the months that got shifts (`"2026-12"`, sorted). The layout (with or without a shift column) comes from the heading above column B, or without one from what most rows look like. Column A takes date cells, the Full export's own `Mon 02 Mar 2026` text or a typed date with a year; times take time cells, day fractions, `9:30`, `9.30` and `930`; anything that isn't a valid time is skipped, never clamped. A break is a number of minutes, a time cell, or text like `30 min`, `1h 30min`, `1:30` and `0:30:00`; a break that can't be read, or isn't shorter than its shift, is imported as none and `notes` names the rows. Each file's new rows are written in one save, after a copy to `backups/pre-import-<timestamp>.json` (newest 5 kept); a failed copy skips that file into `errors`. |
+| `undo_import(token)` | `undo` of `import_excel` or `ocr_save` | Removes the shifts the latest import of this run added, in one save. `saved{removed, kept}` with a message, `kept` being shifts edited since, which stay; emits `data:changed {reason:'restore'}`. `error(stale)` for an older or used token, or when none of its shifts are left as imported; `error(save_failed)` (the token still works). |
 | `ocr_pick_and_extract()` | — | Native multi-open dialog (images). `cancelled` / `error(dlc_unavailable)` / `error(ocr_failed, errors)` when nothing extracted and errors / `ok{candidates: OcrCandidate[], errors}` (empty `candidates` → "No entries found"). `job_shift` is the longest of the user's own visible shifts that stands in the line, else what the add-on read (it only knows a fixed list of names, else the default shift). |
-| `ocr_save(rows)` | `OcrRow[]` (checked rows only, trimmed) | `R<{imported, skipped, invalid_skipped}>` status `saved` / `error(save_failed)`. Rows missing date or time_in are skipped and counted in `invalid_skipped` (v1.3 "Rows skipped" warning). |
+| `ocr_save(rows)` | `OcrRow[]` (checked rows only, trimmed) | `R<{imported, skipped, invalid_skipped, undo, months}>` status `saved` / `error(save_failed)`; `undo` and `months` as in `import_excel`. Rows missing date or time_in are skipped and counted in `invalid_skipped` (v1.3 "Rows skipped" warning). |
 
 ### Updates & DLC
 | method | params | returns |
@@ -266,15 +270,17 @@ their own pruning; `manual-*` and `pre-restore-*` are never pruned.
 | `open_download_page()` | — | Opens the GitHub releases page (fixed URL from `version.GITHUB_REPO`) in the default browser: the manual way out when a check or update fails. `ok` / `error(internal)`. |
 | `install_update()` | — | Uses the URLs Python remembered (JS never passes URLs). `error(not_frozen)` from source; otherwise emits `update:installing`, copies data.json, shifts.txt and session.json to `backups/pre-update-v<cur>-to-v<new>/` (newest 3 kept; a failed copy is `error(update_failed)` and nothing is installed), downloads/verifies off-lock; on success the installer closes the app (Promise never resolves); on failure `error(update_failed, message)`. |
 | `get_dlc_status()` | — | `R<{dlc: DlcStatus}>` |
-| `dlc_install()` | — | Blocks until done. `ok{verified, dlc}` (module reloaded without restart when compatible) / `error(dlc_failed, message)`. Emits `dlc:status`. |
-| `dlc_remove(confirm?)` | answers | `needs_confirm(remove_dlc)` → `ok{dlc}` / `error(dlc_failed)`. Emits `dlc:status`. |
+| `dlc_install()` | — | Blocks until done. `ok{verified, dlc}` (module reloaded without restart when compatible; `verified` is always true, as a DLC without a published SHA-256 isn't installed) / `error(dlc_failed, message)`, also when run from source. Emits `dlc:status`. |
+| `dlc_remove(confirm?)` | answers | `needs_confirm(remove_dlc)` → `ok{dlc}` / `error(dlc_failed)` (from source at once, without asking). Emits `dlc:status`. |
 
 ## 6. Flows
 
 ### 6.1 Timer stop — `timer_stop(source, confirm)`
 Order of checks (port of `TimerPanel.stop` / `toggle`):
 
-1. Not running → `ok` (nothing to do).
+1. Not running → `ok` (nothing to do). The PC's clock a minute or more before the
+   start (someone set it back) → `error(clock_behind)`, whatever the source: the
+   message names both times, and the timer, its pauses and session.json stay.
 2. `source==='shortcut'` and no `stop_shift` answer → `needs_confirm(stop_shift)`
    ("Stop the shift started at HH:MM (Xh YYm ago) and save it?"; icon warning
    if >14 h). `keep` → `cancelled`. `stop` → continue **without** step 5.
@@ -339,6 +345,8 @@ A running shift can be paused any number of times. `session.json` holds the
 pauses as `"pauses": [[start, end], …]` in epoch seconds, `end` null for the
 one going on; the key is left out while there are none. Both calls write the
 file first: a write failure → `error(save_failed)` and nothing has changed.
+Pausing with the PC's clock a minute or more before the start →
+`error(clock_behind)`, as STOP does (§6.1): the shift stays running.
 
 **The end while paused** is when the pause began, not when STOP was pressed.
 Every step of §6.1 (elapsed time, under a minute, 14 h, 24 h) goes by that end,
@@ -503,11 +511,11 @@ long", "No time out yet — the shift counts as 0h") are computed in JS
 ### 6.6 Delete + undo
 `delete_entry(id)` → `needs_confirm(delete_entry)` ("Delete the shift on Tue 23
 Sep, 09:00–17:00?") → `ok{deleted, description}` / `error(save_failed)` /
-`error(not_found)`. JS refreshes and shows a toast `"Deleted {description}."`
+`error(not_found)`. JS refreshes and shows a toast `"Deleted the shift {description}."`
 with **Undo** for 8 s; Ctrl+Z triggers it only while the toast is visible and
 no modal is open. Undo → `restore_entry(deleted)` → `saved` (jump + select,
-toast `"Restored {description}."`) or `error(save_failed)` → toast
-`"Could not restore {description}."` with **Retry** (same entry kept).
+toast `"Restored the shift {description}."`) or `error(save_failed)` → toast
+`"Could not restore the shift {description}."` with **Retry** (same entry kept).
 
 Adds and edits (modal save or inline edit) can be undone the same way: their
 `saved` result carries `token` (the saved entry's fingerprint) and `before`
@@ -526,7 +534,11 @@ Shown once, before recovery.
 
 ### 6.8 Close
 Native close → Python `closing` handler cancels it and emits
-`close:requested` (when the close guard is on). JS:
+`close:requested` (when the close guard is on). JS calls `close_ack()` first,
+always. If it never came, the page's script has failed: the next X or Quit, at
+least 10 s after the first unanswered request, closes the window as if the page
+hung (session kept for recovery). A request that was answered is never forced,
+and nothing closes by a timer. Then:
 1. If a modal is open: restore/focus the window and that modal; stop.
 2. `editGuard.commitEdits()`; false → stop.
 3. `editGuard.settleBeforeClose()`; false → stop. Settings registers a close
@@ -719,7 +731,7 @@ Bootstrap = {
   ui_prefs: {lulz:false, reduce_effects:false, lulz_sound:false,
   liquid_glass:false, target_hours:8, pet:'off', pet_name:'', pet_hint_seen:false,
   pet_skin:'classic', zoom:100, tray_icon:true, close_to_tray:false,
-  language:'en'}}`. `pet_skin` is `'classic'|'cosmic'|'neon'|'gilded'|'legend'`
+  tray_told:false, language:'en'}}`. `pet_skin` is `'classic'|'cosmic'|'neon'|'gilded'|'legend'`
   (a look not yet unlocked by the pet's level is drawn as classic).
   `employee_name` / `manager_name` are printed after EMPLOYEE: / MANAGER: (B3 /
   B5) on the Full sheet only while `export_include_names` is on (default off;
@@ -783,7 +795,8 @@ Bootstrap = {
   Liquid glass appearance (see `stores/glass.ts`). `zoom` (default 100) is the
   in-app UI zoom in percent, 80 to 150 in steps of 10 (Ctrl+= / Ctrl+- / Ctrl+0,
   `lib/zoom.ts`); anything else is `invalid(field:'ui_prefs')`, and a bad stored
-  value reads as 100. `language` (`'en'`, default, or `'fi'`) is the app's
+  value reads as 100. `tray_told` is true once the "Still open in the tray" note
+  has come: the app sets it, and it can't be set back to false. `language` (`'en'`, default, or `'fi'`) is the app's
   language: `webapp/app.py` opens the page with `?lang=fi`, and the page reads
   it once, at load, so after saving another one it opens itself again
   (`lib/i18n/switchLanguage.ts`). Python's messages follow the saved one from
@@ -792,7 +805,9 @@ Bootstrap = {
   together: `merge_ui_prefs` rejects unknown keys. Bool prefs are read leniently (a non-bool stored
   value falls back to the default) but saved strictly (non-bool → `invalid`).
 - `DlcStatus {state:'missing'|'ok'|'incompatible', version, update_version,
-  message, ocr_available}` (`ocr_available` = Import ▸ From image enabled).
+  message, ocr_available, built_in}` (`ocr_available` = Import ▸ From image
+  enabled; `built_in` = run from source, where image_ocr.py is the checkout's own
+  file: `update_version` is null and the page offers no install or remove).
 - `OcrCandidate {date, job_shift, time_in, time_out, raw_line, confidence:
   'ok'|'uncertain'}` — the API renames the DLC's `_raw_line`/`_confidence`.
   Uncertain rows are highlighted; all rows start checked.
@@ -806,7 +821,8 @@ MonthData = { year, month, label: "October 2026", pay_rate,
   weeks: WeekGroup[],           // ISO-week groups, sorted by (iso_year, week)
   total_minutes, earnings,
   holidays?: Record<IsoDate, string>,  // Finnish public holidays this month
-  absences?: AbsenceRow[] }            // time off touching this month, by date
+  absences?: AbsenceRow[],             // time off touching this month, by date
+  missing_days?: IsoDate[] }           // past workdays with no shift
 WeekGroup = { key:"2026-W39", iso_year, week, entry_ids: string[],
   minutes, earnings }
 ```
@@ -819,7 +835,13 @@ name as a tooltip. Holidays on a weekday neither count toward nor break the
 workday streak (`streak_5`, `streak_10`, Hall of fame), like weekends. Time off
 with no hours is the same; a day off that was worked counts like any other day.
 A week in which every workday was free doesn't break `weeks_4` / `weeks_12`.
-An `AbsenceRow` here is whole, also when it goes on past the month. Export: on the 1st–5th, viewing
+An `AbsenceRow` here is whole, also when it goes on past the month.
+`missing_days` (`missing.py`) are days before today on a workday of the balance
+rule (also while the balance is off) with no entry, open or closed, no running
+shift or one waiting to be recovered, no public holiday and no time off, and only on a weekday worked at least
+twice in the 8 weeks before. The page lists them above the table; "Hide for this
+month" is remembered in localStorage (`weleho.missingHidden`). Export to Excel
+asks about them once, a CSV or a range doesn't. Export: on the 1st–5th, viewing
 the current month, Export first asks "Export which month?" with last month as
 the default when last month has shifts; exporting a month with no shifts asks
 first. After a save the toast offers **Show in folder** (`reveal_export`).
@@ -873,11 +895,13 @@ and pop up after the shift ends.
 start date for the last 56 days (today included, empty days left out). Open and
 future entries don't count, as for achievements. `off` has the days of time off in
 the same 56 days, in order, worked or not: one with no minutes in `days` should ask
-nothing of the pet, like a public holiday. The frontend derives the pet
+nothing of the pet, like a public holiday. `first_shift` is the date of the earliest
+closed shift up to today, null before one; on its anniversary the pet has a line for
+the first pat of the day. The frontend derives the pet
 from it (`views/pet/petLogic.ts`): energy = hours in the last 7 days ÷ (target ×
 usual workdays in those 7 days), usual workdays being the weekdays worked on at
 least twice in the 8 weeks; level n needs 10·(n−1)^1.5 lifetime hours (level 1 at 0 h); the running
-timer adds its elapsed time live. It refreshes on the same triggers as achievements.
+timer adds its elapsed time live, on the day the shift started. It refreshes on the same triggers as achievements.
 
 ### 10.3 `get_records` payload
 
@@ -1095,7 +1119,7 @@ foundation-owned stores/registries below; ask the foundation owner for changes.
 | `src/views/settings/UpdateFlow.svelte` | — | headless; always mounted; listens `update:*` / `dlc:update` |
 | `src/views/modals/ChangelogModal.svelte` | `{blocks: ChangelogBlock[], onclose: () => void}` | shown first after intro |
 | `src/views/modals/RecoverShiftModal.svelte` | `{recovery: Recovery, onresolved: (r: RecoveryResult) => void}` | shown after changelog |
-| `src/views/modals/closeFlow.ts` | — | `export function handleCloseRequest(): Promise<void>` — App calls on `close:requested` |
+| `src/views/modals/closeFlow.ts` | — | `export function handleCloseRequest(): Promise<void>` — App calls `onCloseRequested()` on `close:requested`, which sends `close_ack()` and starts this |
 | `src/views/ocr/OcrPreviewSheet.svelte` | `{candidates: OcrCandidate[], errors: string[], shifts: string[], onclose: (r: OcrSaveResult\|null) => void}` | opened by `openOcrImport()` exported from `src/views/ocr/ocrImport.ts`, which EntriesView's Import ▾ calls |
 | `src/fx/fire/FireLayer.svelte` | `{running, elapsedSeconds, burst: number}` | lazy; TimerView mounts only when `lulz` on |
 

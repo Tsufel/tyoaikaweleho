@@ -2,7 +2,7 @@
 // Query flags: ?mock forces it; &failsave makes every save fail (save_failed);
 // &recovery=<hours> leaves an unfinished shift; &running=<hours> starts with a
 // running shift; &changelog shows the changelog; &update emits update:available;
-// &empty starts with no shifts; &dlc installs the OCR DLC; &lulz turns Lulz on;
+// &empty starts with no shifts; &dlc installs the OCR DLC (&dlc=source: as when run from source); &lulz turns Lulz on;
 // &sound turns Lulz sound on; &glass turns Liquid glass on; &glassdebug (DEV only)
 // replaces every liquid-glass lens map with a hard left/right split.
 // &achnew skips the achievements first-run summary so each unlock animates.
@@ -67,6 +67,7 @@ import {
   monthLabel,
   MONTHS_SHORT,
   parseDateInput,
+  parseShiftDate,
   PAY_RATE_MAX,
   parsePayRate,
   parseTimeInput,
@@ -81,6 +82,7 @@ import { holidaysInMonth } from '../holidays';
 import { balanceDefault, balanceProblem, summarizeBalance } from '../balance';
 import { ABSENCE_DAYS_MAX, ABSENCE_KINDS, addDays, datesError, dayOff, daysOff, overlapping, takenText, workdaysOf } from '../absences';
 import { JOB_SHIFT_MAX, sameShift } from '../jobShifts';
+import { missingDays } from '../missing';
 import { ACHIEVEMENT_IDS, evaluateAchievements, petStats, withSeen } from './mockAchievements';
 import { computeRecords } from './mockRecords';
 import { ZOOM_LEVELS } from '../zoom';
@@ -98,6 +100,8 @@ const VERSION = '2.0.1';
 const CERT_FAIL =
   "GitHub's security certificate could not be verified, so the connection was stopped.\n\n" +
   'Antivirus HTTPS scanning, a network proxy or a wrong date and time on this PC can cause this.';
+const DLC_BUILT_IN =
+  "The Image OCR DLC is part of the source folder here, so it can't be installed or removed from the app.";
 const DEFAULT_SHIFTS = ['Sales', 'Support', 'Warehouse', 'Sales/Support', 'Training', 'Onboarding'];
 const HOUR = 3_600_000;
 
@@ -430,13 +434,14 @@ export function createMockApi(): Api {
       zoom: ZOOM_LEVELS.includes(Number(q.get('zoom'))) ? Number(q.get('zoom')) : 100,
       tray_icon: true,
       close_to_tray: false,
+      tray_told: false,
       // &lang=fi: the page's own language, as webapp/app.py opens it
       language: q.get('lang') === 'fi' ? 'fi' : 'en',
     },
   };
   let dlc: DlcStatus = q.has('dlc')
-    ? { state: 'ok', version: '1.0.2', update_version: null, message: null, ocr_available: true }
-    : { state: 'missing', version: null, update_version: null, message: null, ocr_available: false };
+    ? { state: 'ok', version: '1.0.2', update_version: null, message: null, ocr_available: true, built_in: q.get('dlc') === 'source' }
+    : { state: 'missing', version: null, update_version: null, message: null, ocr_available: false, built_in: false };
   let session: Session | null = null;
   // null = first run (one summary toast); &achnew starts with nothing acknowledged
   // but past first run, so every met achievement gets its own unlock.
@@ -526,6 +531,14 @@ export function createMockApi(): Api {
     };
   }
 
+  /** controller._remember_import: the latest import, for undo_import. */
+  let lastImport: { token: string; rows: Map<string, string> } | null = null;
+  function rememberImport(added: WorkEntry[]) {
+    if (!added.length) return { undo: null, months: [] };
+    lastImport = { token: `import-${++nextId}`, rows: new Map(added.map((e) => [e.id, fingerprint(e)])) };
+    return { undo: lastImport.token, months: [...new Set(added.map((e) => e.date.slice(0, 7)))].sort() };
+  }
+
   /** storage.save_entry: fails when failSave is on. */
   function persist(e: WorkEntry): EntryRow | null {
     if (controls.failSave) return null;
@@ -602,6 +615,7 @@ export function createMockApi(): Api {
       weeks.set(r.week_key, g);
     }
     const total = rows.reduce((s, r) => s + (r.minutes ?? 0), 0);
+    const open = session ?? recoverySession;
     const pay = (of: EntryRow[]) => earningsOf(of.map((r) => ({ minutes: r.minutes ?? 0, rate: r.rate ?? 0, extra: extraOf(r) })));
     return {
       year,
@@ -616,6 +630,7 @@ export function createMockApi(): Api {
       earnings: pay(rows),
       holidays: holidaysInMonth(year, m),
       absences: absenceRows().filter((a) => a.from <= `${prefix}31` && a.to >= `${prefix}01`),
+      missing_days: missingDays(entries, absences, settings.balance.days, year, m, new Date(), open ? [toIsoDate(open.start)] : []),
     };
   }
 
@@ -666,6 +681,14 @@ export function createMockApi(): Api {
     const elapsedSec = (end.getTime() - s.start.getTime()) / 1000;
     const minutes = wallMinutes(s.start, end);
     const long = minutes > LONG_SHIFT_MINUTES;
+
+    if (elapsedSec <= -MIN_SHIFT_SECONDS) {
+      return err(
+        'clock_behind',
+        `The computer's clock shows ${hhmm(end)}, which is before the shift started (${hhmm(s.start)}), so nothing was saved and the timer is still on. Set the clock right or change the start time, then stop again.`,
+        { timer: timerState() },
+      );
+    }
 
     let skipLong = source === 'close';
     if (source === 'shortcut') {
@@ -976,6 +999,9 @@ export function createMockApi(): Api {
       closeGuard = enabled;
       return okR('ok');
     },
+    async close_ack() {
+      return okR('ok');
+    },
     async open_window() {
       return okR('ok');
     },
@@ -1120,6 +1146,14 @@ export function createMockApi(): Api {
       await latency();
       if (!session) return err('not_running', 'No shift is running.', { timer: timerState() });
       if (openPause(timerState()) === null) {
+        const now = new Date();
+        if ((now.getTime() - session.start.getTime()) / 1000 <= -MIN_SHIFT_SECONDS) {
+          return err(
+            'clock_behind',
+            `The computer's clock shows ${hhmm(now)}, which is before the shift started (${hhmm(session.start)}), so the shift was not paused and the timer is still on. Set the clock right or change the start time, then pause again.`,
+            { timer: timerState() },
+          );
+        }
         if (controls.failSave) return err('save_failed', `The timer could not be paused.\n\n${saveFailMsg('session.json')}`, { timer: timerState() });
         session = { ...session, pauses: [...session.pauses, [Date.now(), null]] };
       }
@@ -1284,7 +1318,7 @@ ${saveFailMsg()}`, { timer: timerState() });
     },
     async save_entry(draft, confirm) {
       await latency();
-      const date = parseDateInput(draft.date);
+      const date = parseShiftDate(draft.date);
       if (!date) return invalid('date', 'Enter the date as YYYY-MM-DD or D.M.YYYY (e.g. 2026-09-23 or 23.9.2026).');
       const tIn = parseTimeInput(draft.time_in);
       if (!tIn) return invalid('time_in', 'Time In must be a valid time (e.g. 09:30).');
@@ -1392,7 +1426,7 @@ ${saveFailMsg()}`, { timer: timerState() });
     async restore_entry(entry) {
       await latency();
       const row = persist({ ...entry });
-      if (!row) return err('save_failed', `Could not restore ${describeEntry(entry)}.`);
+      if (!row) return err('save_failed', `Could not restore the shift ${describeEntry(entry)}.`);
       return okR('saved', { entry: row });
     },
     async revert_entry(entry, token) {
@@ -1909,7 +1943,25 @@ ${saveFailMsg()}`, { timer: timerState() });
       if (controls.failSave) return err('save_failed', `Import could not be saved.\n\n${saveFailMsg()}`);
       entries.push(...added);
       entries.sort(sortEntries);
-      return okR('ok', { imported: added.length, skipped: 1, files: 1, errors: [], notes: [] });
+      return okR('ok', { imported: added.length, skipped: 1, files: 1, errors: [], notes: [], ...rememberImport(added) });
+    },
+    async undo_import(token) {
+      await latency();
+      const gone = () => err('stale', 'That import can no longer be undone.');
+      const last = lastImport;
+      if (!last || token !== last.token) return gone();
+      if (controls.failSave) return err('save_failed', `The import could not be undone:\n\n${saveFailMsg()}`);
+      const there = entries.filter((e) => last.rows.has(e.id));
+      const same = new Set(there.filter((e) => fingerprint(e) === last.rows.get(e.id)).map((e) => e.id));
+      entries = entries.filter((e) => !same.has(e.id));
+      lastImport = null;
+      const removed = same.size;
+      if (!removed) return gone();
+      const kept = there.length - removed;
+      let msg = removed === 1 ? 'Removed 1 imported shift.' : `Removed ${removed} imported shifts.`;
+      if (kept) msg += kept === 1 ? ' 1 was edited since and stays.' : ` ${kept} were edited since and stay.`;
+      emitEvent('data:changed', { reason: 'restore' });
+      return okR('saved', { removed, kept }, msg);
     },
     // export a date range (CSV or Simple workbook)
     async export_range(start, end, kind) {
@@ -1942,20 +1994,20 @@ ${saveFailMsg()}`, { timer: timerState() });
     async ocr_save(rows: OcrRow[]) {
       await latency();
       if (controls.failSave) return err('save_failed', `Rows could not be saved.\n\n${saveFailMsg()}`);
-      let imported = 0;
+      const added: WorkEntry[] = [];
       let invalidSkipped = 0;
       for (const r of rows) {
-        const date = parseDateInput(r.date);
+        const date = parseShiftDate(r.date);
         const tIn = parseTimeInput(r.time_in);
         if (!date || !tIn) {
           invalidSkipped++;
           continue;
         }
-        entries.push({ id: `m${++nextId}`, date, job_shift: r.job_shift, time_in: tIn, time_out: parseTimeInput(r.time_out) ?? '' });
-        imported++;
+        added.push({ id: `m${++nextId}`, date, job_shift: r.job_shift, time_in: tIn, time_out: parseTimeInput(r.time_out) ?? '' });
       }
+      entries.push(...added);
       entries.sort(sortEntries);
-      return okR('saved', { imported, skipped: 0, invalid_skipped: invalidSkipped });
+      return okR('saved', { imported: added.length, skipped: 0, invalid_skipped: invalidSkipped, ...rememberImport(added) });
     },
 
     // ── updates & DLC ──
@@ -1983,12 +2035,14 @@ ${saveFailMsg()}`, { timer: timerState() });
       return okR('ok', { dlc: { ...dlc } });
     },
     async dlc_install() {
+      if (dlc.built_in) return { ...err('dlc_failed', DLC_BUILT_IN), dlc: { ...dlc } };
       await wait(1500);
-      dlc = { state: 'ok', version: '1.0.2', update_version: null, message: null, ocr_available: true };
+      dlc = { state: 'ok', version: '1.0.2', update_version: null, message: null, ocr_available: true, built_in: false };
       emitEvent('dlc:status', { ...dlc });
       return okR('ok', { verified: true, dlc: { ...dlc } });
     },
     async dlc_remove(confirm) {
+      if (dlc.built_in) return { ...err('dlc_failed', DLC_BUILT_IN), dlc: { ...dlc } };
       const a = answerFor(confirm, 'remove_dlc');
       if (!a) {
         const opts: ConfirmOption[] = [
@@ -2007,7 +2061,7 @@ ${saveFailMsg()}`, { timer: timerState() });
       }
       if (a.choice !== 'remove') return okR('cancelled', { dlc: { ...dlc } });
       await wait(400);
-      dlc = { state: 'missing', version: null, update_version: null, message: null, ocr_available: false };
+      dlc = { state: 'missing', version: null, update_version: null, message: null, ocr_available: false, built_in: false };
       emitEvent('dlc:status', { ...dlc });
       return okR('ok', { dlc: { ...dlc } });
     },

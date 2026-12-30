@@ -5,6 +5,7 @@ import {
   allState,
   clipRaw,
   draftRows,
+  futureNote,
   importSummary,
   issueText,
   rowIssue,
@@ -44,6 +45,19 @@ describe('OCR preview rows', () => {
     expect(rowIssue({ date: '2026-10-01', time_in: '09:00', time_out: 'xx' })).toBe('time_out');
     expect(issueText('date')).toContain('skipped');
     expect(issueText(null)).toBeNull();
+  });
+
+  it('notes a date in the future, which still imports', () => {
+    const today = new Date(2026, 8, 30);
+    expect(futureNote({ date: '2026-10-01' }, today)).toBe('This date is in the future.');
+    expect(futureNote({ date: '1.10.' }, today)).toBe('This date is in the future.');
+    expect(futureNote({ date: '2026-09-30' }, today)).toBeNull();
+    expect(futureNote({ date: 'xx' }, today)).toBeNull();
+    // more than two months ahead without a year: last year's
+    expect(futureNote({ date: '31.12.' }, today)).toBeNull();
+    const [row] = draftRows([{ ...C[0], date: '2999-10-01' }]);
+    expect(rowIssue(row)).toBeNull();
+    expect(rowsToSave([row])).toHaveLength(1);
   });
 
   it('clips raw text', () => {

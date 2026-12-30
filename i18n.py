@@ -8,7 +8,7 @@ time: mark a module-level text with N_ and call _(THE_TEXT) where it is shown.
 Stored data, ids, error codes, event names,
 error.log and the exported files are never translated."""
 import re
-from datetime import date
+from datetime import date, datetime
 
 import i18n_fi
 
@@ -86,6 +86,11 @@ def strftime(d: date, fmt: str) -> str:
     names = {"%a": WEEKDAYS_SHORT_FI[d.weekday()], "%A": WEEKDAYS_FI[d.weekday()],
              "%b": MONTHS_FI[d.month - 1][:-3], "%B": MONTHS_FI[d.month - 1]}
     return re.sub(r"%.", lambda m: names.get(m[0]) or d.strftime(m[0]), fmt)
+
+
+def day_prefix(at: datetime, now: datetime) -> str:
+    """The weekday in front of a time that isn't today, "Fri ", else nothing."""
+    return "" if at.date() == now.date() else f"{strftime(at, '%a')} "
 
 
 def weekday_on(d: date) -> str:

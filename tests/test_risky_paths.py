@@ -1,5 +1,6 @@
 """Paths that only run in the wild: the startup update/DLC checks, a page that
 stops answering evaluate_js, and a DLC install that cannot be written."""
+import hashlib
 import os
 import threading
 import time
@@ -51,9 +52,10 @@ def _sync_checks(monkeypatch, app=None, dlc_version=None):
     return seen
 
 
-def _dlc_state(monkeypatch, state, version=None):
+def _dlc_state(monkeypatch, state, version=None, managed=True):
     st = {"state": state, "version": version, "error": None}
     monkeypatch.setattr(dlc, "load_status", lambda: dict(st))
+    monkeypatch.setattr(dlc, "managed", lambda: managed)
 
 
 # ── startup checks ───────────────────────────────────────────────
@@ -75,6 +77,14 @@ def test_dlc_update_is_checked_only_when_the_dlc_loads(api_bus, monkeypatch):
         seen = _sync_checks(monkeypatch, dlc_version="1.1.0")
         api._start_background_checks()
         assert "dlc" not in seen and bus.events == []
+
+
+def test_dlc_update_is_not_checked_from_source(api_bus, monkeypatch):
+    api, ctrl, bus = api_bus
+    _dlc_state(monkeypatch, "ok", "1.0.0", managed=False)
+    seen = _sync_checks(monkeypatch, dlc_version="1.1.0")
+    api._start_background_checks()
+    assert "dlc" not in seen and bus.events == []
 
 
 def test_dlc_update_found_emits_update_then_status(api_bus, monkeypatch):
@@ -194,7 +204,9 @@ def test_dlc_install_that_cannot_be_moved_into_place_leaves_no_temp_file(
     dest.write_bytes(b"# previous dlc\n")
     monkeypatch.setattr(dlc, "_check_repo_configured", lambda: "Tsufel/tyoaikaweleho")
     monkeypatch.setattr(dlc, "_fetch", lambda url, repo: b"# new dlc\n")
-    monkeypatch.setattr(dlc, "fetch_expected_hash", lambda repo: None)
+    monkeypatch.setattr(dlc, "fetch_expected_hash",
+                        lambda repo: hashlib.sha256(b"# new dlc\n").hexdigest())
+    monkeypatch.setattr(dlc, "managed", lambda: True)
     monkeypatch.setattr(dlc, "dlc_path", lambda: str(dest))
 
     def locked(src, dst):

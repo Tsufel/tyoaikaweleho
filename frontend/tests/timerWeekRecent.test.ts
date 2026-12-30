@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import type { EntryRow, MonthData } from '../src/lib/api/types';
+import type { EntryRow } from '../src/lib/api/types';
 import { recentJobs, weekMinutesSaved, weekText } from '../src/views/timer/timerLogic';
 
 function row(date: string, job: string, time_in = '09:00', minutes: number | null = 480, week_key = ''): EntryRow {
@@ -22,10 +22,6 @@ function row(date: string, job: string, time_in = '09:00', minutes: number | nul
     week_key,
     note: '',
   };
-}
-
-function monthOf(year: number, month: number, entries: EntryRow[]): MonthData {
-  return { year, month, label: '', pay_rate: 0, entries, weeks: [], total_minutes: 0, earnings: 0 };
 }
 
 describe('recentJobs', () => {
@@ -51,21 +47,31 @@ describe('weekMinutesSaved', () => {
   // Fri 6 Nov 2026 is in ISO week 45 (Mon 2 Nov – Sun 8 Nov)
   const today = new Date(2026, 10, 6, 12, 0);
 
-  it('sums the current ISO week from the loaded month', () => {
-    const m = monthOf(2026, 11, [
+  it('sums the current ISO week', () => {
+    const rows = [
       row('2026-11-02', 'A', '09:00', 480, '2026-W45'),
       row('2026-11-05', 'A', '09:00', 300, '2026-W45'),
       row('2026-11-01', 'A', '09:00', 600, '2026-W44'),
       row('2026-11-06', 'A', '09:00', null, '2026-W45'),
-    ]);
-    expect(weekMinutesSaved(m, today)).toBe(780);
+    ];
+    expect(weekMinutesSaved(rows, today)).toBe(780);
   });
 
-  it('is null when another month is loaded or the week began last month', () => {
-    expect(weekMinutesSaved(monthOf(2026, 10, []), today)).toBeNull();
+  it('sums a week that began last month, over the new year too', () => {
+    // Fri 1 Jan 2027 is in week 53 of 2026 (Mon 28 Dec – Sun 3 Jan)
+    const rows = [
+      row('2026-12-27', 'A', '09:00', 600, '2026-W52'),
+      row('2026-12-28', 'A', '09:00', 480, '2026-W53'),
+      row('2026-12-31', 'A', '09:00', 240, '2026-W53'),
+      row('2027-01-01', 'A', '09:00', 60, '2026-W53'),
+    ];
+    expect(weekMinutesSaved(rows, new Date(2027, 0, 1, 12))).toBe(780);
+    expect(weekMinutesSaved(rows, new Date(2027, 0, 4))).toBe(0);
+  });
+
+  it('is null until there are rows', () => {
     expect(weekMinutesSaved(null, today)).toBeNull();
-    // Tue 1 Dec 2026: the week began on Mon 30 Nov
-    expect(weekMinutesSaved(monthOf(2026, 12, []), new Date(2026, 11, 1))).toBeNull();
+    expect(weekMinutesSaved([], today)).toBe(0);
   });
 });
 

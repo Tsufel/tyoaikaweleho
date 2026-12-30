@@ -14,7 +14,7 @@ import {
   toIsoDate,
   weekKey,
 } from '../../lib/time';
-import type { AbsenceKind, BreakRule, MonthData, WorkEntry } from '../../lib/api/types';
+import type { AbsenceKind, BreakRule, EntryRow, WorkEntry } from '../../lib/api/types';
 import { BREAK_RULE_DEFAULT, minutesText, timerBreak } from '../../lib/breaks';
 import { holidayName } from '../../lib/holidays';
 import { finnish, lowerFirst, t, tn } from '../../lib/i18n';
@@ -77,15 +77,12 @@ export function recentJobs(entries: readonly WorkEntry[] | null | undefined, n =
   return out;
 }
 
-/** Minutes saved so far this ISO week, from the month already loaded. null
- *  when that month isn't the current one or the week began last month (its
- *  rows aren't loaded then, so the sum would come out short). */
-export function weekMinutesSaved(month: MonthData | null | undefined, today: Date): number | null {
-  if (!month || month.year !== today.getFullYear() || month.month !== today.getMonth() + 1) return null;
-  const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7));
-  if (monday.getMonth() !== today.getMonth()) return null;
+/** Minutes saved so far this ISO week; null when there are no rows yet. The
+ *  rows must cover last month too, where the week may have begun. */
+export function weekMinutesSaved(entries: readonly EntryRow[] | null | undefined, today: Date): number | null {
+  if (!entries) return null;
   const key = weekKey(today);
-  return month.entries.reduce((sum, e) => sum + (e.week_key === key ? (e.minutes ?? 0) : 0), 0);
+  return entries.reduce((sum, e) => sum + (e.week_key === key ? (e.minutes ?? 0) : 0), 0);
 }
 
 /** "This week 31h 20m of 40h" (the daily target × 5 days). */

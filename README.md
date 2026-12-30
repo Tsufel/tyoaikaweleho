@@ -200,7 +200,7 @@ breakdown, average per day and your longest shift.
 ### Importing from Excel
 
 Use **Import → From Excel…** (Ctrl+I) to load entries from a previous timesheet.
-Both Simple (`date | time_in | time_out`) and EAS (`date | shift | time_in | time_out`) formats are detected automatically. Duplicates are skipped.
+Both Simple (`date | time_in | time_out`) and EAS (`date | shift | time_in | time_out`) formats are detected automatically. Duplicates are skipped. The message after an import has **Undo import**, which removes the shifts it added.
 
 ### Exporting to Excel
 
@@ -212,7 +212,7 @@ The format is set in **Settings → Output**:
 | **Simple** | PVM / Start / End / Total (h) — clean format for standard submissions |
 | **Full** | EAS layout with employee/manager signature rows and pay calculations |
 
-Optionally include a **Rate** and **Earned** section by ticking *Include total pay in export*.
+Optionally include a **Rate** and **Earned** section with *Include pay* in Settings. It adds pay to Simple timesheets and CSV files; the Full timesheet always shows pay.
 
 ### Settings
 
@@ -228,7 +228,7 @@ back with Esc.
 | Add new shift | Type a name and click **+ Add** to append it to your shift list |
 | Edit shifts.txt → | Opens the shift file in Notepad for bulk editing |
 | Output format | Simple or Full |
-| Include total pay | Adds Rate + Earned rows to the Simple export |
+| Include pay | Adds the rate and earnings to Simple timesheets and CSV files; the Full timesheet always shows pay |
 | Appearance | System / Light / Dark theme |
 | Language | English or Suomi |
 | Daily target | Hours that fill the timer ring |
@@ -274,7 +274,9 @@ If a newer DLC version is published, Settings → DLC Store shows a
 reloads it.
 
 DLC downloads are verified: the app checks the file's SHA-256 against the
-hash published in `dlc_version.txt` and refuses mismatched downloads.
+hash published in `dlc_version.txt` and refuses mismatched downloads, and any
+download when no hash is published. Run from source, the app uses the
+`image_ocr.py` in the folder and never installs or removes it.
 
 ### Releasing a new DLC version (developers)
 

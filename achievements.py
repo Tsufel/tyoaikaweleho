@@ -139,19 +139,22 @@ def pet_stats(entries, today: date | None = None, off=()) -> dict:
     """What the pet is derived from (petLogic.ts): lifetime minutes, and minutes
     per start date for the last 8 weeks (today included, days without a shift
     left out). Open and future entries don't count, as for achievements.
-    `off`: the days of time off (*off*, dates) in the same weeks."""
+    `off`: the days of time off (*off*, dates) in the same weeks.
+    `first_shift`: the date of the earliest shift that counts, or None."""
     today = today or date.today()
     first = today - timedelta(days=PET_WINDOW_DAYS - 1)
     lifetime = 0
     days: dict[str, int] = {}
-    for d, _start, _gross, e in countable_shifts(entries, today):
+    shifts = countable_shifts(entries, today)
+    for d, _start, _gross, e in shifts:
         mins = net_minutes(e)
         lifetime += mins
         if d >= first:
             key = d.isoformat()
             days[key] = days.get(key, 0) + mins
     return {"lifetime_minutes": lifetime, "days": days,
-            "off": [d.isoformat() for d in sorted(off) if first <= d <= today]}
+            "off": [d.isoformat() for d in sorted(off) if first <= d <= today],
+            "first_shift": shifts[0][0].isoformat() if shifts else None}
 
 
 def free_days(off, day_min: dict[date, int]) -> set[date]:

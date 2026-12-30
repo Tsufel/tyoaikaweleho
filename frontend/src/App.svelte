@@ -39,7 +39,7 @@
   import WeeklyRecap from './views/recap/WeeklyRecap.svelte';
   import { petFlyby } from './views/pet/petState';
   import ChangelogModal from './views/modals/ChangelogModal.svelte';
-  import { handleCloseRequest } from './views/modals/closeFlow';
+  import { onCloseRequested } from './views/modals/closeFlow';
   import RecoverShiftModal from './views/modals/RecoverShiftModal.svelte';
   import ShortcutsModal from './views/modals/ShortcutsModal.svelte';
   import CommandPalette from './views/modals/CommandPalette.svelte';
@@ -223,7 +223,7 @@
     const stopTheme = startTheme(readable(true));
     // html[data-glass] / html[data-refract]: absent while Liquid glass is off
     const stopGlass = startGlass();
-    const offClose = onEvent('close:requested', () => void handleCloseRequest());
+    const offClose = onEvent('close:requested', onCloseRequested);
     const offActivate = onEvent('app:activate', () => window.focus());
     // load() failed and Python's watchdog showed the window anyway
     const introFallback = setTimeout(() => (introPlay = true), 7000);
@@ -401,7 +401,7 @@
   <AchievementUnlock held={$modalOpen > 0} waiting={onShift($timer) || !!$petFlyby} />
   <WeeklyRecap held={$modalOpen > 0} waiting={onShift($timer) || !!$petFlyby} />
 {/if}
-<Toasts />
+<Toasts atTop={showTimer && !showShifts} />
 {#if $lulz}
   {#await loadFx() then m}
     {#if m}<m.default />{/if}
@@ -431,7 +431,8 @@
     z-index: 1;
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    /* Not 100vh: the UI zoom does not shrink vh, and the Shifts footer ended below the window */
+    height: 100%;
     padding: 12px 16px 16px;
     gap: 14px;
   }

@@ -43,7 +43,7 @@ def test_long_comes_once_at_the_hours_set():
     [found] = r.due(_after(hours=10), _clock(), RULES, _never)
     assert found == {"kind": "long", "title": "Still working?",
                      "text": "The timer has been running for 10h 00m (since 07:58)."}
-    for h in (10, 11, 30):
+    for h in (10, 11, 23):
         assert r.due(_after(hours=h, minutes=1), _clock(), RULES, _never) == []
 
 
@@ -61,13 +61,81 @@ def test_long_comes_again_for_the_next_shift():
     assert _kinds(r.due(_after(hours=34), _clock(later), RULES, _never)) == ["long"]
 
 
-def test_moving_the_start_rearms_long_only_below_the_limit():
+def test_a_moved_start_or_another_limit_rearms_long():
     r = Reminders()
     r.due(_after(hours=11), _clock(), RULES, _never)
-    assert r.due(_after(hours=11), _clock(_after(minutes=30)), RULES, _never) == []
-    moved = _clock(_after(hours=4))
-    assert r.due(_after(hours=11), moved, RULES, _never) == []
-    assert _kinds(r.due(_after(hours=14), moved, RULES, _never)) == ["long"]
+    moved = _clock(_after(minutes=30))
+    assert _kinds(r.due(_after(hours=11), moved, RULES, _never)) == ["long"]
+    assert r.due(_after(hours=11, minutes=1), moved, RULES, _never) == []
+    longer = {**RULES, "long_hours": 12}
+    assert r.due(_after(hours=11, minutes=2), moved, longer, _never) == []
+    assert _kinds(r.due(_after(hours=13), moved, longer, _never)) == ["long"]
+
+
+# ── still on the next morning ────────────────────────────────────────────────
+
+def _day(d, h, m=0):
+    return datetime(2026, 9, 23 + d, h, m)
+
+
+NIGHT_START = _day(0, 21)
+# what's left on, and which reminder it gets
+LEFT_ON = [(_clock(), "long"), (_clock(T0, (_day(0, 16), None)), "paused")]
+
+
+@pytest.mark.parametrize("clock, kind", LEFT_ON)
+def test_left_on_is_mentioned_again_each_morning(clock, kind):
+    r = Reminders()
+    assert _kinds(r.due(_day(0, 18), clock, RULES, _never)) == [kind]
+    for at in (_day(0, 23), _day(1, 0, 5), _day(1, 6, 59)):
+        assert r.due(at, clock, RULES, _never) == []
+    [found] = r.due(_day(1, 7), clock, RULES, _never)
+    assert found["kind"] == kind and "since Wed " in found["text"]
+    for at in (_day(1, 7, 1), _day(1, 12), _day(1, 23, 59), _day(2, 6, 59)):
+        assert r.due(at, clock, RULES, _never) == []
+    assert _kinds(r.due(_day(2, 9), clock, RULES, _never)) == [kind]
+    assert r.due(_day(2, 15), clock, RULES, _never) == []
+
+
+@pytest.mark.parametrize("clock", [
+    _clock(NIGHT_START), _clock(NIGHT_START, (_day(1, 5), None))])
+def test_shown_early_in_the_morning_waits_four_hours(clock):
+    r = Reminders()
+    rules = {**RULES, "long_hours": 9}
+    assert len(r.due(_day(1, 6), clock, rules, _never)) == 1
+    assert r.due(_day(1, 7), clock, rules, _never) == []
+    assert r.due(_day(1, 9, 59), clock, rules, _never) == []
+    assert len(r.due(_day(1, 10), clock, rules, _never)) == 1
+    assert r.due(_day(1, 20), clock, rules, _never) == []
+
+
+@pytest.mark.parametrize("clock, kind", LEFT_ON)
+def test_a_clock_set_back_repeats_nothing(clock, kind):
+    r = Reminders()
+    assert _kinds(r.due(_day(0, 18), clock, RULES, _never)) == [kind]
+    # two hours back: under the limit, and over it again
+    for at in (_day(0, 16), _day(0, 16, 30), _day(0, 17), _day(0, 18, 1)):
+        assert r.due(at, clock, RULES, _never) == []
+    # shown "tomorrow" by a clock that was wrong: that was today
+    assert _kinds(r.due(_day(1, 9), clock, RULES, _never)) == [kind]
+    assert r.due(_day(0, 19), clock, RULES, _never) == []
+    assert r.due(_day(0, 23, 30), clock, RULES, _never) == []
+    assert _kinds(r.due(_day(1, 7), clock, RULES, _never)) == [kind]
+
+
+@pytest.mark.parametrize("clock, kind", LEFT_ON)
+def test_the_morning_goes_with_the_long_switch(clock, kind):
+    r = Reminders()
+    assert _kinds(r.due(_day(0, 18), clock, RULES, _never)) == [kind]
+    assert r.due(_day(1, 8), clock, {**RULES, "long": False}, _never) == []
+
+
+def test_the_next_shift_starts_afresh():
+    r = Reminders()
+    for clock, kind in LEFT_ON:
+        assert _kinds(r.due(_day(0, 18), clock, RULES, _never)) == [kind]
+        r.due(_day(0, 18, 1), None, storage.REMINDERS_DEFAULT, _never)
+        assert _kinds(r.due(_day(0, 18, 2), clock, RULES, _never)) == [kind]
 
 
 def test_turning_long_on_or_lowering_the_hours_shows_it_next_time():

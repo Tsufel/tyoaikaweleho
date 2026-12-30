@@ -89,5 +89,5 @@ def test_no_start_question_speaks_of_a_past_start_in_the_present():
 def test_tray():
     assert tray.menu_items(None, NOW)["start"] == "Aloita vuoro"
     clock = {"start": NOW.replace(hour=0), "pauses": [[NOW.timestamp() - 60, None]]}
-    assert tray.menu_items(clock, NOW)["state"].startswith("Tauolla · ")
+    assert tray.menu_items(clock, NOW)["state"].startswith("Tauko ")
     assert len(tray.tooltip(clock, NOW)) < tray.TIP_MAX   # nothing cut off

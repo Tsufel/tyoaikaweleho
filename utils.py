@@ -26,7 +26,7 @@ _CONFIRM_AHEAD = timedelta(hours=6)
 # before the timer starts with that many hours already on it
 _CONFIRM_BEHIND = timedelta(hours=6)
 
-_DOTTED_DATE = re.compile(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{4})?)?")
+_DOTTED_DATE = re.compile(r"(\d{1,2})\.(\d{1,2})(?:\.(\d{4}|\d{2})?)?")
 _DASHED_DATE = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
 
 
@@ -34,14 +34,16 @@ def parse_date_input(s: str, today: date | None = None) -> str | None:
     """Normalise a loose date string to ISO 'YYYY-MM-DD'. Returns None if
     unrecognisable.
 
-    Accepted: '2026-06-02', '2026-6-2', '20260602', '2.6.2026', '2.6.' and
-    '2.6' (the last two take the year from *today*).
+    Accepted: '2026-06-02', '2026-6-2', '20260602', '2.6.2026', '2.6.26'
+    (20yy), '2.6.' and '2.6' (the last two take the year from *today*).
     """
     s = s.strip()
     try:
         m = _DOTTED_DATE.fullmatch(s)
         if m:
             year = int(m.group(3)) if m.group(3) else (today or date.today()).year
+            if m.group(3) and year < 100:
+                year += 2000
             d = date(year, int(m.group(2)), int(m.group(1)))
         else:
             m = _DASHED_DATE.fullmatch(s)
@@ -54,6 +56,30 @@ def parse_date_input(s: str, today: date | None = None) -> str | None:
     if not 1900 <= d.year <= 9999:
         return None
     return d.isoformat()
+
+
+# A shift this far ahead is last year's: "31.12." typed on 1 January
+SHIFT_DAYS_AHEAD = 60
+
+
+def guessed_shift_date(iso: str, today: date) -> str:
+    """A shift's date whose year was guessed, not written: the same day last
+    year when *iso* is more than SHIFT_DAYS_AHEAD after *today*."""
+    d = date.fromisoformat(iso)
+    if (d - today).days <= SHIFT_DAYS_AHEAD:
+        return iso
+    try:
+        return d.replace(year=d.year - 1).isoformat()
+    except ValueError:   # 29 February
+        return iso
+
+
+def parse_shift_date(s: str, today: date) -> str | None:
+    """parse_date_input for the day of a shift, which is hardly ever months
+    ahead: see guessed_shift_date for a date typed without its year."""
+    iso = parse_date_input(s, today)
+    m = _DOTTED_DATE.fullmatch(s.strip())
+    return guessed_shift_date(iso, today) if iso and m and not m.group(3) else iso
 
 
 def is_number(v) -> bool:

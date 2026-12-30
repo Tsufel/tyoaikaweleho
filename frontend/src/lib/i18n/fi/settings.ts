@@ -198,8 +198,8 @@ export const settings: Record<string, string> = {
   // Settings: Reminders
   'Reminders': 'Muistutukset',
   'Remind me when the timer is still running': 'Muistuta, jos ajastin on yhä käynnissä',
-  'Once per shift, and once when a pause has lasted an hour.':
-    'Kerran vuorossa ja kerran, kun tauko on kestänyt tunnin.',
+  "Once per shift, again each morning while it's still on, and once when a pause has lasted an hour.":
+    'Kerran vuorossa, uudelleen joka aamu, jos vuoro on yhä kesken, ja kerran, kun tauko on kestänyt tunnin.',
   'After##reminder': 'Muistuta',
   'hours##reminder': 'tunnin kuluttua',
   'Remind me to start': 'Muistuta aloittamisesta',
@@ -267,7 +267,9 @@ export const settings: Record<string, string> = {
   'Full': 'Laaja',
   'The original detailed EAS timesheet layout.': 'Alkuperäinen, tarkka EAS-tuntilista.',
   'Include pay': 'Palkka mukaan',
-  'Adds rate and earnings (€) rows to Simple exports.': 'Lisää tuntipalkan ja ansiot (€) suppeaan vientiin.',
+  'Adds the rate and earnings (€) to Simple timesheets and CSV files.':
+    'Lisää tuntipalkan ja ansiot (€) suppeaan tuntilistaan ja CSV-tiedostoihin.',
+  'The Full timesheet always shows pay.': 'Laajassa tuntilistassa palkka näkyy aina.',
   'Include pay in export': 'Ota palkka mukaan vientiin',
   'Include names': 'Nimet mukaan',
   'Prints employee and manager names on Full timesheets.':
@@ -344,6 +346,7 @@ export const settings: Record<string, string> = {
   'Image OCR — installed (v{version})': 'Image OCR — asennettu (v{version})',
   'Image OCR — installed, update available': 'Image OCR — asennettu, päivitys saatavilla',
   'Image OCR — not compatible with this app version': 'Image OCR — ei toimi tämän sovellusversion kanssa',
+  'Comes with the source folder.': 'Tulee lähdekoodikansion mukana.',
   'Update the DLC to use Import from image again.': 'Päivitä lisäosa, niin voit taas tuoda vuoroja kuvasta.',
   'A newer Image OCR DLC (v{version}) is available — see the DLC Store below.':
     'Image OCR -lisäosasta on uudempi versio (v{version}) — katso DLC-kauppa alempana.',
@@ -366,8 +369,6 @@ export const settings: Record<string, string> = {
   'Restart the app to activate Import ▸ From image.': 'Käynnistä sovellus uudelleen, niin Tuo ▸ Kuvasta tulee käyttöön.',
   'Uses Windows built-in OCR — no extra software needed.\nFor best results with Finnish timesheets, ensure Finnish\nis added in Windows Settings → Language.':
     'Käyttää Windowsin omaa tekstintunnistusta — muita ohjelmia ei tarvita.\nSuomenkielisten tuntilistojen tunnistus toimii parhaiten,\nkun suomi on lisätty Windowsin kieliasetuksiin.',
-  "⚠ Note: the publisher hasn't published a checksum for this DLC version, so the download could not be integrity-verified.":
-    '⚠ Huom: julkaisija ei ole julkaissut tarkistussummaa tälle lisäosan versiolle, joten latauksen eheyttä ei voitu varmistaa.',
 
   // Settings: Keyboard shortcuts
   'Open the cheat sheet': 'Avaa pikaohje',

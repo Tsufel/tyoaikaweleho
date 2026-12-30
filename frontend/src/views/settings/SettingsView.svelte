@@ -489,7 +489,7 @@
       <div class="card-in" in:fly={{ y: 12, delay: stagger(1, 50) }}>
         <h3 id="s-look"><Icon name="sun" size={16} /> {t('Appearance')}</h3>
         <p class="muted small">{t('Previewed live. Saved when you press Save.')}</p>
-        <Segmented label={t('Appearance')} value={form.appearance} options={appearanceOptions} onchange={setAppearance} />
+        <Segmented label={t('Appearance')} size="sm" value={form.appearance} options={appearanceOptions} onchange={setAppearance} />
         <div class="switch-row look-row">
           <div>
             <div class="row-title">{t('Language')}</div>
@@ -841,7 +841,7 @@
         <div class="switch-row">
           <div>
             <div class="row-title">{t('Remind me when the timer is still running')}</div>
-            <div class="muted small">{t('Once per shift, and once when a pause has lasted an hour.')}</div>
+            <div class="muted small">{t("Once per shift, again each morning while it's still on, and once when a pause has lasted an hour.")}</div>
           </div>
           <Switch
             label={t('Remind me when the timer is still running')}
@@ -1008,7 +1008,13 @@
         <div class="switch-row">
           <div>
             <div class="row-title">{t('Include pay')}</div>
-            <div class="muted small">{t('Adds rate and earnings (€) rows to Simple exports.')}</div>
+            <div class="muted small">
+              {t('Adds the rate and earnings (€) to Simple timesheets and CSV files.')}
+              {#if form.export_format !== 'Full'}{t('The Full timesheet always shows pay.')}{/if}
+            </div>
+            {#if form.export_format === 'Full'}
+              <p class="pay-warning" role="status"><Icon name="warning" size={13} /> {t('The Full timesheet always shows pay.')}</p>
+            {/if}
           </div>
           <Switch label={t('Include pay in export')} bind:checked={form.export_include_pay} />
         </div>
@@ -1055,25 +1061,27 @@
             </div>
             <p class="muted small">{t('Import timesheets from photos or screenshots with Windows built-in OCR.')}</p>
             {#if dv.detail}<p class="detail small">{dv.detail}</p>{/if}
-            <div class="dlc-actions">
-              {#if dv.primary}
-                <Button
-                  variant="primary"
-                  glow
-                  icon={dv.primary.action === 'install' ? 'download' : 'refresh'}
-                  loading={$dlcBusy === dv.primary.action}
-                  disabled={!!$dlcBusy}
-                  onclick={() => dv.primary && installDlc(dv.primary.action)}
-                >
-                  {dv.primary.label}
-                </Button>
-              {/if}
-              {#if dv.canRemove}
-                <Button variant="ghost" icon="trash" loading={$dlcBusy === 'remove'} disabled={!!$dlcBusy} onclick={removeDlc}>
-                  {t('Remove')}
-                </Button>
-              {/if}
-            </div>
+            {#if dv.primary || dv.canRemove}
+              <div class="dlc-actions">
+                {#if dv.primary}
+                  <Button
+                    variant="primary"
+                    glow
+                    icon={dv.primary.action === 'install' ? 'download' : 'refresh'}
+                    loading={$dlcBusy === dv.primary.action}
+                    disabled={!!$dlcBusy}
+                    onclick={() => dv.primary && installDlc(dv.primary.action)}
+                  >
+                    {dv.primary.label}
+                  </Button>
+                {/if}
+                {#if dv.canRemove}
+                  <Button variant="ghost" icon="trash" loading={$dlcBusy === 'remove'} disabled={!!$dlcBusy} onclick={removeDlc}>
+                    {t('Remove')}
+                  </Button>
+                {/if}
+              </div>
+            {/if}
           </div>
         </div>
       </div>

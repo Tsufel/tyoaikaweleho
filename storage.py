@@ -667,6 +667,20 @@ def delete_entry(entry_id: str):
     _save_raw(data)
 
 
+def delete_entries(ids) -> int:
+    """Remove the entries with these ids with a single save (none when there
+    is nothing to remove) and return how many there were. Rows that load
+    skips stay, as everywhere."""
+    ids = set(ids)
+    data = _load_raw()
+    rows = data.get("entries", [])
+    left = [e for e in rows if not (_is_entry(e) and e.get("id") in ids)]
+    if len(left) < len(rows):
+        data["entries"] = left
+        _save_raw(data)
+    return len(rows) - len(left)
+
+
 def update_entry(entry: WorkEntry):
     save_entry(entry)
 
@@ -1513,9 +1527,10 @@ def set_window_placement(placement: dict):
 UI_PREF_DEFAULTS = {"lulz": False, "reduce_effects": False, "lulz_sound": False,
                     "liquid_glass": False, "target_hours": 8.0, "pet": "off", "pet_name": "",
                     "pet_hint_seen": False, "pet_skin": "classic", "zoom": 100,
-                    "tray_icon": True, "close_to_tray": False, "language": "en"}
+                    "tray_icon": True, "close_to_tray": False, "tray_told": False,
+                    "language": "en"}
 _BOOL_PREFS = ("lulz", "reduce_effects", "lulz_sound", "liquid_glass", "pet_hint_seen",
-               "tray_icon", "close_to_tray")
+               "tray_icon", "close_to_tray", "tray_told")
 TARGET_HOURS_RANGE = (1.0, 24.0)
 PETS = ("off", "familiar", "wizard")
 PET_NAME_MAX = 24
@@ -1631,7 +1646,9 @@ def merge_ui_prefs(base, changes: dict) -> dict:
         if key in _BOOL_PREFS:
             if not isinstance(value, bool):
                 raise ValueError(f"{key} must be true or false")
-            prefs[key] = value
+            # "Still open in the tray" has been said: the app sets this itself,
+            # and a page that loaded its settings earlier must not undo it
+            prefs[key] = value or (key == "tray_told" and prefs[key])
         elif key == "target_hours":
             if not _valid_target_hours(value):
                 raise ValueError("target_hours must be between 1 and 24")
@@ -1664,7 +1681,7 @@ def merge_ui_prefs(base, changes: dict) -> dict:
 
 def get_ui_prefs() -> dict:
     """{lulz, reduce_effects, lulz_sound, liquid_glass, target_hours, pet, pet_name,
-    pet_hint_seen, pet_skin, zoom, tray_icon, close_to_tray, language},
+    pet_hint_seen, pet_skin, zoom, tray_icon, close_to_tray, tray_told, language},
     defaults for anything unset."""
     return _clean_ui_prefs(_read_raw().get("ui_prefs"))
 

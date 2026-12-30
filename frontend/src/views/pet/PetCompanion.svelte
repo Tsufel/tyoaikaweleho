@@ -5,7 +5,8 @@
   // pose or look; now and then a saved shift brings out its bazooka for a
   // minute, and a level that unlocks a look says so. Tired near the end of a shift, it sighs a line now and then (and
   // when petted); awake, it now and then greets you when petted, and petting
-  // it fast enough tickles it. It steps out while it does the Friday fly-by. It sits in
+  // it fast enough tickles it. On the anniversary of the first shift the first
+  // pat always gets its line. It steps out while it does the Friday fly-by. It sits in
   // whichever free spot of the card is bigger, under the controls or beside
   // the ring, and hides when neither fits, so it never covers the ring, the
   // dial or the buttons.
@@ -40,6 +41,7 @@
     petView,
     putAwayBazooka,
     rollBazooka,
+    takeAnniversaryLine,
     type PetSpot,
   } from './petState';
   import PetBubble from './PetBubble.svelte';
@@ -247,8 +249,11 @@
       say(TICKLE_LINE);
       if (fxOn()) replay((on) => (spin = on), 700);
     } else if (tired && !bubble) sigh();
-    else if (v.pose === 'idle' && !bubble && Math.random() < CHAT_CHANCE) {
-      say(pickLine(happyLines(new Date()), lastLine));
+    else if (v.pose === 'idle' && !bubble) {
+      const now = new Date();
+      const anniversary = takeAnniversaryLine($petStats?.first_shift, now);
+      if (anniversary) say(anniversary);
+      else if (Math.random() < CHAT_CHANCE) say(pickLine(happyLines(now), lastLine));
     }
     if (fxOn()) replay((on) => (hop = on), 650);
     const id = ++heartSeq;

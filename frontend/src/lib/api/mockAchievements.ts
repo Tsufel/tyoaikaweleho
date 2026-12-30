@@ -225,18 +225,26 @@ export function withSeen(items: Achievement[], seen: Record<string, string>): Ac
 }
 
 /** Port of achievements.pet_stats: lifetime minutes, and minutes per start date
- *  for the last 56 days (today included), with the time off in them. */
+ *  for the last 56 days (today included), with the time off in them, and the
+ *  date of the earliest shift that counts. */
 export function petStats(entries: WorkEntry[], today: Date, off: Iterable<string> = []): PetStats {
   const todayIso = toIsoDate(today);
   const first = toIsoDate(addDays(today, -55));
   let lifetime = 0;
+  let firstShift: string | null = null;
   const days: Record<string, number> = {};
   for (const e of entries) {
     if (clock(e.time_in) === null || clock(e.time_out) === null || !fromIsoDate(e.date) || e.date > todayIso) continue;
     if (entryMinutes(e.time_in, e.time_out) <= 0) continue;
     const mins = netMinutes(e);
     lifetime += mins;
+    if (firstShift === null || e.date < firstShift) firstShift = e.date;
     if (e.date >= first) days[e.date] = (days[e.date] ?? 0) + mins;
   }
-  return { lifetime_minutes: lifetime, days, off: [...off].filter((d) => first <= d && d <= todayIso).sort() };
+  return {
+    lifetime_minutes: lifetime,
+    days,
+    off: [...off].filter((d) => first <= d && d <= todayIso).sort(),
+    first_shift: firstShift,
+  };
 }

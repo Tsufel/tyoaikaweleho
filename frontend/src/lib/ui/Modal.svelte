@@ -208,6 +208,8 @@
     position: absolute;
     inset: 0;
     display: grid;
+    /* one row of the window's height, or a tall panel would stretch it */
+    grid-template-rows: minmax(0, 1fr);
     place-items: center;
     padding: 24px;
     pointer-events: none;
@@ -218,7 +220,8 @@
     display: flex;
     flex-direction: column;
     width: 100%;
-    max-height: calc(100vh - 48px);
+    /* Not vh: the UI zoom does not shrink it, and the buttons ended below the window */
+    max-height: 100%;
     border-radius: var(--radius-xl);
     box-shadow: inset 0 1px 0 var(--glass-highlight), var(--shadow-lg);
     outline: none;

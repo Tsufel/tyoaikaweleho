@@ -7,7 +7,7 @@
   import { fade, fly } from '../../lib/motion';
   import { lulz } from '../../lib/stores/motion';
   import { logChunkFailure } from '../../lib/lazyView';
-  import { month } from '../../lib/stores/entries';
+  import { recentEntries } from '../../lib/stores/recentEntries';
   import { offerRecovery, pendingRecovery } from '../../lib/stores/recovery';
   import { settings, shifts } from '../../lib/stores/settings';
   import { elapsedSeconds, isPaused, liveEarnings, pausedSince, refreshTimer, timer } from '../../lib/stores/timer';
@@ -168,12 +168,12 @@
   });
   onDestroy(() => clearTimeout(flareTimer));
   const blocked = $derived(!!$pendingRecovery || $timer.recovery_pending);
-  /** One-click chips for the jobs worked most recently (from the loaded month). */
-  const recent = $derived(recentJobs($month?.entries));
+  /** One-click chips for the jobs worked most recently; planned shifts don't count. */
+  const recent = $derived(recentJobs($recentEntries?.filter((e) => e.date <= todayIso)));
   // a job picked under Recent jobs may be hidden from the list
   const jobOptions = $derived(withCurrent($shifts, recent.find((job) => job === ($jobDraft || '').trim())));
-  /** Saved minutes this ISO week (+ the running shift); null when the loaded month can't tell. */
-  const weekSaved = $derived(weekMinutesSaved($month, new Date($wallClock)));
+  /** Saved minutes this ISO week (+ the running shift); null until they're read. */
+  const weekSaved = $derived(weekMinutesSaved($recentEntries, new Date($wallClock)));
   const weekLine = $derived(
     weekSaved == null ? null : weekText(weekSaved + (running ? $elapsedSeconds / 60 : 0), target),
   );

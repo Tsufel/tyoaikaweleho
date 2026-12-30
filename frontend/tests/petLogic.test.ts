@@ -7,6 +7,7 @@ import {
   TICKLE_LINE,
   TICKLE_MS,
   TICKLE_PETS,
+  anniversaryLine,
   currentStreak,
   energy,
   happyLines,
@@ -17,6 +18,7 @@ import {
   petPose,
   pickLine,
   rankOf,
+  seasonLines,
   tickle,
   tiredLines,
   usualWeekdays,
@@ -319,6 +321,66 @@ describe('pet chatter', () => {
     expect(happyLines(new Date(2026, 9, 30, 16))).not.toContain('Kahvitauko?');
     expect(happyLines(new Date(2026, 9, 30, 18))).toContain('Iltavuoro?');
     for (const h of [7, 12, 16, 20]) expect(happyLines(new Date(2026, 9, 30, h)).length).toBeGreaterThan(1);
+  });
+
+  it('adds the season on its days, before the ordinary lines', () => {
+    // [month, day, year (2026 unless given), line]
+    const days: [number, number, string | null, number?][] = [
+      [1, 1, 'Hyvää uutta vuotta!'],
+      [1, 6, 'Hyvää uutta vuotta!'],
+      [1, 7, null],
+      [2, 13, null],
+      [2, 14, 'Hyvää ystävänpäivää!'],
+      [2, 15, null],
+      [4, 29, null],
+      [4, 30, 'Hauskaa vappua!'],
+      [5, 1, 'Hauskaa vappua!'],
+      [5, 2, null],
+      [6, 18, null],
+      [6, 19, 'Hyvää juhannusta!'],
+      [6, 20, 'Hyvää juhannusta!'],
+      [6, 21, null],
+      [6, 26, null], // the Friday after
+      [6, 18, null, 2027], // the Friday before
+      [6, 19, null, 2027],
+      [6, 24, null, 2027],
+      [6, 25, 'Hyvää juhannusta!', 2027],
+      [6, 26, 'Hyvää juhannusta!', 2027],
+      [6, 27, null, 2027],
+      [10, 30, null],
+      [10, 31, 'Pöö!'],
+      [11, 1, null],
+      [12, 5, null],
+      [12, 6, 'Hyvää itsenäisyyspäivää!'],
+      [12, 7, null],
+      [12, 23, null],
+      [12, 24, 'Hyvää joulua!'],
+      [12, 26, 'Hyvää joulua!'],
+      [12, 27, 'Hyvää uutta vuotta!'],
+      [12, 31, 'Hyvää uutta vuotta!'],
+    ];
+    for (const [m, d, line, y = 2026] of days) {
+      const at = new Date(y, m - 1, d, 12);
+      expect(seasonLines(at), `${d}.${m}.${y}`).toEqual(line ? [line] : []);
+      expect(happyLines(at), `${d}.${m}.${y}`).toEqual([...(line ? [line] : []), 'Kahvitauko?', 'Moro!']);
+    }
+  });
+
+  it('knows the work anniversary', () => {
+    expect(anniversaryLine('2025-10-30', FRI)).toBe('Vuosi täynnä! Hienosti tehty.');
+    expect(anniversaryLine('2024-10-30', FRI)).toBe('2 vuotta täynnä! Hienosti tehty.');
+    expect(anniversaryLine('2025-10-29', FRI)).toBeNull();
+    expect(anniversaryLine('2025-10-31', FRI)).toBeNull();
+    expect(anniversaryLine('2026-10-30', FRI)).toBeNull(); // the first day itself
+    expect(anniversaryLine(null, FRI)).toBeNull();
+    expect(anniversaryLine(undefined, FRI)).toBeNull();
+  });
+
+  it('keeps an anniversary from 29 February on the 28th in other years', () => {
+    expect(anniversaryLine('2024-02-29', new Date(2025, 1, 28, 9))).toBe('Vuosi täynnä! Hienosti tehty.');
+    expect(anniversaryLine('2024-02-29', new Date(2025, 2, 1, 9))).toBeNull();
+    expect(anniversaryLine('2024-02-29', new Date(2028, 1, 28, 9))).toBeNull();
+    expect(anniversaryLine('2024-02-29', new Date(2028, 1, 29, 9))).toBe('4 vuotta täynnä! Hienosti tehty.');
   });
 
   it('tickles after enough pets inside the window, then starts over', () => {

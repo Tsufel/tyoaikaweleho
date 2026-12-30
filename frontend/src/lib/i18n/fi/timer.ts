@@ -349,7 +349,7 @@ export const timer: Record<string, string> = {
   'view charts statistics##search': 'näkymä kaaviot view charts statistics',
   'Leave Stats': 'Poistu tilastoista',
   'close back##search': 'sulje takaisin close back',
-  'preferences options##search': 'valinnat määritykset preferences options settings',
+  'preferences options language##search': 'valinnat määritykset kieli preferences options settings language',
   'Save Settings': 'Tallenna asetukset',
   'Leave Settings': 'Poistu asetuksista',
   'Zoom in': 'Suurenna',

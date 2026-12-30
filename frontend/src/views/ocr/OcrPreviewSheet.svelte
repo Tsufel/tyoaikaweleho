@@ -16,7 +16,7 @@
   import Modal from '../../lib/ui/Modal.svelte';
   import TextInput from '../../lib/ui/TextInput.svelte';
   import TimeInput from '../../lib/ui/TimeInput.svelte';
-  import { allState, clipRaw, draftRows, issueText, rowIssue, rowsToSave, selectedCount } from './ocrLogic';
+  import { allState, clipRaw, draftRows, futureNote, issueText, rowIssue, rowsToSave, selectedCount } from './ocrLogic';
 
   let {
     candidates,
@@ -112,6 +112,7 @@
         {#each rows as row, i (row.key)}
           {@const issue = row.checked ? rowIssue(row) : null}
           {@const note = issueText(issue)}
+          {@const future = row.checked ? futureNote(row) : null}
           <tr
             class:uncertain={row.uncertain}
             class:off={!row.checked}
@@ -128,8 +129,12 @@
                 invalid={issue === 'date'}
                 placeholder={t('YYYY-MM-DD')}
                 aria-label={t('Date, row {n}', { n: i + 1 })}
+                aria-describedby={future ? `ocr-future-${row.key}` : undefined}
                 disabled={!row.checked}
               />
+              {#if future}
+                <span class="future" id="ocr-future-{row.key}"><Icon name="warning" size={12} /> {future}</span>
+              {/if}
             </td>
             <td class="c-shift">
               <Combobox
@@ -313,6 +318,14 @@
     margin-top: 3px;
     font-size: var(--fs-xs);
     color: var(--danger-text);
+  }
+  .future {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 3px;
+    font-size: var(--fs-xs);
+    color: var(--warning-text);
   }
   .errors {
     margin-top: 12px;

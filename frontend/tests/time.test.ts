@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import cases from './fixtures/time_cases.json';
 import {
@@ -18,6 +19,7 @@ import {
   nearestSlot,
   parseDateInput,
   parsePayRate,
+  parseShiftDate,
   parseTimeInput,
   resolveStartTime,
   startTimeNeedsConfirm,
@@ -73,6 +75,20 @@ describe('parseDateInput', () => {
   it('short form uses today’s year', () => {
     const c = cases.parse_date_short_form;
     expect(parseDateInput(c.raw, d(c.today))).toBe(c.expected);
+  });
+});
+
+describe('parseShiftDate (utils.parse_shift_date)', () => {
+  // The same cases tests/test_utils.py runs.
+  const { cases: shared } = JSON.parse(readFileSync('../tests/fixtures/shift_dates.json', 'utf8')) as {
+    cases: [string, string, string | null][];
+  };
+  it.each(shared)('%j on %s -> %j', (raw, today, exp) => expect(parseShiftDate(raw, d(today))).toBe(exp));
+
+  it('does not mind the time of day', () => {
+    const late = new Date(2027, 0, 1, 23, 59);
+    expect(parseShiftDate('2.3.', late)).toBe('2027-03-02');
+    expect(parseShiftDate('3.3.', late)).toBe('2026-03-03');
   });
 });
 

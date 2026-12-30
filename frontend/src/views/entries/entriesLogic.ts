@@ -13,9 +13,11 @@ import {
   monthLabel,
   monthLabelIn,
   parseDateInput,
+  parseShiftDate,
   parseTimeInput,
   strftime,
   toIsoDate,
+  weekdayDate,
 } from '../../lib/time';
 
 export type TableRow =
@@ -254,7 +256,7 @@ export function duplicateDraft(
 /** True when the modal's fields differ from `init`, after normalising
  * ("9" = "09:00", "23.9.2026" = "2026-09-23", outer spaces ignored). */
 export function draftChanged(init: EntryDraft, now: EntryDraft, today: Date = new Date()): boolean {
-  const date = (s: string) => parseDateInput(s, today) ?? s.trim();
+  const date = (s: string) => parseShiftDate(s, today) ?? s.trim();
   const time = (s: string) => parseTimeInput(s) ?? s.trim();
   return (
     date(now.date) !== date(init.date) ||
@@ -285,6 +287,18 @@ export function dateHint(iso: string | null, today: Date, view: { year: number; 
   const month = monthLabelIn(d.getFullYear(), d.getMonth() + 1);
   if (days > 0) return other ? t('Saves to {month}, which is in the future.', { month }) : t("That's in the future.");
   return other ? t('Saves to {month}.', { month }) : null;
+}
+
+/** The line under the modal's date: the day in full, or its weekday and what
+ * dateHint says. 'Wednesday 30 December 2026', 'Wed 30 Dec: Saves to …'. A date
+ * whose year was left out and isn't this year's gets the year in both. */
+export function dateLine(typed: string, today: Date, view: { year: number; month: number }): { text: string; note: boolean } | null {
+  const iso = parseShiftDate(typed, today);
+  const d = iso ? fromIsoDate(iso) : null;
+  if (!d) return null;
+  const hint = dateHint(iso, today, view);
+  if (!hint) return { text: strftime(d, '%A %d %B %Y'), note: false };
+  return { text: `${weekdayDate(d, d.getFullYear() !== today.getFullYear())}: ${hint}`, note: true };
 }
 
 // ── Month summary, filter, copy as text ──────────────────────────

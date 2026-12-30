@@ -148,7 +148,7 @@ export async function installDlc(action: 'install' | 'update' = 'install'): Prom
     overlay.set(null);
     if (r.ok) {
       dlc.set(r.dlc);
-      await alert(t(action === 'update' ? 'DLC updated' : 'DLC installed'), dlcInstalledMessage(r.verified, r.dlc), r.dlc.state === 'incompatible' ? 'warning' : 'success');
+      await alert(t(action === 'update' ? 'DLC updated' : 'DLC installed'), dlcInstalledMessage(r.dlc), r.dlc.state === 'incompatible' ? 'warning' : 'success');
       return r.dlc;
     }
     if (r.status === 'error' && r.error.code === 'internal') await reportError(r);

@@ -2,6 +2,7 @@
 resolve_start_time, week_key, parse_date_input, parse_pay_rate,
 start_time_needs_confirm, is_long_shift, add_hours, format_duration, get_app_dir,
 start_far_behind, entry_span, overlapping."""
+import json
 import os
 import sys
 from datetime import date, datetime
@@ -11,7 +12,7 @@ from utils import (parse_time_input, is_valid_time, entry_minutes, is_overnight,
                    resolve_start_time, week_key, parse_date_input, parse_pay_rate,
                    start_time_needs_confirm, is_long_shift, add_hours,
                    format_duration, get_app_dir, start_far_behind, entry_span,
-                   overlapping)
+                   overlapping, parse_shift_date)
 import storage
 
 
@@ -148,6 +149,7 @@ _TODAY = date(2026, 9, 23)
     ("2026-6-2", "2026-06-02"),
     ("20260602", "2026-06-02"),
     ("2.6.2026", "2026-06-02"),
+    ("2.6.26", "2026-06-02"),
     ("02.06.2026", "2026-06-02"),
     ("2.6.", "2026-06-02"),
     ("2.6", "2026-06-02"),
@@ -163,9 +165,26 @@ def test_parse_date_input_short_form_uses_todays_year():
 
 @pytest.mark.parametrize("raw", [
     "", "abc", "31.2.2026", "2026-13-01", "32.1.", "1.1.0999", "2026/06/02",
+    "2.6.6", "2.6.026", "31.2.26",
 ])
 def test_parse_date_input_invalid(raw):
     assert parse_date_input(raw, today=_TODAY) is None
+
+
+# The page's parseShiftDate runs the same cases (frontend/tests/time.test.ts)
+with open(os.path.join(os.path.dirname(__file__), "fixtures", "shift_dates.json"),
+          encoding="utf-8") as _f:
+    _SHIFT_DATES = json.load(_f)["cases"]
+
+
+@pytest.mark.parametrize("raw, today, expected", _SHIFT_DATES)
+def test_parse_shift_date(raw, today, expected):
+    assert parse_shift_date(raw, date.fromisoformat(today)) == expected
+
+
+def test_parse_date_input_keeps_this_year_for_the_others():
+    """Time off and pay rates are planned ahead."""
+    assert parse_date_input("31.12.", today=date(2027, 1, 1)) == "2027-12-31"
 
 
 # ── parse_pay_rate ──────────────────────────────────────────────────────────

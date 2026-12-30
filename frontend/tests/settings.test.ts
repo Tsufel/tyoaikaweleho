@@ -454,12 +454,25 @@ describe('DLC store states', () => {
     expect(v.canRemove).toBe(true);
   });
 
-  it('install message mentions a missing checksum', () => {
-    const ok = dlc({ state: 'ok', ocr_available: true });
-    expect(dlcInstalledMessage(true, ok)).toContain('ready to use');
-    expect(dlcInstalledMessage(true, ok)).not.toContain('checksum');
-    expect(dlcInstalledMessage(false, ok)).toContain('checksum');
-    expect(dlcInstalledMessage(true, dlc({ state: 'incompatible' }))).toContain("can't be used");
+  it('run from source: tells what is there, offers nothing', () => {
+    for (const p of [
+      { state: 'missing' },
+      { state: 'ok', version: '1.2', update_version: '1.3' },
+      { state: 'incompatible', version: '0.9' },
+    ] as Partial<DlcStatus>[]) {
+      const v = dlcView(dlc({ ...p, built_in: true }));
+      expect(v.primary).toBeNull();
+      expect(v.canRemove).toBe(false);
+      expect(v.tone).not.toBe('update');
+      expect(v.detail).toBe('Comes with the source folder.');
+    }
+    const broken = dlcView(dlc({ state: 'incompatible', message: 'It broke.', built_in: true }));
+    expect(broken.detail).toBe('It broke. Comes with the source folder.');
+  });
+
+  it('install message says whether it can be used', () => {
+    expect(dlcInstalledMessage(dlc({ state: 'ok', ocr_available: true }))).toContain('ready to use');
+    expect(dlcInstalledMessage(dlc({ state: 'incompatible' }))).toContain("can't be used");
   });
 });
 

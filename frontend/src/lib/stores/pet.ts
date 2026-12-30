@@ -31,7 +31,10 @@ export async function refreshPetStats(): Promise<void> {
       again = false;
       try {
         const r = await api.get_pet_stats();
-        if (r?.ok) petStats.set({ lifetime_minutes: r.lifetime_minutes, days: r.days, off: r.off ?? [] });
+        if (r?.ok) {
+          const { lifetime_minutes, days, off, first_shift } = r;
+          petStats.set({ lifetime_minutes, days, off: off ?? [], first_shift: first_shift ?? null });
+        }
       } catch {
         // keep the last numbers
       }

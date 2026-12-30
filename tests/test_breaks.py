@@ -507,11 +507,11 @@ def test_csv_break_and_note_columns(tmp_path):
     excel_export.export_csv([_entry(break_minutes=30, note="=cmd|' /C calc'!A0"),
                              _entry(day="2026-09-24", note="a;b")], out)
     rows = open(out, encoding="utf-8-sig").read().splitlines()
-    assert rows[0] == "Date;Shift;Start;End;Hours;Break (min);Note"
-    assert rows[1] == "23.9.2026;Sales;09:00;17:00;7,50;30;'=cmd|' /C calc'!A0"
-    assert rows[2] == '24.9.2026;Sales;09:00;17:00;8,00;;"a;b"'
+    assert rows[0] == "Date;Shift;Start;End;Hours;Break (min);Note;Minutes"
+    assert rows[1] == "23.9.2026;Sales;09:00;17:00;7,50;30;'=cmd|' /C calc'!A0;450"
+    assert rows[2] == '24.9.2026;Sales;09:00;17:00;8,00;;"a;b";480'
     excel_export.export_csv([_entry()], out)
-    assert open(out, encoding="utf-8-sig").read().splitlines()[0] == "Date;Shift;Start;End;Hours"
+    assert open(out, encoding="utf-8-sig").read().splitlines()[0] == "Date;Shift;Start;End;Hours;Minutes"
 
 
 def test_an_open_shift_exports_no_break(tmp_path):
@@ -640,6 +640,15 @@ def test_image_import_takes_the_break(env, monkeypatch):
     rows = [{"date": "2026-09-23", "time_in": "09:00", "time_out": "17:00"},
             {"date": "2026-09-24", "time_in": "09:00", "time_out": "12:00"}]
     assert ctrl.ocr_save(rows, module=_Addon)["ok"]
+    assert [_brk(e) for e in storage.load_all_entries()] == [(0, False), (30, True), (0, True)]
+
+    # its undo knows the shifts as they are with their breaks
+    rows = [{"date": "2026-10-01", "time_in": "09:00", "time_out": "17:00"},
+            {"date": "2026-09-30", "time_in": "09:00", "time_out": "17:00"}]
+    r = ctrl.ocr_save(rows, module=_Addon)
+    assert r["months"] == ["2026-09", "2026-10"]
+    u = ctrl.undo_import(r["undo"])
+    assert (u["removed"], u["kept"]) == (2, 0)
     assert [_brk(e) for e in storage.load_all_entries()] == [(0, False), (30, True), (0, True)]
 
     # the breaks go in with one save, so .bak is the file from just before

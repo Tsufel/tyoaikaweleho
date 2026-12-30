@@ -5,6 +5,7 @@ import { t } from '../../lib/i18n';
 import { alert, openSheet, reportError } from '../../lib/stores/confirm';
 import { refreshMonth } from '../../lib/stores/entries';
 import { settings, shifts } from '../../lib/stores/settings';
+import { showImportResult } from '../entries/importResult';
 import { importSummary } from './ocrLogic';
 import OcrPreviewSheet from './OcrPreviewSheet.svelte';
 
@@ -44,7 +45,7 @@ export async function openOcrImport(): Promise<void> {
     });
     if (!saved?.ok) return;
     await refreshMonth();
-    await alert(t('Import complete'), importSummary(saved, r.errors ?? []), 'success');
+    await showImportResult(saved, importSummary(saved, r.errors ?? []), 'success');
   } finally {
     busy = false;
   }

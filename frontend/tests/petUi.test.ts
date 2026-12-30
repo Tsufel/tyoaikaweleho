@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Settings } from '../src/lib/api/types';
+import type { Settings, TimerState } from '../src/lib/api/types';
+import { toIsoDate } from '../src/lib/time';
 
 const fakeApi = vi.hoisted(() => ({ get_pet_stats: vi.fn(), save_ui_prefs: vi.fn() }));
 
@@ -371,6 +372,60 @@ describe('petView', () => {
     petStats.set({ ...before });
     expect(get(petView).level!.hours).toBe(10);
   });
+
+  describe('a shift that started earlier', () => {
+    const start = new Date(2026, 9, 28, 20, 0);
+    const running = (now: Date, over: Partial<TimerState> = {}) => {
+      vi.setSystemTime(now);
+      setTimer({ ...IDLE_TIMER, running: true, start_iso: iso(start), start_epoch_ms: start.getTime(), ...over });
+    };
+    const iso = (d: Date) =>
+      `${toIsoDate(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`;
+    // wallClock and elapsedSeconds read the clock when something subscribes
+    const view = () => get(petView);
+    beforeEach(() => vi.useFakeTimers({ now: start }));
+    afterEach(() => {
+      setTimer(IDLE_TIMER);
+      vi.useRealTimers();
+    });
+
+    it('stays on its start date over midnight, across STOP and when saved', () => {
+      // Tuesday and Wednesday at the 8 h target once the night shift reaches it
+      petStats.set({ lifetime_minutes: 600, days: { '2026-10-27': 480 }, off: [] });
+      running(new Date(2026, 9, 28, 23, 30));
+      expect(view().energy!.hours).toBeCloseTo(11.5, 1);
+      expect(view().streak).toBe(1);
+
+      running(new Date(2026, 9, 29, 4, 30));
+      const live = view();
+      expect(live.energy!.hours).toBeCloseTo(16.5, 1);
+      expect(live.streak).toBe(2); // Wednesday's, not Thursday's
+
+      setTimer(IDLE_TIMER);
+      expect(view().streak).toBe(2);
+      expect(view().energy).toEqual(live.energy);
+      expect(view().level).toEqual(live.level);
+
+      petStats.set({ lifetime_minutes: 600 + 510, days: { '2026-10-27': 480, '2026-10-28': 510 }, off: [] });
+      expect(view().streak).toBe(2);
+      expect(view().energy!.hours).toBeCloseTo(live.energy!.hours, 5);
+    });
+
+    it('counts a paused shift on its start date without the pause', () => {
+      petStats.set({ lifetime_minutes: 600, days: { '2026-10-27': 480 }, off: [] });
+      const paused = new Date(2026, 9, 29, 4, 0).getTime();
+      running(new Date(2026, 9, 29, 9, 0), { pauses: [[paused, null]] });
+      expect(view().energy!.hours).toBeCloseTo(16, 1);
+      expect(view().streak).toBe(2);
+    });
+
+    it('older than the window only adds to the lifetime', () => {
+      petStats.set({ lifetime_minutes: 600, days: {}, off: [] });
+      running(new Date(2026, 11, 23, 20, 0)); // day 57
+      expect(view().energy!.hours).toBe(0);
+      expect(view().level!.hours).toBeCloseTo(10 + 56 * 24, 0);
+    });
+  });
 });
 
 describe('looks', () => {
@@ -654,6 +709,26 @@ describe('pet chatter', () => {
     render(PetCompanion, {});
     await tick();
     const roll = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    await fireEvent.click(body(), { detail: 1 });
+    expect(bubble()).toBeNull();
+    roll.mockReturnValue(0);
+    await fireEvent.click(body(), { detail: 1 });
+    expect(['Huomenta!', 'Moro!']).toContain(bubble()?.textContent);
+  });
+
+  it('says the work anniversary at the first pat of the day', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 9, 28, 8, 0), toFake: ['Date'] });
+    petStats.set({ lifetime_minutes: 600, days: { '2026-10-28': 60 }, off: [], first_shift: '2024-10-28' });
+    const roll = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    render(PetCompanion, {});
+    await tick();
+    await fireEvent.click(body(), { detail: 1 });
+    expect(bubble()?.textContent).toBe('2 vuotta täynnä! Hienosti tehty.');
+
+    // once a day, also for a companion drawn anew: ordinary chance and lines
+    cleanup();
+    render(PetCompanion, {});
+    await tick();
     await fireEvent.click(body(), { detail: 1 });
     expect(bubble()).toBeNull();
     roll.mockReturnValue(0);

@@ -3,9 +3,10 @@
 The DLC is a single Python file (image_ocr.py) published on the repo's
 ``dlc`` branch alongside ``dlc_version.txt``. Because the DLC is executable
 code, the download is verified against a SHA-256 hash published in
-``dlc_version.txt`` (format: ``<version> <sha256>`` on the first line; the
-old version-only format is tolerated but reported as unverified) and only
-moved into place atomically once it is complete and valid.
+``dlc_version.txt`` (format: ``<version> <sha256>`` on the first line; without
+a hash nothing is installed) and only moved into place atomically once it is
+complete and valid. Run from source, image_ocr.py is part of the checkout and
+the app leaves it alone.
 """
 import hashlib
 import importlib
@@ -93,6 +94,20 @@ def dlc_path() -> str:
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), DLC_FILENAME)
 
 
+def managed() -> bool:
+    """True when the app may install and remove the DLC: only the installed
+    app. From source, dlc_path() is the repository's own image_ocr.py."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def check_managed():
+    """Raise DlcError unless managed()."""
+    if not managed():
+        raise DlcError(_(
+            "The Image OCR DLC is part of the source folder here, so it "
+            "can't be installed or removed from the app."))
+
+
 def is_installed() -> bool:
     return os.path.exists(dlc_path())
 
@@ -128,8 +143,8 @@ def _fetch(url: str, repo: str) -> bytes:
 
 
 def fetch_expected_hash(repo: str) -> str | None:
-    """Return the published SHA-256 of the current DLC, or None when the
-    dlc branch still uses the old version-only dlc_version.txt format."""
+    """Return the published SHA-256 of the current DLC, or None when
+    dlc_version.txt holds only a version."""
     url = f"https://raw.githubusercontent.com/{repo}/dlc/dlc_version.txt"
     fields = _fetch(url, repo).decode("utf-8", errors="replace").strip().split()
     if len(fields) < 2:
@@ -143,23 +158,22 @@ def fetch_expected_hash(repo: str) -> str | None:
 def install() -> bool:
     """Download, verify, and atomically install the DLC.
 
-    Returns True when the download was hash-verified, False when the
-    publisher hasn't published a hash yet (old dlc_version.txt format).
-    Raises DlcError on any failure — the previous DLC file (if any) is
-    left untouched.
+    Returns True: what got installed was hash-verified. Raises DlcError on
+    any failure, a missing hash included — the previous DLC file (if any)
+    is left untouched.
     """
+    check_managed()
     repo = _check_repo_configured()
+    expected = fetch_expected_hash(repo)
+    if expected is None:
+        raise DlcError(_(
+            "The DLC has no published checksum, so it was not installed."))
     payload = _fetch(
         f"https://raw.githubusercontent.com/{repo}/dlc/{DLC_FILENAME}", repo)
-
-    expected = fetch_expected_hash(repo)
-    verified = expected is not None
-    if verified:
-        actual = hashlib.sha256(payload).hexdigest()
-        if actual != expected:
-            raise DlcError(_(
-                "DLC checksum mismatch — the download may be corrupted "
-                "or tampered with. Install aborted."))
+    if hashlib.sha256(payload).hexdigest() != expected:
+        raise DlcError(_(
+            "DLC checksum mismatch — the download may be corrupted "
+            "or tampered with. Install aborted."))
 
     dest = dlc_path()
     fd, tmp = tempfile.mkstemp(suffix=".py", dir=os.path.dirname(dest))
@@ -173,11 +187,12 @@ def install() -> bool:
         except OSError:
             pass
         raise DlcError(_("Could not write DLC file: {error}", error=exc)) from exc
-    return verified
+    return True
 
 
 def remove():
     """Delete the installed DLC file. Raises DlcError on failure."""
+    check_managed()
     try:
         os.remove(dlc_path())
     except OSError as exc:

@@ -31,6 +31,7 @@ export type ErrorCode =
   | 'recovery_pending'
   | 'already_running'
   | 'not_running'
+  | 'clock_behind'
   | 'stale'
   | 'file_locked'
   | 'dlc_unavailable'
@@ -423,6 +424,8 @@ export interface MonthData {
   holidays?: Record<IsoDate, string>;
   /** Time off touching this month, by date. */
   absences?: AbsenceRow[];
+  /** Past workdays with no shift, on weekdays the user usually works. */
+  missing_days?: IsoDate[];
 }
 
 // ── Timer & recovery ─────────────────────────────────────────────
@@ -517,6 +520,8 @@ export interface UiPrefs {
   tray_icon: boolean;
   /** The window's X leaves the app by the clock; needs tray_icon. Default false. */
   close_to_tray: boolean;
+  /** "Still open in the tray" has been said; the app sets it itself. */
+  tray_told?: boolean;
   /** The app's language. Read by the page at load, from its address
    *  (lib/i18n), so a change reloads it. Default 'en'. */
   language: Language;
@@ -533,6 +538,8 @@ export interface PetStats {
   days: Record<IsoDate, number>;
   /** Days of time off in the same 56 days, worked or not. */
   off: IsoDate[];
+  /** The date of the earliest closed shift, null before one. */
+  first_shift?: IsoDate | null;
 }
 
 /** get_records (§10.3): personal records, null until a shift counts. Ties go to the earliest. */
@@ -743,6 +750,8 @@ export interface DlcStatus {
   message: string | null;
   /** Import ▸ From image (OCR) is usable. */
   ocr_available: boolean;
+  /** Run from source: the DLC is the checkout's own file, so there is nothing to install, update or remove. */
+  built_in?: boolean;
 }
 
 export interface VersionCheck {
@@ -763,14 +772,23 @@ export interface ChangelogBlock {
 export type ExportResult = Result<{ path: string }>;
 export type ExportRangeKind = 'xlsx' | 'csv';
 
+/** What an import that added shifts says about them. */
+export interface ImportUndo {
+  /** Token for undo_import; null when nothing was added. */
+  undo?: string | null;
+  /** Months that got new shifts, sorted ("2026-12"). */
+  months?: string[];
+}
+
 export type ImportResult = Result<{
   imported: number;
   skipped: number;
   files: number;
   errors: string[];
-  /** Why a file gave nothing (no timesheet rows, unreadable times). */
+  /** Why a file gave nothing (no timesheet rows, unreadable times), and the
+   *  rows whose start, end or break couldn't be read. */
   notes: string[];
-}>;
+} & ImportUndo>;
 
 export interface OcrCandidate {
   date: string;
@@ -796,7 +814,7 @@ export type OcrSaveResult = Result<{
   skipped: number;
   /** Rows without date or time_in, skipped before saving. */
   invalid_skipped: number;
-}>;
+} & ImportUndo>;
 
 // ── Bootstrap ────────────────────────────────────────────────────
 
@@ -837,6 +855,8 @@ export interface Api {
   bootstrap(): Promise<Result<{ data: Bootstrap }>>;
   frontend_ready(): Promise<Result>;
   set_close_guard(enabled: boolean): Promise<Result>;
+  /** The page got `close:requested`; without it the next X closes unasked. */
+  close_ack(): Promise<Result>;
   /** Shows the window and brings it to the front (Quit in the tray menu). */
   open_window(): Promise<Result>;
   /** Results that end the app carry `quit: true` (the window is then destroyed). */
@@ -950,6 +970,9 @@ export interface Api {
   /** Explorer at the last exported file. */
   reveal_export(): Promise<Result>;
   import_excel(): Promise<ImportResult>;
+  /** Remove what the latest import added, except shifts edited since (`kept`);
+   *  'stale' for an older token, a used one, or when nothing is left of it. */
+  undo_import(token: string): Promise<Result<{ removed: number; kept: number }>>;
   ocr_pick_and_extract(): Promise<OcrExtractResult>;
   ocr_save(rows: OcrRow[]): Promise<OcrSaveResult>;
 

@@ -133,7 +133,7 @@
     left: 50%;
     translate: -50% 0;
     z-index: 150;
-    width: min(400px, calc(100vw - 32px));
+    width: min(400px, calc(100% - 32px));
     display: flex;
     align-items: flex-start;
     border-radius: var(--radius-lg);

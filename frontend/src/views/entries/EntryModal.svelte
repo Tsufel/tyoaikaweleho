@@ -9,7 +9,7 @@
   import { askYesNo, reportError } from '../../lib/stores/confirm';
   import { viewMonth } from '../../lib/stores/entries';
   import { settings, shifts } from '../../lib/stores/settings';
-  import { durationNote, entryMinutes, parseDateInput, parseTimeInput } from '../../lib/time';
+  import { dateFieldText, durationNote, entryMinutes, parseShiftDate, parseTimeInput } from '../../lib/time';
   import Button from '../../lib/ui/Button.svelte';
   import CalendarPopover from '../../lib/ui/CalendarPopover.svelte';
   import Combobox from '../../lib/ui/Combobox.svelte';
@@ -18,7 +18,7 @@
   import Modal from '../../lib/ui/Modal.svelte';
   import TextInput from '../../lib/ui/TextInput.svelte';
   import TimeInput from '../../lib/ui/TimeInput.svelte';
-  import { dateHint, draftChanged, newEntryDraft, type SavedEntry } from './entriesLogic';
+  import { dateLine, draftChanged, newEntryDraft, type SavedEntry } from './entriesLogic';
 
   /** Add / edit an entry (v1.3 EditEntryDialog). Enter saves, Esc cancels.
    *  `template` prefills a new entry (Duplicate). `onclose` gets the saved
@@ -60,7 +60,7 @@
   }
 
   const init = initial();
-  let date = $state(init.date);
+  let date = $state(dateFieldText(init.date));
   let job = $state(init.job_shift);
   let timeIn = $state(init.time_in);
   let timeOut = $state(init.time_out);
@@ -136,8 +136,17 @@
   const els: Partial<Record<FieldName, HTMLInputElement>> = $state({});
 
   const note = $derived(durationNote(timeIn, timeOut, breakMinutes));
-  const dateIso = $derived(parseDateInput(date));
-  const hint = $derived(dateHint(dateIso, new Date(), $viewMonth));
+  const dateIso = $derived(parseShiftDate(date));
+  const line = $derived(dateLine(date, new Date(), $viewMonth));
+  /** The line for screen readers: said once the date is there, not at each key. */
+  let spoken = $state('');
+  const speakDate = () => (spoken = line?.text ?? '');
+
+  function pickDate(iso: string) {
+    date = dateFieldText(iso);
+    clear('date');
+    speakDate();
+  }
 
   function clear(f: FieldName) {
     if (errors[f]) errors = { ...errors, [f]: undefined };
@@ -163,7 +172,7 @@
     }
     saving = true;
     saveError = null;
-    const draft: EntryDraft = { date, job_shift: job.trim(), time_in: timeIn, time_out: timeOut, note: noteText.trim(), ...breakDraft() };
+    const draft: EntryDraft = { date: dateIso ?? date, job_shift: job.trim(), time_in: timeIn, time_out: timeOut, note: noteText.trim(), ...breakDraft() };
     if (entry) draft.id = entry.id;
     try {
       const r = await runFlow((c) => api.save_entry(draft, c));
@@ -196,6 +205,7 @@
         invalid={!!errors.date}
         aria-describedby="em-date-note em-date-hint"
         oninput={() => clear('date')}
+        onchange={speakDate}
       >
         {#snippet trailing()}
           <button
@@ -211,9 +221,12 @@
           </button>
         {/snippet}
       </TextInput>
-      {#if hint && !errors.date}
-        <p id="em-date-hint" class="date-hint" role="status"><Icon name="info" size={14} /><span>{hint}</span></p>
+      {#if !errors.date}
+        <p id="em-date-hint" class="date-hint" class:note={line?.note}>
+          {#if line}<Icon name={line.note ? 'info' : 'calendar'} size={14} /><span>{line.text}</span>{/if}
+        </p>
       {/if}
+      <span class="sr-only" role="status">{spoken}</span>
     </Field>
 
     <Field label={t('Job / Shift')} forId="em-job" error={errors.job_shift}>
@@ -311,7 +324,7 @@
 </Modal>
 
 {#if calOpen}
-  <CalendarPopover anchor={calBtn} value={dateIso} onpick={(iso) => ((date = iso), clear('date'))} onclose={() => (calOpen = false)} />
+  <CalendarPopover anchor={calBtn} value={dateIso} onpick={pickDate} onclose={() => (calOpen = false)} />
 {/if}
 
 <style>
@@ -372,8 +385,14 @@
     align-items: center;
     gap: 6px;
     margin: 0;
-    color: var(--accent-text);
+    /* also without a date: the form below doesn't jump */
+    min-height: 1.4em;
+    line-height: 1.4;
+    color: var(--text-muted);
     font-size: var(--fs-xs);
+  }
+  .date-hint.note {
+    color: var(--accent-text);
   }
   .break-row {
     display: flex;

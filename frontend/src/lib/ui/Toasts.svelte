@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { t } from '../i18n';
   import { noBreak } from '../time';
   import { dismiss, runToastAction, toasts, type Toast } from '../stores/toasts';
@@ -9,10 +9,33 @@
   import Icon, { type IconName } from './Icon.svelte';
   import { liquidGlass } from '../glass/liquidGlass';
   import { createToastTimers } from './toastTimers';
+  import { placeOverModal } from './toastLift';
+
+  /** Under the top bar instead of at the bottom: START is down there while
+   *  only the Timer shows. An open modal wins. */
+  let { atTop = false }: { atTop?: boolean } = $props();
+  const top = $derived(atTop && $modalOpen === 0);
 
   // per-toast countdowns; paused while hovered, focused or the window is away
   const timers = createToastTimers(dismiss);
   let stackEl = $state<HTMLElement>();
+
+  // px from the bottom of the window that keeps an open modal's buttons free
+  let overModal = $state<number | null>(null);
+  $effect(() => {
+    if ($modalOpen === 0 || !stackEl) return;
+    const stack = stackEl;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    // the modal is counted before it is on the page
+    void tick().then(() => {
+      if (!gone) stop = placeOverModal(stack, (px) => (overModal = px));
+    });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  });
 
   $effect(() => {
     timers.sync($toasts);
@@ -43,6 +66,8 @@
   bind:this={stackEl}
   class="toasts"
   class:over-modal={$modalOpen > 0}
+  class:at-top={top}
+  style:--over-modal={overModal === null ? null : `${overModal}px`}
   aria-label={t('Notifications')}
   onpointerenter={() => timers.hold('hover', true)}
   onpointerleave={() => timers.hold('hover', false)}
@@ -54,8 +79,8 @@
       <div
         class="toast glass glass-strong lg-float {item.tone}"
         role={item.tone === 'error' ? 'alert' : 'status'}
-        in:fly={{ y: 16 }}
-        out:fly={{ y: 8, duration: 160 }}
+        in:fly={{ y: top ? -16 : 16 }}
+        out:fly={{ y: top ? -8 : 8, duration: 160 }}
         animate:flip
         use:liquidGlass={'toast'}
       >
@@ -79,17 +104,24 @@
   .toasts {
     position: fixed;
     left: 50%;
-    bottom: 20px;
+    /* --toast-lift: the height of the Shifts footer (toastLift.ts) */
+    --bottom: calc(20px + var(--toast-lift, 0px));
+    bottom: var(--bottom);
     transform: translateX(-50%);
     z-index: 200;
-    width: min(520px, calc(100vw - 32px));
+    /* %, not vw: the UI zoom does not shrink vw */
+    width: min(520px, calc(100% - 32px));
     pointer-events: none;
     transition: bottom var(--dur-fast);
   }
-  /* A tall modal ends 24px from the window's edge: stay clear of its buttons
-     (44px high at most, with 22px under them). */
+  /* Clear of the modal's buttons (placeOverModal). */
   .over-modal {
-    bottom: 100px;
+    bottom: var(--over-modal, 100px);
+  }
+  /* 8px under the top bar (App.svelte: 56px high, 12px from the edge) */
+  .at-top {
+    top: 76px;
+    bottom: auto;
   }
   .stack {
     display: flex;

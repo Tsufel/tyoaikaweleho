@@ -148,7 +148,7 @@
     left: 50%;
     translate: -50% 0;
     z-index: 150;
-    width: min(420px, calc(100vw - 32px));
+    width: min(420px, calc(100% - 32px));
     display: flex;
     align-items: stretch;
     border-radius: var(--radius-lg);

@@ -11,7 +11,15 @@ import '../timer/setup';
 
 let busy = false;
 
-/** §6.8: App calls this on `close:requested`. Python quits on its own when the
+/** App's `close:requested` handler. The answer goes first and every time, also
+ *  while a question is open: without it Python takes the page for dead and the
+ *  next X closes the window (§6.8). */
+export function onCloseRequested(): void {
+  void api.close_ack().catch(() => {});
+  void handleCloseRequest();
+}
+
+/** §6.8: `close:requested` ends up here. Python quits on its own when the
  *  flow ends ok/saved/discarded; anything else leaves the window (and the
  *  running shift) as it was. */
 export async function handleCloseRequest(): Promise<void> {

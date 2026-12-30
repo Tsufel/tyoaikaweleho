@@ -467,8 +467,14 @@ export interface DlcView {
   canRemove: boolean;
 }
 
-/** The four DLC Store states: missing, installed, installed + update, incompatible. */
+/** The four DLC Store states: missing, installed, installed + update, incompatible.
+ *  Run from source (built_in) the card only tells what's there. */
 export function dlcView(d: DlcStatus): DlcView {
+  if (d.built_in) {
+    const { tone, badge, headline } = dlcView({ ...d, built_in: false, update_version: null });
+    const detail = [d.message, t('Comes with the source folder.')].filter(Boolean).join(' ');
+    return { tone, badge, headline, detail, primary: null, canRemove: false };
+  }
   if (d.state === 'missing') {
     return {
       tone: 'idle',
@@ -512,7 +518,7 @@ export function dlcView(d: DlcStatus): DlcView {
   };
 }
 
-export function dlcInstalledMessage(verified: boolean, d: DlcStatus): string {
+export function dlcInstalledMessage(d: DlcStatus): string {
   let parts: (string | null)[];
   if (d.state === 'incompatible') {
     parts = [t("The Image OCR DLC was downloaded, but it can't be used with this app version."), d.message];
@@ -522,9 +528,6 @@ export function dlcInstalledMessage(verified: boolean, d: DlcStatus): string {
       t(d.ocr_available ? 'Import ▸ From image (OCR) is ready to use.' : 'Restart the app to activate Import ▸ From image.'),
       t('Uses Windows built-in OCR — no extra software needed.\nFor best results with Finnish timesheets, ensure Finnish\nis added in Windows Settings → Language.'),
     ];
-  }
-  if (!verified) {
-    parts.push(t("⚠ Note: the publisher hasn't published a checksum for this DLC version, so the download could not be integrity-verified."));
   }
   return parts.filter(Boolean).join('\n\n');
 }

@@ -79,4 +79,12 @@ describe('mock achievements engine', () => {
     expect(petStats([], today, ['2026-10-10', '2026-10-09', '2020-01-01']).off).toEqual(['2026-10-09']);
     expect(petStats([], today).off).toEqual([]);
   });
+
+  it('gives the pet the date of the first closed shift', () => {
+    const today = new Date(2026, 9, 9);
+    const closed = [e('2026-10-05', '08:00', '16:00'), e('2020-02-03', '08:00', '16:00')];
+    expect(petStats([], today).first_shift).toBeNull();
+    expect(petStats([e('2026-10-10', '08:00', '16:00')], today).first_shift).toBeNull();
+    expect(petStats([e('2019-01-01', '08:00', ''), ...closed], today).first_shift).toBe('2020-02-03');
+  });
 });

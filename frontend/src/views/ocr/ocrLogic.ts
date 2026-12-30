@@ -1,6 +1,6 @@
 import type { OcrCandidate, OcrRow } from '../../lib/api/types';
 import { t, tn } from '../../lib/i18n';
-import { parseDateInput, parseTimeInput } from '../../lib/time';
+import { parseShiftDate, parseTimeInput, toIsoDate } from '../../lib/time';
 
 /** One editable row of the preview sheet. All rows start checked (v1.3). */
 export interface OcrDraftRow {
@@ -35,7 +35,7 @@ export function rowsToSave(rows: OcrDraftRow[]): OcrRow[] {
   return rows
     .filter((r) => r.checked)
     .map((r) => ({
-      date: parseDateInput(r.date) ?? r.date.trim(),
+      date: parseShiftDate(r.date) ?? r.date.trim(),
       job_shift: r.job_shift.trim(),
       time_in: r.time_in.trim(),
       time_out: r.time_out.trim(),
@@ -47,7 +47,7 @@ export type RowIssue = 'date' | 'time_in' | 'time_out' | null;
 /** First problem that would make Python skip or reject the row. v1.3 skipped
  *  rows with no date or start time; an unreadable value counts the same. */
 export function rowIssue(r: Pick<OcrDraftRow, 'date' | 'time_in' | 'time_out'>): RowIssue {
-  if (!r.date.trim() || !parseDateInput(r.date)) return 'date';
+  if (!r.date.trim() || !parseShiftDate(r.date)) return 'date';
   if (!r.time_in.trim() || !parseTimeInput(r.time_in)) return 'time_in';
   if (r.time_out.trim() && !parseTimeInput(r.time_out)) return 'time_out';
   return null;
@@ -64,6 +64,12 @@ export function issueText(issue: RowIssue): string | null {
     default:
       return null;
   }
+}
+
+/** Soft note under a date after today: still imported, but often misread. */
+export function futureNote(r: Pick<OcrDraftRow, 'date'>, today: Date = new Date()): string | null {
+  const iso = parseShiftDate(r.date, today);
+  return iso && iso > toIsoDate(today) ? t('This date is in the future.') : null;
 }
 
 /** Header checkbox state. */

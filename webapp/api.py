@@ -61,6 +61,9 @@ class _NullShell:
     def set_close_guard(self, enabled: bool):
         pass
 
+    def close_ack(self):
+        pass
+
     def quit(self):
         pass
 
@@ -135,6 +138,11 @@ class Api:
     @_guarded
     def set_close_guard(self, enabled):
         self._shell.set_close_guard(bool(enabled))
+        return R.ok()
+
+    @_guarded
+    def close_ack(self):
+        self._shell.close_ack()
         return R.ok()
 
     @_guarded
@@ -568,6 +576,13 @@ class Api:
         return result
 
     @_guarded
+    def undo_import(self, token):
+        result = self._c.undo_import(token)
+        if result.get("ok"):
+            self._emit("data:changed", {"reason": "restore"})
+        return result
+
+    @_guarded
     def ocr_pick_and_extract(self):
         status = self._c.dlc_status()
         if not status.get("ocr_available"):
@@ -684,7 +699,7 @@ class Api:
             st = dlc.load_status()
         except Exception:
             return
-        if st.get("state") != "ok":
+        if st.get("state") != "ok" or not dlc.managed():
             return
 
         def on_dlc(version):

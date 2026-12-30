@@ -2,6 +2,7 @@
 settings view) as plain methods returning result envelopes. No pywebview,
 no dialogs: the api layer passes file paths in and shows the confirms.
 See docs/V2_UI_API.md."""
+import calendar
 import copy
 import json
 import os
@@ -9,20 +10,23 @@ import re
 import sys
 import threading
 import time
+import uuid
 from datetime import date, datetime, timedelta
 
 import balance
 import holidays
 import i18n
+import missing
 import storage
 import timer as timer_module
 from i18n import N_, _, _n
 from services import dlc, net
 from timer import WorkTimer
 from utils import (MIN_SHIFT_SECONDS, Pay, apply_break_rule, entry_minutes,
-                   format_duration, format_rate, gross_minutes, is_long_shift,
-                   is_overnight, overlapping, parse_date_input, parse_pay_rate,
-                   parse_time_input, resolve_start_time, round_shift, start_far_behind,
+                   format_duration, format_rate, gross_minutes, guessed_shift_date,
+                   is_long_shift, is_overnight, overlapping, parse_date_input,
+                   parse_pay_rate, parse_shift_date, parse_time_input,
+                   resolve_start_time, round_shift, start_far_behind,
                    start_time_needs_confirm, week_key)
 from webapp import results as R
 from webapp.results import Stale, answer, describe, entry_row, money, opt, stored_entry_dict
@@ -179,6 +183,11 @@ def _fingerprint(e) -> str:
             f"|{e.break_minutes}|{int(e.break_auto)}|{e.note}")
 
 
+def _row_list(rows: list[str]) -> str:
+    """The rows an import note names: ten at most."""
+    return ", ".join(rows[:10] + (["…"] if len(rows) > 10 else []))
+
+
 def _same_times(a, b) -> bool:
     return (a.time_in, a.time_out) == (b.time_in, b.time_out)
 
@@ -195,6 +204,21 @@ def _shift_in(line: str, names: list[str]) -> str:
         if re.search(rf"(?<![\w/]){words}(?![\w/])", line, re.IGNORECASE):
             return js
     return ""
+
+
+# a year in a line of OCR text: "2026", "31.12.26" (what the add-on reads as one)
+_LINE_YEAR = re.compile(r"\b20\d\d\b|\b\d{1,2}[.\-/]\d{1,2}[.\-/]\d{2}\b")
+
+
+def _photo_date(iso: str, line: str, today: date) -> str:
+    """The date the add-on read from *line*. It gives a date without a year
+    today's, so December's list photographed in January needs the last one."""
+    if _LINE_YEAR.search(line):
+        return iso
+    try:
+        return guessed_shift_date(iso, today)
+    except ValueError:   # no date read
+        return iso
 
 
 def _ver_tuple(v) -> tuple:
@@ -217,6 +241,8 @@ class ShiftController:
         self._update_busy = False
         self.dlc_update_version: str | None = None
         self._last_export: str | None = None
+        # the latest import that added something: {token, rows: {id: fingerprint}}
+        self._last_import: dict | None = None
 
     # ── helpers ──────────────────────────────────────────────────
 
@@ -665,8 +691,10 @@ class ShiftController:
                     pressed = datetime.fromisoformat(tok[len(base) + 1:])
                 except ValueError:
                     continue
-                if pressed.tzinfo is None and start <= pressed <= now:
-                    return tok, pressed
+                if pressed.tzinfo is None and pressed <= now:
+                    # pressed with the PC's clock behind the start: the answer
+                    # counts, but that time can't end the shift
+                    return tok, pressed if pressed >= start else now
         if any(a.get("token") == base for a in answers):
             return base, now
         return f"{base}@{_iso(now)}", now
@@ -696,6 +724,18 @@ class ShiftController:
         # leaves it paused
         began, clock_in = i18n.strftime(start, "%a %d %b %H:%M"), f"{start:%H:%M}"
         duration = format_duration(minutes)
+
+        if elapsed <= -MIN_SHIFT_SECONDS:
+            # the PC's clock went back to before the start: not a mis-click,
+            # so the shift stays as it is, pauses and session.json too
+            return R.error(
+                "clock_behind",
+                _("The computer's clock shows {now}, which is before the shift started "
+                  "({start}), so nothing was saved and the timer is still on. Set the "
+                  "clock right or change the start time, then stop again.",
+                  now=f"{i18n.day_prefix(now, start)}{now:%H:%M}",
+                  start=f"{i18n.day_prefix(start, now)}{clock_in}"),
+                timer=self.timer_state())
 
         if source == "shortcut":
             choice = answer(confirm, "stop_shift", token)
@@ -922,8 +962,21 @@ class ShiftController:
             t = self._timer
             if not t.is_running:
                 return R.error("not_running", _("No shift is running."), timer=self.timer_state())
+            now = self._now()
+            if on and not t.is_paused and \
+                    timer_module.elapsed_between(t.start_dt, now) <= -MIN_SHIFT_SECONDS:
+                # paused at its own start, the shift would later end there
+                # and be thrown away as under a minute
+                return R.error(
+                    "clock_behind",
+                    _("The computer's clock shows {now}, which is before the shift started "
+                      "({start}), so the shift was not paused and the timer is still on. Set "
+                      "the clock right or change the start time, then pause again.",
+                      now=f"{i18n.day_prefix(now, t.start_dt)}{now:%H:%M}",
+                      start=f"{i18n.day_prefix(t.start_dt, now)}{t.start_dt:%H:%M}"),
+                    timer=self.timer_state())
             try:
-                (t.pause if on else t.resume)(self._now())
+                (t.pause if on else t.resume)(now)
             except OSError as exc:
                 return R.error("save_failed",
                                _failed(_("The shift could not be paused:" if on else
@@ -1185,10 +1238,20 @@ class ShiftController:
             # overlap the 1st, so the neighbouring days are compared too
             lo = (first - timedelta(days=1)).isoformat()
             hi = (date(first.year + first.month // 12, first.month % 12 + 1, 1)).isoformat()
-            nearby = [e for e in storage.load_all_entries() if lo <= e.date <= hi]
+            saved = storage.load_all_entries()
+            nearby = [e for e in saved if lo <= e.date <= hi]
             # hi is the 1st of the next month
             absences = [a for a in self._absences()
                         if a["from"] < hi and a["to"] >= first.isoformat()]
+            running = self.clock()
+            open_start = running["start"] if running else None
+            if open_start is None and self._session_pending():
+                # a shift waiting to be recovered has its day too
+                open_start = _session_start(timer_module.load_saved_session() or {})
+            no_shift = missing.missing_days(
+                saved, absences, storage.get_balance_rule()["days"], first.year, first.month,
+                self._now().date(),
+                busy=[open_start.date().isoformat()] if open_start else ())
         rows, extra = [], []
         pay = Pay()
         for e in entries:
@@ -1226,6 +1289,7 @@ class ShiftController:
             "earnings": money(pay.total),
             "holidays": holidays.holidays_in_month(first.year, first.month),
             "absences": absences,
+            "missing_days": no_shift,
         })
 
     def get_entry(self, entry_id: str) -> dict:
@@ -1270,7 +1334,7 @@ class ShiftController:
         user typed; `break_auto: true`, or a new entry without either, goes
         by Settings → Automatic break; an edit without either keeps it."""
         draft = draft if isinstance(draft, dict) else {}
-        d = parse_date_input(str(draft.get("date") or ""))
+        d = parse_shift_date(str(draft.get("date") or ""), self._now().date())
         if d is None:
             return R.invalid("date", _("Enter the date as YYYY-MM-DD or D.M.YYYY "
                                        "(e.g. 2026-09-23 or 23.9.2026)."))
@@ -1455,7 +1519,7 @@ class ShiftController:
             except OSError as exc:
                 return R.error("save_failed",
                                _failed(_("The entry could not be deleted:"), exc))
-            return R.ok(_("Deleted {shift}.", shift=desc), deleted=stored_entry_dict(entry),
+            return R.ok(_("Deleted the shift {shift}.", shift=desc), deleted=stored_entry_dict(entry),
                         description=desc)
 
     @staticmethod
@@ -1490,7 +1554,7 @@ class ShiftController:
             except OSError as exc:
                 return R.error("save_failed", _("The entry could not be restored:") + f"\n\n{exc}",
                                description=desc)
-        return R.saved(_("Restored {shift}.", shift=desc), entry=self._row(restored),
+        return R.saved(_("Restored the shift {shift}.", shift=desc), entry=self._row(restored),
                        description=desc)
 
     def revert_entry(self, entry: dict, token: str) -> dict:
@@ -2152,9 +2216,24 @@ class ShiftController:
     def export_filename(year: int, month: int) -> str:
         return f"Hours {date(int(year), int(month), 1):%B %Y}.xlsx"
 
+    def _timer_note(self, start: date, end: date) -> str:
+        """A line for an export of *start*–*end* when the shift in the timer
+        belongs there: it isn't saved yet, so the file goes without it."""
+        now = self.clock()
+        if now is None or not start <= now["start"].date() <= end:
+            return ""
+        d = now["start"].date()
+        return _("The shift you started on {date} is still open in the timer, "
+                 "so it isn't in the file.", date=f"{d.day}.{d.month}.{d.year}")
+
+    @staticmethod
+    def _exported(msg: str, path: str, *notes: str | None) -> dict:
+        lines = "\n".join(n for n in notes if n)
+        return R.saved(msg + (f"\n\n{lines}" if lines else ""), path=path)
+
     def export_month(self, year: int, month: int, path: str | None) -> dict:
         try:
-            date(int(year), int(month), 1)
+            first = date(int(year), int(month), 1)
         except (TypeError, ValueError):
             return R.invalid("month", _("Not a valid month."))
         if not path:
@@ -2167,6 +2246,8 @@ class ShiftController:
             rates = storage.get_pay_rates()
             # the names are printed only when the user turned that on
             names = storage.get_sheet_names() if storage.get_export_include_names() else {}
+            timer_note = self._timer_note(first, first.replace(
+                day=calendar.monthrange(first.year, first.month)[1]))
         try:
             note = excel_export.export_month(
                 entries=entries, year=int(year), month=int(month), save_path=path,
@@ -2179,8 +2260,8 @@ class ShiftController:
         except Exception as exc:
             return R.error("internal", _("Could not export:") + f"\n\n{exc}")
         self._last_export = path
-        return R.saved(_("Timesheet saved to:\n{path}", path=path)
-                       + (f"\n\n{note}" if note else ""), path=path)
+        return self._exported(_("Timesheet saved to:\n{path}", path=path), path,
+                              note, timer_note)
 
     # ── export a date range (CSV or Simple workbook) ──
 
@@ -2222,6 +2303,7 @@ class ShiftController:
             entries = storage.load_all_entries()
             include_pay = storage.get_export_include_pay()
             rates = storage.get_pay_rates()
+            timer_note = self._timer_note(start, end)
         try:
             note = excel_export.export_range(entries, start, end, path, kind=kind,
                                              include_pay=include_pay, pay_rate=rates)
@@ -2233,8 +2315,7 @@ class ShiftController:
         except Exception as exc:
             return R.error("internal", _("Could not export:") + f"\n\n{exc}")
         self._last_export = path
-        return R.saved(_("Hours saved to:\n{path}", path=path)
-                       + (f"\n\n{note}" if note else ""), path=path)
+        return self._exported(_("Hours saved to:\n{path}", path=path), path, note, timer_note)
 
     def last_export(self) -> str | None:
         """The file the last successful export wrote (for "Show in folder";
@@ -2250,6 +2331,7 @@ class ShiftController:
         imported = skipped = 0
         errors = []
         notes = []
+        ids: list[str] = []
         with self._lock:
             for path in paths:
                 name = os.path.basename(path)
@@ -2265,22 +2347,40 @@ class ShiftController:
                 except Exception as exc:
                     errors.append(f"{name}: {exc}")
                     continue
-                if rows := report.get("bad_breaks"):
+                ids += report.get("ids", [])
+                # a file that gave nothing gets one note about its start times
+                none_read = not (imp or skp) and report.get("unreadable")
+                if (rows := report.get("bad_starts")) and not none_read:
                     notes.append(_n(len(rows),
+                                    "{file}: could not read the start time on row {rows}. "
+                                    "That row was left out.",
+                                    "{file}: could not read the start times on rows {rows}. "
+                                    "Those rows were left out.",
+                                    file=name, rows=_row_list(rows)))
+                if ends := report.get("bad_ends"):
+                    notes.append(_n(len(ends),
+                                    "{file}: could not read the end time on row {rows}. "
+                                    "That shift was imported without an end.",
+                                    "{file}: could not read the end times on rows {rows}. "
+                                    "Those shifts were imported without an end.",
+                                    file=name, rows=_row_list(ends)))
+                if breaks := report.get("bad_breaks"):
+                    notes.append(_n(len(breaks),
                                     "{file}: could not use the break on row {rows}. "
                                     "That shift was imported with no break.",
                                     "{file}: could not use the break on rows {rows}. "
                                     "Those shifts were imported with no break.",
-                                    file=name, rows=", ".join(rows)))
+                                    file=name, rows=_row_list(breaks)))
                 if imp or skp:
                     continue
-                if report.get("unreadable"):
+                if none_read:
                     notes.append(_("{file}: found dates, but the start times weren't "
                                    "readable times (e.g. 9:30 or 9.30).", file=name))
-                else:
+                elif not rows:
                     notes.append(_("No timesheet rows found in {file}: dates go in "
                                    "column A, times in B/C (or C/D with a shift in B).",
                                    file=name))
+            undo = self._remember_import(ids)
         n = len(paths)
         if n == 1:
             msg = _n(imported, "Imported {n} entry from 1 file.",
@@ -2295,7 +2395,49 @@ class ShiftController:
         if errors:
             msg += "\n\n" + _("Errors:") + "\n" + "\n".join(errors)
         return R.ok(msg, imported=imported, skipped=skipped, files=n, errors=errors,
-                    notes=notes)
+                    notes=notes, **undo)
+
+    def _remember_import(self, ids) -> dict:
+        """Keep what an import added for undo_import. Returns the `undo` token
+        and the `months` it added to; None and [] when it added nothing, and
+        then the import before it can still be undone."""
+        ids = set(ids)
+        added = []
+        if ids:
+            try:
+                added = [e for e in storage.load_all_entries() if e.id in ids]
+            except (OSError, ValueError) as exc:   # the shifts are saved already
+                storage.append_error_log(f"an import can't be undone: {exc!r}")
+        if not added:
+            return {"undo": None, "months": []}
+        self._last_import = {"token": uuid.uuid4().hex,
+                             "rows": {e.id: _fingerprint(e) for e in added}}
+        return {"undo": self._last_import["token"],
+                "months": sorted({e.date[:7] for e in added if parse_date_input(e.date)})}
+
+    def undo_import(self, token: str) -> dict:
+        """Remove what the import with this `undo` token added, except the
+        shifts edited since."""
+        with self._lock:
+            last = self._last_import
+            if last is None or token != last["token"]:
+                return R.error("stale", _("That import can no longer be undone."))
+            try:
+                there = [e for e in storage.load_all_entries() if e.id in last["rows"]]
+                same = [e.id for e in there if _fingerprint(e) == last["rows"][e.id]]
+                removed = storage.delete_entries(same)
+            except OSError as exc:
+                return R.error("save_failed",
+                               _("The import could not be undone:") + f"\n\n{exc}")
+            self._last_import = None
+        if not removed:   # all edited, deleted or gone with a restored backup
+            return R.error("stale", _("That import can no longer be undone."))
+        kept = len(there) - len(same)
+        msg = _n(removed, "Removed {n} imported shift.", "Removed {n} imported shifts.")
+        if kept:
+            msg += " " + _n(kept, "{n} was edited since and stays.",
+                            "{n} were edited since and stay.")
+        return R.saved(msg, removed=removed, kept=kept)
 
     @staticmethod
     def _dlc_unavailable() -> dict:
@@ -2328,7 +2470,7 @@ class ShiftController:
                 conf = c.get("_confidence")
                 raw_line = str(c.get("_raw_line") or "")
                 candidates.append({
-                    "date": str(c.get("date") or ""),
+                    "date": _photo_date(str(c.get("date") or ""), raw_line, self._now().date()),
                     "job_shift": _shift_in(raw_line, own) or str(c.get("job_shift") or ""),
                     "time_in": str(c.get("time_in") or ""),
                     "time_out": str(c.get("time_out") or ""),
@@ -2359,6 +2501,14 @@ class ShiftController:
         except Exception as exc:  # noqa: BLE001 - the shifts are saved already
             storage.append_error_log(f"automatic break failed after an image import: {exc!r}")
 
+    @staticmethod
+    def _ids_besides(known: set[str]) -> list[str]:
+        try:
+            return [e.id for e in storage.load_all_entries() if e.id not in known]
+        except (OSError, ValueError) as exc:   # the shifts are saved already
+            storage.append_error_log(f"an image import can't be undone: {exc!r}")
+            return []
+
     def ocr_save(self, rows, module=None) -> dict:
         mod = module or dlc.module()
         if mod is None:
@@ -2378,6 +2528,7 @@ class ShiftController:
             except OSError as exc:
                 return R.error("save_failed", _("The entries could not be saved:") + f"\n\n{exc}")
             self._break_new_entries(known)
+            undo = self._remember_import(self._ids_besides(known))
         msg = _n(imported, "Imported {n} entry.", "Imported {n} entries.")
         if skipped:
             msg += "\n" + _n(skipped, "{n} duplicate skipped.", "{n} duplicates skipped.")
@@ -2385,7 +2536,7 @@ class ShiftController:
             msg += "\n" + _("{n} row(s) had no date or start time and were skipped.",
                             n=invalid_skipped)
         return R.saved(msg, imported=imported, skipped=skipped,
-                       invalid_skipped=invalid_skipped)
+                       invalid_skipped=invalid_skipped, **undo)
 
     # ── updates & DLC ────────────────────────────────────────────
 
@@ -2393,17 +2544,21 @@ class ShiftController:
         import updater
         st = dlc.load_status()
         ok = st["state"] == "ok"
+        built_in = not dlc.managed()   # from source: the checkout's own file
         newer = self.dlc_update_version
-        if not (ok and newer and updater._is_newer(newer, st["version"] or "0.0.0")):
+        if built_in or not (ok and newer and updater._is_newer(newer, st["version"] or "0.0.0")):
             newer = None
         message = None
-        if st["state"] == "incompatible":
+        if st["state"] == "incompatible" and built_in:
+            message = _("The Image OCR DLC in the source folder could not be loaded ({error}).",
+                        error=st["error"] or dlc.DLC_FILENAME)
+        elif st["state"] == "incompatible":
             message = (_("The installed Image OCR DLC could not be loaded ({error}). "
                          "Reinstall or remove it.", error=st["error"]) if st["error"] else
                        _("The installed Image OCR DLC could not be loaded. "
                          "Reinstall or remove it."))
         return {"state": st["state"], "version": st["version"], "update_version": newer,
-                "message": message, "ocr_available": ok}
+                "message": message, "ocr_available": ok, "built_in": built_in}
 
     def get_dlc_status(self) -> dict:
         return R.ok(dlc=self.dlc_status())
@@ -2421,6 +2576,10 @@ class ShiftController:
         return R.ok(verified=verified, dlc=self.dlc_status())
 
     def dlc_remove(self, confirm=None) -> dict:
+        try:
+            dlc.check_managed()
+        except dlc.DlcError as exc:
+            return R.error("dlc_failed", str(exc), dlc=self.dlc_status())
         choice = answer(confirm, "remove_dlc")
         if choice is None:
             return R.needs_confirm(
@@ -2483,7 +2642,7 @@ class ShiftController:
                "available": available}
         dlc_info = None
         st = dlc.load_status()
-        if st["state"] == "ok":
+        if st["state"] == "ok" and dlc.managed():
             try:
                 latest = updater.fetch_latest_dlc_version()
             except Exception:

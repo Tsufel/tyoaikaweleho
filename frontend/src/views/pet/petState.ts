@@ -9,7 +9,18 @@ import { petStats } from '../../lib/stores/pet';
 import { elapsedSeconds, timer } from '../../lib/stores/timer';
 import { ringProgress } from '../timer/timerLogic';
 import { wallClock } from '../timer/timerActions';
-import { currentStreak, energy, level, petName, petPose, type Energy, type Level, type PetPose } from './petLogic';
+import {
+  anniversaryLine,
+  currentStreak,
+  energy,
+  level,
+  petName,
+  petPose,
+  petWindowStart,
+  type Energy,
+  type Level,
+  type PetPose,
+} from './petLogic';
 import { activeSkin, SKIN_ART, unlockedBetween, type PetSkin, type SkinInfo } from './petSkins';
 
 export interface PetView {
@@ -52,15 +63,15 @@ export function putAwayBazooka(): void {
   bazookaOut.set(false);
 }
 
-/** The running shift's minutes on top of stats, as if already saved. */
-function withLive(stats: PetStats, minutes: number, now: Date): PetStats {
+/** The running shift's minutes on top of stats, as if already saved: on the
+ *  day the shift started (startIso), so a night shift stays put at midnight
+ *  and when it is saved. Outside the window of `days` it is only lifetime. */
+function withLive(stats: PetStats, minutes: number, startIso: string | null, now: Date): PetStats {
   if (minutes <= 0) return stats;
-  const today = toIsoDate(now);
-  return {
-    ...stats,
-    lifetime_minutes: stats.lifetime_minutes + minutes,
-    days: { ...stats.days, [today]: (stats.days[today] ?? 0) + minutes },
-  };
+  const day = startIso?.slice(0, 10) || toIsoDate(now);
+  const lifetime_minutes = stats.lifetime_minutes + minutes;
+  if (day < petWindowStart(now)) return { ...stats, lifetime_minutes };
+  return { ...stats, lifetime_minutes, days: { ...stats.days, [day]: (stats.days[day] ?? 0) + minutes } };
 }
 
 // The pet's level at the end of the last run, so the look is right from the
@@ -88,9 +99,10 @@ function rememberLevel(lvl: number | null): number | null {
   return lvl;
 }
 
-// The last running shift's minutes, kept after it stops until petStats is
-// re-read (refreshPetStats runs on stop), so energy and level don't dip.
-let carry: { stats: PetStats; minutes: number } | null = null;
+// The last running shift's minutes and start, kept after it stops until
+// petStats is re-read (refreshPetStats runs on stop), so energy and level
+// don't dip.
+let carry: { stats: PetStats; minutes: number; startIso: string | null } | null = null;
 
 /** Everything the companion and the pet sheet show, live: the running shift
  *  charges energy and XP as it ticks, and the pose follows the clock. */
@@ -103,10 +115,10 @@ export const petView: Readable<PetView> = derived(
     const now = new Date($now);
     let stats = $stats;
     if (stats && running) {
-      carry = { stats, minutes: Math.max(0, $elapsed) / 60 };
-      stats = withLive(stats, carry.minutes, now);
+      carry = { stats, minutes: Math.max(0, $elapsed) / 60, startIso: $timer.start_iso };
+      stats = withLive(stats, carry.minutes, carry.startIso, now);
     } else if (stats && carry?.stats === stats) {
-      stats = withLive(stats, carry.minutes, now);
+      stats = withLive(stats, carry.minutes, carry.startIso, now);
     } else {
       carry = null;
     }
@@ -126,6 +138,18 @@ export const petView: Readable<PetView> = derived(
     };
   },
 );
+
+let anniversarySaid = '';
+
+/** The work anniversary's line for the first pat of the day; null once said,
+ *  and on every other day. Kept in memory only: a restart may say it again. */
+export function takeAnniversaryLine(firstShift: string | null | undefined, now: Date): string | null {
+  const today = toIsoDate(now);
+  if (anniversarySaid === today) return null;
+  const line = anniversaryLine(firstShift, now);
+  if (line) anniversarySaid = today;
+  return line;
+}
 
 /** The Friday fly-by in progress (PetFlyby): the Timer companion steps out
  *  while its pet is crossing the screen, and achievement cards wait for it. */

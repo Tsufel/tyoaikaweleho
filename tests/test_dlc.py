@@ -1,5 +1,6 @@
 """Tests for services.dlc — URL validation, hash verification, atomic install."""
 import hashlib
+import sys
 
 import pytest
 
@@ -36,11 +37,17 @@ def test_safe_url_rejects_other_repo():
 # ── install with hash verification ───────────────────────────────────────────
 
 @pytest.fixture()
-def fake_remote(monkeypatch, tmp_path):
+def frozen(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+
+
+@pytest.fixture()
+def fake_remote(monkeypatch, tmp_path, frozen):
     """Patch network + destination so install() runs fully offline."""
-    state = {"version_txt": b"", "payload": _PAYLOAD}
+    state = {"version_txt": b"", "payload": _PAYLOAD, "fetched": []}
 
     def _fetch(url, repo):
+        state["fetched"].append(url.rsplit("/", 1)[1])
         if url.endswith("dlc_version.txt"):
             return state["version_txt"]
         return state["payload"]
@@ -58,12 +65,30 @@ def test_install_verified(fake_remote):
     fake_remote["version_txt"] = f"9.9.9 {digest}".encode()
     assert dlc.install() is True
     assert fake_remote["dest"].read_bytes() == _PAYLOAD
+    assert fake_remote["fetched"] == ["dlc_version.txt", "image_ocr.py"]
 
 
-def test_install_unverified_old_format(fake_remote):
-    fake_remote["version_txt"] = b"9.9.9"
-    assert dlc.install() is False
-    assert fake_remote["dest"].exists()
+@pytest.mark.parametrize("version_txt", [b"9.9.9", b"9.9.9\n", b""])
+def test_install_refuses_without_a_published_hash(fake_remote, version_txt):
+    fake_remote["dest"].write_bytes(b"# existing good dlc")
+    fake_remote["version_txt"] = version_txt
+    with pytest.raises(dlc.DlcError, match="no published checksum"):
+        dlc.install()
+    assert fake_remote["dest"].read_bytes() == b"# existing good dlc"
+    assert fake_remote["fetched"] == ["dlc_version.txt"]
+
+
+@pytest.mark.parametrize("change", [dlc.install, dlc.remove])
+def test_from_source_the_checkouts_own_file_is_left_alone(fake_remote, monkeypatch, change):
+    monkeypatch.delattr(sys, "frozen")
+    assert dlc.managed() is False
+    fake_remote["dest"].write_bytes(b"# the repository's image_ocr.py\r\n")
+    digest = hashlib.sha256(_PAYLOAD).hexdigest()
+    fake_remote["version_txt"] = f"9.9.9 {digest}".encode()
+    with pytest.raises(dlc.DlcError, match="part of the source folder"):
+        change()
+    assert fake_remote["dest"].read_bytes() == b"# the repository's image_ocr.py\r\n"
+    assert fake_remote["fetched"] == []
 
 
 def test_install_rejects_checksum_mismatch(fake_remote):
@@ -89,13 +114,13 @@ def test_mismatch_leaves_existing_dlc_untouched(fake_remote):
 
 # ── remove ────────────────────────────────────────────────────────────────────
 
-def test_remove_missing_file_raises(monkeypatch, tmp_path):
+def test_remove_missing_file_raises(monkeypatch, tmp_path, frozen):
     monkeypatch.setattr(dlc, "dlc_path", lambda: str(tmp_path / "nope.py"))
     with pytest.raises(dlc.DlcError):
         dlc.remove()
 
 
-def test_remove_deletes_file(monkeypatch, tmp_path):
+def test_remove_deletes_file(monkeypatch, tmp_path, frozen):
     p = tmp_path / "image_ocr.py"
     p.write_bytes(_PAYLOAD)
     monkeypatch.setattr(dlc, "dlc_path", lambda: str(p))

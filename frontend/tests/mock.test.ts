@@ -9,6 +9,7 @@ const CALLS: Partial<Record<ApiMethod, unknown[]>> = {
   bootstrap: [],
   frontend_ready: [],
   set_close_guard: [true],
+  close_ack: [],
   open_window: [],
   set_theme: ['Dark', true],
   log_client_error: ['boom', 'at x'],
@@ -47,6 +48,7 @@ const CALLS: Partial<Record<ApiMethod, unknown[]>> = {
   export_month: [2026, 9],
   reveal_export: [],
   import_excel: [],
+  undo_import: ['x'],
   ocr_pick_and_extract: [],
   ocr_save: [[]],
   check_updates: [],
@@ -182,6 +184,28 @@ describe('mock API', () => {
     expect(undo.status === 'saved' && undo.entry.note).toBe('Covered');
     const gone = await settle(api.delete_entry(id, [{ kind: 'delete_entry', choice: 'delete', token: add.token }]));
     expect(gone.status === 'error' && gone.error.code).toBe('stale');
+  });
+
+  it('undoes the latest import, except shifts edited since', async () => {
+    setFlags('?mock&empty');
+    const api: Api = createMockApi();
+    const row = { date: '2026-12-01', job_shift: 'Sales', time_in: '08:00', time_out: '16:00' };
+    const first = await settle(api.ocr_save([row]));
+    const r = await settle(api.ocr_save([{ ...row, date: '2027-01-02' }, { ...row, date: '2026-12-31' }]));
+    if (!r.ok || !first.ok || !r.undo || !first.undo) throw new Error('no undo');
+    expect(r.months).toEqual(['2026-12', '2027-01']);
+    const jan = await settle(api.list_month(2027, 1));
+    if (!jan.ok) throw new Error('no month');
+    await settle(api.update_entry_field(jan.data.entries[0].id, 'time_in', '09:00'));
+    const older = await settle(api.undo_import(first.undo));
+    expect(older.status === 'error' && older.error.code).toBe('stale');
+    const undo = await settle(api.undo_import(r.undo));
+    expect(undo).toMatchObject({ status: 'saved', removed: 1, kept: 1 });
+    expect(undo.message).toBe('Removed 1 imported shift. 1 was edited since and stays.');
+    const dec = await settle(api.list_month(2026, 12));
+    expect(dec.ok && dec.data.entries.map((e) => e.date)).toEqual(['2026-12-01']);
+    const again = await settle(api.undo_import(r.undo));
+    expect(again.status === 'error' && again.error.code).toBe('stale');
   });
 
   it('&update reports a newer version and announces it', async () => {

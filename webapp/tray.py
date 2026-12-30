@@ -6,8 +6,9 @@ only called there. Its handlers hand the click on and return; they never take
 the controller's lock, read disk or wait on the page."""
 
 import traceback
-from datetime import datetime
+from datetime import date, datetime
 
+import i18n
 import storage
 import timer as timer_module
 from i18n import _
@@ -54,19 +55,29 @@ def h_mm(seconds: float) -> str:
 
 
 def state_line(clock: dict | None, now: datetime) -> str:
-    """'3:12 · since 09:00', the menu's first line."""
+    """'3:12 · since 09:00', the menu's first line. Times that aren't today's
+    have their weekday: '64:12 · since Fri 09:00'."""
     state = state_of(clock)
     if state == IDLE:
         return _("No shift running")
-    line = _("{worked} · since {time}", worked=h_mm(worked_seconds(clock, now)),
-             time=f"{clock['start']:%H:%M}")
-    return _("Paused · {what}", what=line) if state == PAUSED else line
+
+    def at(when: datetime) -> str:
+        return f"{i18n.day_prefix(when, now)}{when:%H:%M}"
+
+    worked, since = h_mm(worked_seconds(clock, now)), at(clock["start"])
+    if state == PAUSED:
+        return _("Paused {pause} · {worked} · since {time}", worked=worked, time=since,
+                 pause=at(timer_module._from_epoch(clock["pauses"][-1][0])))
+    return _("{worked} · since {time}", worked=worked, time=since)
 
 
 def tooltip(clock: dict | None, now: datetime) -> str:
     if clock is None:
         return APP_NAME
-    return f"{state_line(clock, now)} · {APP_NAME}"[:TIP_MAX]
+    line = state_line(clock, now)
+    full = f"{line} · {APP_NAME}"
+    # the times matter more than the name
+    return full if len(full) <= TIP_MAX else line[:TIP_MAX]
 
 
 def menu_items(clock: dict | None, now: datetime) -> dict[str, str]:
@@ -86,14 +97,24 @@ def menu_items(clock: dict | None, now: datetime) -> dict[str, str]:
     return items
 
 
-def result_note(name: str, result: dict) -> tuple[str, str] | None:
+def _other_day(iso, today: date) -> str:
+    """'Thu 24 Dec · ' in front of a shift that isn't saved for *today*."""
+    try:
+        day = date.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return ""
+    return "" if day == today else f"{i18n.strftime(day, '%a %d %b')} · "
+
+
+def result_note(name: str, result: dict, today: date | None = None) -> tuple[str, str] | None:
     """(title, text) of the notification after a menu click, or None when
     there's nothing to say. The Api has already told the page, and opened
     the window for what needs it."""
     status = result.get("status")
     entry = result.get("entry")
     if status == "saved" and entry:
-        text = f"{entry['time_in']}–{entry['time_out_display']}"
+        text = (_other_day(entry.get("date"), today or date.today())
+                + f"{entry['time_in']}–{entry['time_out_display']}")
         if entry.get("minutes") is not None:
             text += f" · {format_duration(entry['minutes'])}"
         if entry.get("job_shift"):

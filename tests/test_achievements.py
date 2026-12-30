@@ -231,6 +231,20 @@ def test_pet_stats_has_the_days_off_of_the_window():
     assert achievements.pet_stats([], TODAY)["off"] == []
 
 
+def test_pet_stats_has_the_first_closed_shift():
+    def first(*entries):
+        return achievements.pet_stats(list(entries), TODAY)["first_shift"]
+
+    future = _e(TODAY + timedelta(days=1), "08:00", "16:00")
+    opened = _e("2019-01-01", "08:00", "")
+    assert first() is None
+    assert first(opened) is None
+    assert first(future) is None
+    # outside the window and in any order
+    assert first(future, _e(MON, "08:00", "16:00"), opened,
+                 _e("2020-02-03", "08:00", "16:00")) == "2020-02-03"
+
+
 # --- weeks_4 ----------------------------------------------------------------
 
 def test_weeks_in_a_row():

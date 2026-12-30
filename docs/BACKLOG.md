@@ -15,6 +15,7 @@ doc in `docs/` once they are planned.
 | **2.5 Suomeksi** — Finnish/English switch with a string catalogue and Finnish dates; the EAS sheet stays English | done (2.2.0) | L | — | [V2_FINNISH_PLAN.md](V2_FINNISH_PLAN.md) |
 | **2.6 Time balance** — daily/weekly target and a running saldo; absences (sick, holiday); Finnish public holidays computed locally; holidays never break streaks or drain the pet | done (2.2.0) | L | 2.2 | [V2_TIME_BALANCE_PLAN.md](V2_TIME_BALANCE_PLAN.md) |
 | **2.7 Pay supplements** — evening / Saturday / Sunday supplements by time window; rules differ by collective agreement, so ask the users first | done (2.2.0) | L–XL | 2.2 | [V2_PAY_SUPPLEMENTS_PLAN.md](V2_PAY_SUPPLEMENTS_PLAN.md) |
+| **2.3 Everyday fixes** — line and export question for workdays without a shift; undo an import; safer import of odd sheets; weekday next to the typed date and two-digit years; reminders again each morning; STOP refuses when the PC clock is behind; A4 page setup; CSV to the cent with a Minutes column | built, not released | M | 2.2 | — |
 | Accounts / login — local accounts with encrypted per-user data | planned | L | — | [V2_AUTH_PLAN.md](V2_AUTH_PLAN.md) |
 | Cloud sync — the same data on several PCs | planned | XL | Accounts / login, 2.1.4 | [V2_SYNC_PLAN.md](V2_SYNC_PLAN.md) |
 
@@ -22,7 +23,7 @@ The numbered releases are ranked by value to the people using the app (the
 monthly timesheet and the money on it) against risk; source: planning
 session, 2026-11-05. 2.4–2.7 get their own design docs when picked up.
 
-**Status:** idea → planned (has a design doc) → in progress → done.
+**Status:** idea → planned (has a design doc) → in progress → built, not released → done.
 **Size:** S = an evening, M = a few days, L = a week or two, XL = more.
 
 ## How to add an idea
@@ -41,8 +42,6 @@ Small ideas not committed to yet, good filler between releases. Most fall out
 of the achievements engine for free. Do the hour-based ones **after 2.2** so
 they count net hours (after breaks) from the start:
 
-- **Personal records in Stats** — longest shift, best week, best month
-  (done in the Achievements sheet's Hall of fame; a Stats tile is still open).
-- **Streaks on the Stats KPI tiles** — current run of workdays at target.
+- **Personal records and streaks on Stats** (done in 2.2.0).
 - **Tool achievements** — first Excel export, first OCR import (need event
   counters; v2 of achievements).

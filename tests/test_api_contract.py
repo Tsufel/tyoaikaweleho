@@ -54,6 +54,9 @@ class FakeShell:
     def set_close_guard(self, enabled):
         self.calls.append(("guard", enabled))
 
+    def close_ack(self):
+        self.calls.append("close_ack")
+
     def quit(self):
         self.calls.append("quit")
 
@@ -110,6 +113,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(updater, "fetch_latest_dlc_version", lambda *a, **k: "0.0.0")
     monkeypatch.setattr(updater, "apply_update",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("offline")))
+    monkeypatch.setattr(dlc, "managed", lambda: True)
     monkeypatch.setattr(dlc, "install", lambda *a, **k: True)
     monkeypatch.setattr(dlc, "remove", lambda *a, **k: None)
     monkeypatch.setattr(dlc, "reload", lambda *a, **k: {})
@@ -176,7 +180,8 @@ def test_main_args():
 def test_every_method_returns_json(rig):
     api, window, shell, bus, tmp = rig
     calls = [
-        ("bootstrap", ()), ("frontend_ready", ()), ("set_close_guard", (True,)), ("open_window", ()),
+        ("bootstrap", ()), ("frontend_ready", ()), ("set_close_guard", (True,)), ("close_ack", ()),
+        ("open_window", ()),
         ("set_theme", ("Dark", True)), ("set_theme", ("Nope", True)),
         ("log_client_error", ("boom", "at x")), ("open_shifts_file", ()),
         ("get_timer", ()), ("timer_start", ("now", None, None, None)),
@@ -206,6 +211,7 @@ def test_every_method_returns_json(rig):
         ("save_absence", ({"from": "5.7.2027", "to": "", "kind": "holiday", "note": ""},)),
         ("restore_absence", ({"id": "x"},)),
         ("export_month", (2026, 9)), ("reveal_export", ()), ("import_excel", ()), ("ocr_pick_and_extract", ()),
+        ("undo_import", ("x",)),
         ("ocr_save", ([],)), ("check_updates", ()), ("open_download_page", ()),
         ("install_update", ()),
         ("get_dlc_status", ()), ("dlc_install", ()), ("dlc_remove", (None,)),
@@ -410,8 +416,9 @@ def test_set_theme_and_close_guard_reach_shell(rig):
     api, _w, shell, *_ = rig
     _check(api.set_theme("Light", False))
     _check(api.set_close_guard(1))
+    _check(api.close_ack())
     _check(api.open_window())
-    assert shell.calls == [("theme", "Light", False), ("guard", True), "open_window"]
+    assert shell.calls == [("theme", "Light", False), ("guard", True), "close_ack", "open_window"]
 
 
 def test_log_client_error_is_truncated_and_tagged(rig):

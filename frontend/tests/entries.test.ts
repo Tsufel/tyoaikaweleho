@@ -7,6 +7,7 @@ import {
   earlyExportMonth,
   addMinutesToTime,
   dateHint,
+  dateLine,
   draftChanged,
   duplicateDraft,
   editorValue,
@@ -138,7 +139,7 @@ describe('inline editor', () => {
     expect(parseEditor('time_out', '6.00 +1')).toBe('06:00');
   });
 
-  it('allows clearing time out but not time in', () => {
+  it('allows clearing neither time', () => {
     expect(parseEditor('time_out', '')).toBeNull();
     expect(parseEditor('time_in', '')).toBeNull();
   });
@@ -329,6 +330,25 @@ describe('dateHint', () => {
     expect(dateHint('2062-10-15', today, oct)).toBe("That's 36 years from now. Time traveller? Check the year.");
     expect(dateHint('2016-10-15', today, oct)).toBe("That's 10 years ago. Check the year.");
     expect(dateHint('2027-10-20', today, oct)).toBe("That's 1 year from now. Time traveller? Check the year.");
+  });
+});
+
+describe('dateLine', () => {
+  const today = new Date(2026, 9, 15, 13);
+  const oct = { year: 2026, month: 10 };
+  it('names the day', () => {
+    expect(dateLine('2026-10-14', today, oct)).toEqual({ text: 'Wednesday 14 October 2026', note: false });
+    expect(dateLine('14.10.', today, oct)?.text).toBe('Wednesday 14 October 2026');
+    for (const raw of ['', '31.2.', '14.10.6']) expect(dateLine(raw, today, oct)).toBeNull();
+  });
+  it('puts the weekday before a hint', () => {
+    expect(dateLine('16.10.', today, oct)).toEqual({ text: "Fri 16 Oct: That's in the future.", note: true });
+    expect(dateLine('30.9.', today, oct)?.text).toBe('Wed 30 Sep: Saves to September 2026.');
+  });
+  it('shows the year it chose', () => {
+    const newYear = new Date(2027, 0, 1, 9);
+    expect(dateLine('31.12.', newYear, { year: 2027, month: 1 })?.text).toBe('Thu 31 Dec 2026: Saves to December 2026.');
+    expect(dateLine('31.12.', newYear, { year: 2026, month: 12 })?.text).toBe('Thursday 31 December 2026');
   });
 });
 

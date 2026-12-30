@@ -24,9 +24,10 @@ SHELL = {
         "käynnistä Työaikaweleho sitten uudelleen.",
     "The app's user interface is missing:\n{url}": "Sovelluksen käyttöliittymä puuttuu:\n{url}",
     "Still open in the tray": "Yhä auki ilmaisinalueella",
-    "Click the icon to bring the window back. Quit is in its menu.":
-        "Tuo ikkuna takaisin napsauttamalla kuvaketta. Sovelluksen voit sulkea kuvakkeen "
-        "valikosta.",
+    "Click the icon to bring the window back. If you can't see it, click the ^ arrow by the "
+    "clock. Quit is in its menu.":
+        "Tuo ikkuna takaisin napsauttamalla kuvaketta. Jos se ei näy, napsauta kellon vieressä "
+        "olevaa ^-nuolta. Sovelluksen voit sulkea kuvakkeen valikosta.",
     "Only the installed app can start with Windows.":
         "Vain asennettu sovellus voi käynnistyä Windowsin mukana.",
     "The shift started {duration} ago ({since}), breaks included.":
@@ -44,6 +45,7 @@ SHELL = {
         "Ajastin ei ole käynnissä, eikä {weekday} ole yhtään tallennettua vuoroa.",
     "Started work?": "Joko aloitit työt?",
     "{worked} · since {time}": "{worked} · alkoi {time}",
+    "Paused {pause} · {worked} · since {time}": "Tauko {pause} · {worked} · alkoi {time}",
     "Open {app}": "Avaa {app}",
     "Quit": "Sulje sovellus",
     "No shift running": "Ei vuoroa käynnissä",
@@ -87,6 +89,18 @@ CONTROLLER = {
     "Could not open the folder:\n\n{error}": "Kansiota ei voitu avata:\n\n{error}",
     "The folder is gone:\n{folder}": "Kansiota ei enää ole:\n{folder}",
     "Unknown tray action.": "Tuntematon ilmaisinalueen toiminto.",
+    "The computer's clock shows {now}, which is before the shift started ({start}), so nothing "
+    "was saved and the timer is still on. Set the clock right or change the start time, then "
+    "stop again.":
+        "Tietokoneen kello näyttää {now}, mutta vuoro alkoi vasta {start}. Mitään ei "
+        "tallennettu, ja ajastin käy yhä. Korjaa kello tai muuta aloitusaikaa ja lopeta vuoro "
+        "sitten.",
+    "The computer's clock shows {now}, which is before the shift started ({start}), so the shift "
+    "was not paused and the timer is still on. Set the clock right or change the start time, then "
+    "pause again.":
+        "Tietokoneen kello näyttää {now}, mutta vuoro alkoi vasta {start}. Taukoa ei "
+        "aloitettu, ja ajastin käy yhä. Korjaa kello tai muuta aloitusaikaa ja aloita tauko "
+        "sitten.",
     "Close any program that may be locking data.json and try again.":
         "Sulje ohjelmat, jotka voivat lukita data.json-tiedoston, ja yritä uudelleen.",
     "Close any program that may be locking data.json and press STOP again.":
@@ -153,6 +167,15 @@ CONTROLLER = {
     "{file}: this isn't an .xlsx workbook. Open it in Excel and save it as .xlsx first.":
         "{file}: tämä ei ole .xlsx-työkirja. Avaa se ensin Excelissä ja tallenna se "
         ".xlsx-muodossa.",
+    "{file}: could not read the start time on row {rows}. That row was left out.":
+        "{file}: aloitusaikaa ei voitu lukea riviltä {rows}. Rivi jätettiin pois.",
+    "{file}: could not read the start times on rows {rows}. Those rows were left out.":
+        "{file}: aloitusaikoja ei voitu lukea riveiltä {rows}. Rivit jätettiin pois.",
+    "{file}: could not read the end time on row {rows}. That shift was imported without an end.":
+        "{file}: lopetusaikaa ei voitu lukea riviltä {rows}. Vuoro tuotiin ilman lopetusta.",
+    "{file}: could not read the end times on rows {rows}. Those shifts were imported without an "
+    "end.":
+        "{file}: lopetusaikoja ei voitu lukea riveiltä {rows}. Vuorot tuotiin ilman lopetusta.",
     "{file}: could not use the break on row {rows}. That shift was imported with no break.":
         "{file}: tauko ei kelvannut rivillä {rows}. Vuoro tuotiin ilman taukoa.",
     "{file}: could not use the break on rows {rows}. Those shifts were imported with no break.":
@@ -164,6 +187,14 @@ CONTROLLER = {
     "in B).":
         "Tiedostosta {file} ei löytynyt tuntilistan rivejä: päivien paikka on sarake A ja "
         "kellonaikojen B/C (tai C/D, jos vuoro on sarakkeessa B).",
+    "That import can no longer be undone.": "Tuontia ei voi enää kumota.",
+    "The import could not be undone:": "Tuontia ei voitu kumota:",
+    "Removed {n} imported shift.": "Poistettu {n} tuotu vuoro.",
+    "Removed {n} imported shifts.": "Poistettu {n} tuotua vuoroa.",
+    "{n} was edited since and stays.": "{n} vuoro on muokattu sen jälkeen, joten se jätettiin.",
+    "{n} were edited since and stay.": "{n} vuoroa on muokattu sen jälkeen, joten ne jätettiin.",
+    "The shift you started on {date} is still open in the timer, so it isn't in the file.":
+        "Ajastimessa on yhä kesken {date} aloitettu vuoro, joten se ei ole tiedostossa.",
     "That entry no longer exists.": "Vuoroa ei enää ole.",
     "That is not a saved entry.": "Tämä ei ole tallennettu vuoro.",
     "Long shift": "Pitkä vuoro",
@@ -287,9 +318,9 @@ CONTROLLER = {
     "Delete entry": "Poista vuoro",
     "Delete the shift {shift}?": "Poistetaanko vuoro {shift}?",
     "The entry could not be deleted:": "Vuoroa ei voitu poistaa:",
-    "Deleted {shift}.": "Poistettu: {shift}.",
+    "Deleted the shift {shift}.": "Poistettu: {shift}.",
     "The entry could not be restored:": "Vuoroa ei voitu palauttaa:",
-    "Restored {shift}.": "Palautettu: {shift}.",
+    "Restored the shift {shift}.": "Palautettu: {shift}.",
     "That shift was changed again since, so the earlier change was not undone.":
         "Vuoroa on muutettu sen jälkeen, joten aiempaa muutosta ei kumottu.",
     "The change could not be undone:": "Muutosta ei voitu kumota:",
@@ -398,6 +429,8 @@ CONTROLLER = {
         "poista se.",
     "The installed Image OCR DLC could not be loaded. Reinstall or remove it.":
         "Asennettua Image OCR -lisäosaa ei voitu ladata. Asenna se uudelleen tai poista se.",
+    "The Image OCR DLC in the source folder could not be loaded ({error}).":
+        "Lähdekoodikansion Image OCR -lisäosaa ei voitu ladata ({error}).",
     "Could not install the DLC:": "Lisäosaa ei voitu asentaa:",
     "Remove Image OCR": "Poista Image OCR",
     "Remove the Image OCR DLC?\n\nYour saved entries are not affected.":
@@ -448,6 +481,10 @@ FILES = {
         "Päivämäärää {dates} ei voitu lukea. Se on tiedostossa tekstinä.",
     "Could not read the dates {dates}. They are in the file as text.":
         "Päivämääriä {dates} ei voitu lukea. Ne ovat tiedostossa tekstinä.",
+    "The shift on {dates} has no end time, so it counts as 0 hours.":
+        "Vuorolta puuttuu lopetusaika ({dates}), joten se on tiedostossa 0 tuntia.",
+    "The shifts on {dates} have no end time, so they count as 0 hours.":
+        "Vuoroilta puuttuu lopetusaika ({dates}), joten ne ovat tiedostossa 0 tuntia.",
     "Download was incomplete ({written} of {expected} bytes) — update aborted.":
         "Lataus jäi kesken ({written}/{expected} tavua) — päivitys keskeytettiin.",
     "Checksum file is malformed.": "Tarkistussummatiedosto on virheellinen.",
@@ -469,6 +506,12 @@ FILES = {
         "version.py.",
     "DLC download URL is not trusted — install aborted.":
         "Lisäosan latausosoite ei ole luotettu — asennus keskeytettiin.",
+    "The Image OCR DLC is part of the source folder here, so it can't be installed or removed "
+    "from the app.":
+        "Image OCR -lisäosa on tässä osa lähdekoodikansiota, joten sitä ei voi asentaa tai "
+        "poistaa sovelluksesta.",
+    "The DLC has no published checksum, so it was not installed.":
+        "Lisäosalle ei ole julkaistu tarkistussummaa, joten sitä ei asennettu.",
     "Published DLC checksum is malformed.": "Lisäosan julkaistu tarkistussumma on virheellinen.",
     "DLC checksum mismatch — the download may be corrupted or tampered with. Install aborted.":
         "Lisäosan tarkistussumma ei täsmää — lataus voi olla vioittunut tai peukaloitu. Asennus "

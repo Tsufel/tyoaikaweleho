@@ -6,7 +6,7 @@ from datetime import datetime, time as dt_time, timedelta
 from openpyxl import Workbook
 
 import storage
-from import_excel import import_from_file, _normalise_time
+from import_excel import import_from_file, _normalise_date, _normalise_time
 
 
 # ── _normalise_time ───────────────────────────────────────────────────────────
@@ -326,7 +326,17 @@ def test_import_never_stores_invalid_times(tmp_path, tmp_storage):
     assert imported == 1
     e = storage.load_month(2026, 5)[0]
     assert (e.date, e.time_in, e.time_out) == ("2026-05-11", "09:00", "")
-    assert report == {"dated_rows": 2, "unreadable": 1, "bad_breaks": []}
+    assert report == {"dated_rows": 2, "unreadable": 1, "bad_starts": ["1"],
+                      "bad_ends": ["2"], "bad_breaks": [], "ids": [e.id]}
+
+
+def test_two_digit_year(tmp_path, tmp_storage):
+    p = str(tmp_path / "t.xlsx")
+    _make_eas_xlsx(p, [("2.6.26", "Sales", "8:30", "16:45")])
+    assert import_from_file(p, {}) == (1, 0)
+    assert storage.load_month(2026, 6)[0].date == "2026-06-02"
+    for raw in ("2.6", "2.6.6", "2.6.026", "n. 2.6.26", "2.6.26 ma"):
+        assert _normalise_date(raw) is None
 
 
 def test_yearless_text_dates_are_not_guessed(tmp_path, tmp_storage):
@@ -334,7 +344,8 @@ def test_yearless_text_dates_are_not_guessed(tmp_path, tmp_storage):
     _make_eas_xlsx(p, [("2.3", "Sales", "8:30", "16:45")])
     report = {}
     assert import_from_file(p, report) == (0, 0)
-    assert report == {"dated_rows": 0, "unreadable": 0, "bad_breaks": []}
+    assert report == {"dated_rows": 0, "unreadable": 0, "bad_starts": [], "bad_ends": [],
+                      "bad_breaks": [], "ids": []}
 
 
 # ── round trip: the app's own exports import back unchanged ─────────────────
@@ -361,6 +372,177 @@ def test_reimport_own_export(tmp_path, tmp_storage, fmt):
     assert got == sorted(_ROUND_TRIP)
     # and a second import finds them all as duplicates
     assert import_from_file(p) == (0, len(_ROUND_TRIP))
+
+
+# ── which column is the start: shifts called "8", sheets with no headings ─────
+
+def _sheet(tmp_path, *rows):
+    wb = Workbook()
+    for row in rows:
+        wb.active.append(row)
+    p = str(tmp_path / "t.xlsx")
+    wb.save(p)
+    return p
+
+
+def _stored():
+    return [(e.date, e.job_shift, e.time_in, e.time_out) for e in storage.load_month(2026, 5)]
+
+
+@pytest.mark.parametrize("fmt", ["Simple", "Full"])
+@pytest.mark.parametrize("name", ["8", "12", "0800"])
+def test_a_shift_called_a_number_survives_export_and_import(tmp_path, tmp_storage, fmt, name):
+    from excel_export import export_month
+    rows = [("2026-05-01", name, "09:00", "17:00"), ("2026-05-02", name, "22:00", "06:00"),
+            ("2026-05-12", "Sales", "08:15", "16:00")]
+    p = str(tmp_path / f"{fmt}.xlsx")
+    export_month([storage.WorkEntry(id=str(i), date=d, job_shift=j, time_in=a, time_out=b)
+                  for i, (d, j, a, b) in enumerate(rows)], 2026, 5, p, fmt=fmt)
+    assert import_from_file(p) == (3, 0)
+    assert _stored() == rows
+
+
+@pytest.mark.parametrize("start, end", [(dt_time(8, 0), dt_time(16, 30)), ("8:00", "16:30"),
+                                        ("8", "16.30"), (8, 16.30)])
+def test_times_with_no_headings_stay_times(tmp_path, tmp_storage, start, end):
+    p = _sheet(tmp_path, *[(datetime(2026, 5, d), start, end) for d in (4, 5)])
+    assert import_from_file(p) == (2, 0)
+    assert _stored() == [(f"2026-05-0{d}", "Sales", "08:00", "16:30") for d in (4, 5)]
+
+
+@pytest.mark.parametrize("start", [dt_time(8, 0), 8, "8"])
+def test_a_total_beside_the_times_is_no_end(tmp_path, tmp_storage, start):
+    p = _sheet(tmp_path, (datetime(2026, 5, 4), start, dt_time(16, 30), dt_time(8, 30)),
+               (datetime(2026, 5, 5), start, dt_time(2, 0), dt_time(18, 0)))
+    assert import_from_file(p) == (2, 0)
+    assert [r[2:] for r in _stored()] == [("08:00", "16:30"), ("08:00", "02:00")]
+
+
+@pytest.mark.parametrize("name", [8, "8", "0800"])
+def test_a_number_before_two_times_is_the_shift(tmp_path, tmp_storage, name):
+    p = _sheet(tmp_path, (datetime(2026, 5, 4), name, dt_time(9, 0), dt_time(17, 0)))
+    assert import_from_file(p) == (1, 0)
+    assert _stored() == [("2026-05-04", str(name), "09:00", "17:00")]
+
+
+def test_an_export_from_before_the_shift_column(tmp_path, tmp_storage):
+    p = _sheet(tmp_path, ("PVM", "Start", "End", "Total (h)"),
+               (datetime(2026, 5, 4), dt_time(9, 0), dt_time(17, 0), dt_time(8, 0)),
+               (datetime(2026, 5, 5), dt_time(9, 0), "In progress"))
+    assert import_from_file(p) == (2, 0)
+    assert _stored() == [("2026-05-04", "Sales", "09:00", "17:00"),
+                         ("2026-05-05", "Sales", "09:00", "")]
+
+
+@pytest.mark.parametrize("heading, shift, start", [
+    (" Työ /  Vuoro ", "8", "09:00"), ("VUORO", "8", "09:00"), ("Aloitus", "Sales", "08:00")])
+def test_the_heading_of_column_b_decides(tmp_path, tmp_storage, heading, shift, start):
+    # the last column repeats the text, and column B still counts
+    p = _sheet(tmp_path, ("My hours",), ("Pvm", heading, "x", "y", heading),
+               (datetime(2026, 5, 4), "8", dt_time(9, 0), dt_time(17, 0)))
+    assert import_from_file(p) == (1, 0)
+    assert _stored()[0][1:3] == (shift, start)
+
+
+def test_one_unreadable_start_does_not_flip_the_layout(tmp_path, tmp_storage):
+    p = _sheet(tmp_path, (datetime(2026, 5, 4), "sick", dt_time(17, 0)),
+               (datetime(2026, 5, 5), dt_time(9, 0), dt_time(17, 0)),
+               (datetime(2026, 5, 6), dt_time(9, 0), dt_time(16, 0)))
+    report = {}
+    assert import_from_file(p, report) == (2, 0)
+    assert report["bad_starts"] == ["1"]
+    assert [r[2:] for r in _stored()] == [("09:00", "17:00"), ("09:00", "16:00")]
+
+
+def test_blank_shift_cells_tell_the_layout(tmp_path, tmp_storage):
+    rows = [(datetime(2026, 5, d), None, dt_time(8, 0), dt_time(16, 0)) for d in range(1, 11)]
+    p = _sheet(tmp_path, ("Date", "Project", "From", "To"), *rows,
+               (datetime(2026, 5, 11), "2", "8:00", "16:00"))
+    assert import_from_file(p) == (11, 0)
+    assert {r[2:] for r in _stored()} == {("08:00", "16:00")}
+
+
+@pytest.mark.parametrize("text", [True, False])
+def test_numbers_do_not_outvote_a_named_shift(tmp_path, tmp_storage, text):
+    eight, nine, end = ("8:00", "9:00", "16:00") if text else (dt_time(8, 0), dt_time(9, 0), None)
+    p = _sheet(tmp_path, ("Date", "Site", "From", "To"),
+               (datetime(2026, 5, 1), "Sales", eight, "16:00"),
+               (datetime(2026, 5, 2), "8", eight, end), (datetime(2026, 5, 3), "12", nine, end))
+    assert import_from_file(p) == (3, 0)
+    assert [r[1:3] for r in _stored()] == [("Sales", "08:00"), ("8", "08:00"), ("12", "09:00")]
+
+
+@pytest.mark.parametrize("heads", [("Start time", "End time"), ("From", "To")])
+@pytest.mark.parametrize("last, minutes", [(("Break", dt_time(0, 30)), 30), (("Hours", dt_time(8, 0)), None)])
+def test_a_whole_hour_start_beside_a_break_or_the_hours(tmp_path, tmp_storage, heads, last, minutes):
+    p = _sheet(tmp_path, ("Date", *heads, last[0]),
+               (datetime(2026, 5, 4), 8, dt_time(16, 30), last[1]),
+               (datetime(2026, 5, 5), dt_time(7, 30), dt_time(16, 0), last[1]))
+    assert import_from_file(p) == (2, 0)
+    assert [r[1:] for r in _stored()] == [("Sales", "08:00", "16:30"), ("Sales", "07:30", "16:00")]
+    if minutes:
+        assert {e.break_minutes for e in storage.load_all_entries()} == {minutes}
+
+
+@pytest.mark.parametrize("last", [dt_time(0, 30), None, dt_time(8, 0)])
+def test_a_shift_heading_over_both_times(tmp_path, tmp_storage, last):
+    p = _sheet(tmp_path, ("Päivä", "Työvuoro", None, "Tauko"),
+               (datetime(2026, 5, 4), dt_time(8, 0), dt_time(16, 0), last))
+    assert import_from_file(p) == (1, 0)
+    assert _stored() == [("2026-05-04", "Sales", "08:00", "16:00")]
+
+
+@pytest.mark.parametrize("title", ["1.12.26", "1.12.2026"])
+def test_a_date_in_the_title_keeps_the_break_and_the_note(tmp_path, tmp_storage, title):
+    p = _sheet(tmp_path, (title,), ("Date", "Shift", "In", "Out", "Break", "Note"),
+               (datetime(2026, 5, 4), "8", dt_time(8, 0), dt_time(16, 0), dt_time(0, 30), "hi"))
+    assert import_from_file(p) == (1, 0)
+    e = storage.load_all_entries()[0]
+    assert (e.job_shift, e.time_in, e.break_minutes, e.note) == ("8", "08:00", 30, "hi")
+
+
+@pytest.mark.parametrize("total", [14.0, 8, dt_time(14, 0)])
+def test_a_line_of_totals_is_no_shift_left_out(tmp_path, tmp_storage, total):
+    report = {}
+    p = _sheet(tmp_path, ("Date", "Shift", "In", "Out"),
+               (datetime(2026, 5, 4), "Sales", dt_time(8, 0), dt_time(16, 0)),
+               (None, None, "Total", total), (None, None, "13;00", dt_time(17, 0)))
+    assert import_from_file(p, report) == (1, 0)
+    assert report["bad_starts"] == ["4"]
+
+
+# ── rows it could not read ───────────────────────────────────────────────────
+
+def test_the_report_names_rows_with_bad_times(tmp_path, tmp_storage):
+    day = datetime(2026, 5, 4)
+    p = _sheet(tmp_path, ("Date", "Shift", "Start", "End"),
+               (day, "Sales", dt_time(9, 0), dt_time(12, 0)),
+               (None, "Sales", "noon", dt_time(17, 0)),           # row 3: the day above
+               (datetime(2026, 5, 5), "Sales", dt_time(9, 0), "late"),
+               (datetime(2026, 5, 6), "Sales", dt_time(9, 0), "IN PROGRESS"),
+               (datetime(2026, 5, 7), "Sales", dt_time(9, 0), "–"),
+               (datetime(2026, 5, 8), "Sales", "?", None),
+               (datetime(2026, 5, 9), "Sales", "-", "-"),
+               (None, None, "Total", "40 h"))
+    report = {}
+    assert import_from_file(p, report) == (4, 0)
+    assert (report["bad_starts"], report["bad_ends"]) == (["3", "7"], ["4"])
+    assert sorted(report["ids"]) == sorted(e.id for e in storage.load_all_entries())
+    # again: the same rows are duplicates now, and their ends are old news
+    assert import_from_file(p, report) == (0, 4)
+    assert (report["bad_ends"], report["ids"]) == ([], [])
+
+
+@pytest.mark.parametrize("fmt", ["Simple", "Full"])
+def test_our_own_open_shift_is_not_a_bad_end(tmp_path, tmp_storage, fmt):
+    from excel_export import export_month
+    p = str(tmp_path / "t.xlsx")
+    export_month([storage.WorkEntry(id="1", date="2026-05-04", job_shift="Sales",
+                                    time_in="09:00", time_out="")], 2026, 5, p, fmt=fmt,
+                 include_pay=True, pay_rate=20.0)
+    report = {}
+    assert import_from_file(p, report) == (1, 0)
+    assert report["bad_starts"] == report["bad_ends"] == []
 
 
 @pytest.mark.parametrize("fmt", ["Simple", "Full"])
