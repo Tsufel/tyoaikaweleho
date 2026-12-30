@@ -10,7 +10,7 @@ Two ideas that were thought to be open turned out to be done already:
 - **#121** shows a weekly recap toast (`frontend/src/views/recap/`).
 
 Done since this was written and taken off the list: **#17** (pause) in 2.2.0; **#27**, **#33**, **#40**, **#76**, **#79**,
-**#80**, **#94** and **#111** in the round after 2.2.0 (see `docs/BACKLOG.md`).
+**#80**, **#94** and **#111** in 2.3.0 (see `docs/BACKLOG.md`).
 
 Sizes: **S** is under an hour, **M** is a few hours, **L** is a day or more or needs design.
 

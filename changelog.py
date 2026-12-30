@@ -2,6 +2,26 @@
 next entry; tests/test_release_hygiene.py checks it matches version.py."""
 
 CHANGELOG: dict[str, list[str]] = {
+    "2.3.0": [
+        "Forgot a day? Shifts lists past workdays that have no shift, and "
+        "exporting to Excel asks about them first",
+        "Undo an import, right after it. The import also names the rows it "
+        "couldn't read, and reads more kinds of Excel files",
+        "Adding a shift shows the weekday of the date you typed, and short "
+        "years like 2.6.26 work",
+        "The Excel timesheet is set up to print on A4",
+        "CSV files add up to the cent. Hours can have up to four decimals, "
+        "and there is a new last column, Minutes",
+        "Reminders you didn't act on come again the next morning",
+        "Stop and Pause refuse if the PC's clock is behind the shift's "
+        "start, so a wrong shift isn't saved",
+        "Messages no longer cover the bottom bar or a window's buttons, and "
+        "the app can be closed even if it stops responding",
+        "The image import add-on is installed only if its download can be "
+        "verified",
+        "New lines from the pet for night shifts, the seasons and your work "
+        "anniversary",
+    ],
     "2.2.0": [
         "Now in Finnish too: Settings ▸ Appearance ▸ Language. The Excel "
         "files stay in English",

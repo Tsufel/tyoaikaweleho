@@ -15,7 +15,7 @@ doc in `docs/` once they are planned.
 | **2.5 Suomeksi** — Finnish/English switch with a string catalogue and Finnish dates; the EAS sheet stays English | done (2.2.0) | L | — | [V2_FINNISH_PLAN.md](V2_FINNISH_PLAN.md) |
 | **2.6 Time balance** — daily/weekly target and a running saldo; absences (sick, holiday); Finnish public holidays computed locally; holidays never break streaks or drain the pet | done (2.2.0) | L | 2.2 | [V2_TIME_BALANCE_PLAN.md](V2_TIME_BALANCE_PLAN.md) |
 | **2.7 Pay supplements** — evening / Saturday / Sunday supplements by time window; rules differ by collective agreement, so ask the users first | done (2.2.0) | L–XL | 2.2 | [V2_PAY_SUPPLEMENTS_PLAN.md](V2_PAY_SUPPLEMENTS_PLAN.md) |
-| **2.3 Everyday fixes** — line and export question for workdays without a shift; undo an import; safer import of odd sheets; weekday next to the typed date and two-digit years; reminders again each morning; STOP refuses when the PC clock is behind; A4 page setup; CSV to the cent with a Minutes column | built, not released | M | 2.2 | — |
+| **2.3 Everyday fixes** — line and export question for workdays without a shift; undo an import; safer import of odd sheets; weekday next to the typed date and two-digit years; reminders again each morning; STOP refuses when the PC clock is behind; A4 page setup; CSV to the cent with a Minutes column | done (2.3.0) | M | 2.2 | — |
 | Accounts / login — local accounts with encrypted per-user data | planned | L | — | [V2_AUTH_PLAN.md](V2_AUTH_PLAN.md) |
 | Cloud sync — the same data on several PCs | planned | XL | Accounts / login, 2.1.4 | [V2_SYNC_PLAN.md](V2_SYNC_PLAN.md) |
 
